@@ -957,24 +957,28 @@ window.dash_clientside.clientside = {
         }
 
         // Smoothly animate & focus Cytoscape view on the highlighted topology
-        setTimeout(function() {
-          const cyEl = document.getElementById('cy');
-          if (cyEl && cyEl._cyto) {
+        if (pathNodeIds.size > 0) {
+          setTimeout(function() {
             try {
-              const selector = Array.from(pathNodeIds).map(function(nid) {
-                return 'node[id = "' + nid + '"]';
-              }).join(', ');
-              const collection = cyEl._cyto.$(selector);
-              if (collection && collection.length > 0) {
-                cyEl._cyto.animate({
-                  fit: { eles: collection, padding: 80 },
-                  duration: 600,
-                  easing: 'ease-in-out'
-                });
+              const cyEl = document.getElementById('cy');
+              if (cyEl && cyEl._cyto) {
+                const selector = Array.from(pathNodeIds).map(function(nid) {
+                  return 'node[id = "' + String(nid).replace(/"/g, '\\"') + '"]';
+                }).join(', ');
+                if (selector) {
+                  const collection = cyEl._cyto.$(selector);
+                  if (collection && collection.length > 0) {
+                    cyEl._cyto.animate({
+                      fit: { eles: collection, padding: 80 },
+                      duration: 600,
+                      easing: 'ease-in-out'
+                    });
+                  }
+                }
               }
             } catch (err) {}
-          }
-        }, 120);
+          }, 120);
+        }
       }
     }
 

@@ -628,7 +628,7 @@ def callbacks(app):
             if (container) {
                 container.style.display = isRunning ? 'block' : 'none';
             }
-            return [window.dash_clientside.no_update, isRunning];
+            return [window.dash_clientside.no_update, isRunning ? true : window.dash_clientside.no_update];
         }
         """,
         [
@@ -658,7 +658,7 @@ def callbacks(app):
             State("current-session-path", "data"),
             State("chat-scope-state", "data"),
         ],
-        prevent_initial_call="initial_duplicate",
+        prevent_initial_call=True,
     )
     def update_selection_count(selected_nodes, selected_edges, session_data, scope_state):
         """
@@ -1085,7 +1085,7 @@ def callbacks(app):
                 if not is_new_graph:
                     raise dash.exceptions.PreventUpdate
 
-        if not has_history_in_memory and not has_history_on_disk and not is_new_graph and not is_ui_empty:
+        if not has_history_in_memory and not has_history_on_disk and not is_new_graph:
             raise dash.exceptions.PreventUpdate
 
         logger.info(f"auto_initialize_chat STARTING for tab={current_tab}")
@@ -1260,90 +1260,40 @@ def callbacks(app):
             if hasattr(session, "session_language"):
                 session.session_language = effective_language
 
-            prompt_lang = effective_language
-            # The bootstrap prompt is kept short and uses a special sentinel so that
-            # send_message() can detect it as an internal call and:
-            #   1. Set search_query = self.topic  (the real search terms, not this prompt)
-            #   2. Skip all translation passes
-            # The actual 5-layer response format is governed entirely by the system_prompt
-            # in ChatSession, so we do NOT duplicate format instructions here.
-            topic_display = effective_query if effective_query else "the provided abstracts"
-            bootstrap_prompt = (
-                f"[INTERNAL_BOOTSTRAP] Provide a comprehensive integrated summary of {topic_display} "
-                f"based on all provided PubMed abstracts. "
-                f"Respond in {prompt_lang}."
-            )
-
-            summary_result = session.send_message(
-                bootstrap_prompt,
-                session_language=effective_language,
-                skip_translation=True,
-            )
-
-            if summary_result.get("success"):
-                summary_msg = summary_result.get("assistant_msg")
-                from webapp.components.chat import create_message_component
-
-                summary_content = summary_result.get("message") or (
-                    summary_msg.content if summary_msg else ""
+            # Update context banner
+            if has_selection:
+                banner_text = (
+                    f"Selected Sub-network · {effective_query}"
+                    if effective_query
+                    else "Selected Sub-network"
                 )
-                suggestions, clean_content = parse_suggestions(summary_content, language=effective_language)
-                summary_component = create_message_component(
-                    "assistant",
-                    clean_content,
-                    summary_msg.sources if summary_msg else None,
-                    msg_id=summary_msg.msg_id if summary_msg else None,
-                    suggestions=suggestions,
+            else:
+                banner_text = (
+                    f"Full Dataset · '{effective_query}'"
+                    if effective_query
+                    else "Full Dataset Summary"
                 )
-                messages = [summary_component]
-
-                # Update context banner
-                if has_selection:
-                    banner_text = (
-                        f"Selected Sub-network · {effective_query}"
-                        if effective_query
-                        else "Selected Sub-network"
-                    )
-                else:
-                    banner_text = (
-                        f"Overall Findings for '{effective_query}'"
-                        if effective_query
-                        else "Full Dataset Summary"
-                    )
-                context_banner = [
-                    html.Div(
-                        [
-                            html.Span("🔍 Research Context: ", className="fw-bold"),
-                            html.Span(banner_text),
-                        ],
-                        className="chat-context-query",
-                    )
-                ]
-
-                return (
-                    True,
-                    "",
-                    False,
-                    False,
-                    {"display": "block"},
-                    context_banner,
-                    {"display": "block"},
-                    messages,
-                    suggestions,  # replace Search A's stale suggestions with Search B's
-                    False,  # Reset is-new-graph so this doesn't re-trigger
+            context_banner = [
+                html.Div(
+                    [
+                        html.Span("🔍 Research Context: ", className="fw-bold"),
+                        html.Span(banner_text),
+                    ],
+                    className="chat-context-query",
                 )
-            # Even if automatic bootstrap summary did not return success, keep session ready and input enabled
+            ]
+
             return (
                 True,
                 "🟢 Ready to chat (All abstracts indexed)",
                 False,
                 False,
                 {"display": "block"},
+                context_banner,
+                {"display": "block"},
                 no_update,
-                {"display": "none"},
                 no_update,
-                no_update,
-                False,
+                False,  # Reset is-new-graph so this doesn't re-trigger
             )
 
         except Exception as e:
