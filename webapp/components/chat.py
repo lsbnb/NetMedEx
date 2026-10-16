@@ -247,11 +247,12 @@ chat_messages = html.Div(
         html.Div(
             [
                 html.Div(
-                    "💬 Welcome to AI Chat!",
+                    "💬 Welcome to NetMedEx Chat!",
                     className="text-primary fw-bold text-center mb-2",
                 ),
                 html.Div(
-                    "Select edges in the graph, then click 'Analyze Selection' to start chatting.",
+                    "All literature abstracts in this network are automatically indexed in Hybrid RAG. "
+                    "Ask any question directly below, or select a sub-network to focus your inquiry.",
                     className="text-muted text-center small",
                 ),
             ],
@@ -267,8 +268,8 @@ chat_input = html.Div(
             [
                 dbc.Textarea(
                     id="chat-input-box",
-                    placeholder="Ask a question about the selected abstracts...",
-                    disabled=True,  # Disabled until RAG is initialized
+                    placeholder="Ask any question about the network mechanisms or biomedical literature...",
+                    disabled=False,
                     rows=3,
                     style={
                         "resize": "vertical",
@@ -279,7 +280,7 @@ chat_input = html.Div(
                     html.I(className="bi bi-arrow-up"),
                     id="chat-send-btn",
                     color="primary",
-                    disabled=True,
+                    disabled=False,
                     className="chat-send-button",
                     style={"height": "44px", "width": "44px", "alignSelf": "end"},
                 ),

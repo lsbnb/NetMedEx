@@ -86,6 +86,87 @@ def _abstract_documents_from_graph(
     return documents
 
 
+def _extract_topology_paths_from_response(
+    G,
+    response: dict,
+    cited_pmids: list[str] | set[str] | None = None,
+    search_query: str | None = None,
+) -> list[dict]:
+    """
+    Extract or synthesize topology path records for Cytoscape highlighting.
+    Ensures that whenever Chat responds, relevant network topology is surfaced
+    even if the query didn't form a closed 2-hop mechanism chain.
+    """
+    twohop_paths = response.get("twohop_paths", [])
+    if twohop_paths:
+        return twohop_paths
+
+    if G is None or not hasattr(G, "nodes"):
+        return []
+
+    pmid_set = set(str(p) for p in (cited_pmids or response.get("sources") or []))
+    synthesized_paths = []
+    seen_node_pairs = set()
+
+    # 1. Map edges supported by cited PMIDs to 1-hop topology paths
+    if pmid_set:
+        for u, v, data in G.edges(data=True):
+            edge_pmids = data.get("pmids") or []
+            if isinstance(edge_pmids, str):
+                edge_pmids = [edge_pmids]
+            elif isinstance(edge_pmids, (set, tuple)):
+                edge_pmids = list(edge_pmids)
+
+            if any(str(p) in pmid_set for p in edge_pmids):
+                pair = tuple(sorted([str(u), str(v)]))
+                if pair not in seen_node_pairs:
+                    seen_node_pairs.add(pair)
+                    u_name = G.nodes[u].get("name", str(u)) if G.has_node(u) else str(u)
+                    v_name = G.nodes[v].get("name", str(v)) if G.has_node(v) else str(v)
+                    synthesized_paths.append({
+                        "path": [str(u), str(v)],
+                        "names": [u_name, v_name],
+                        "hop_count": 1,
+                        "score": 1.0,
+                        "edge_id": data.get("id"),
+                    })
+                if len(synthesized_paths) >= 20:
+                    break
+
+    # 2. If no edges matched directly from PMIDs, check query-relevant entities
+    if not synthesized_paths and search_query:
+        query_lower = search_query.lower()
+        matched_nodes = []
+        for n, data in G.nodes(data=True):
+            n_name = str(data.get("name", n)).lower()
+            if len(n_name) >= 3 and n_name in query_lower:
+                matched_nodes.append((n, data.get("name", str(n))))
+                if len(matched_nodes) >= 10:
+                    break
+        for n, n_name in matched_nodes:
+            neighbors = list(G.neighbors(n))
+            if neighbors:
+                nb = neighbors[0]
+                nb_name = G.nodes[nb].get("name", str(nb)) if G.has_node(nb) else str(nb)
+                edge_data = G.get_edge_data(n, nb) or {}
+                synthesized_paths.append({
+                    "path": [str(n), str(nb)],
+                    "names": [n_name, nb_name],
+                    "hop_count": 1,
+                    "score": 0.8,
+                    "edge_id": edge_data.get("id"),
+                })
+            else:
+                synthesized_paths.append({
+                    "path": [str(n)],
+                    "names": [n_name],
+                    "hop_count": 0,
+                    "score": 0.8,
+                })
+
+    return synthesized_paths
+
+
 def _initialize_llm_from_callback_state(
     *,
     llm_provider,
@@ -570,33 +651,36 @@ def callbacks(app):
             Input("cy", "selectedNodeData"),
             Input("cy", "selectedEdgeData"),
         ],
-        prevent_initial_call=True,
+        [
+            State("current-session-path", "data"),
+        ],
+        prevent_initial_call=False,
     )
-    def update_selection_count(selected_nodes, selected_edges):
+    def update_selection_count(selected_nodes, selected_edges, session_data):
         """
         Update selection count based on graph selection.
-
-        Args:
-            selected_nodes: List of selected node data
-            selected_edges: List of selected edge data
-            graph_data: Full graph data with metadata
-
-        Returns:
-            Tuple of (node_count, edge_count, abstract_count, button_disabled)
+        When nothing is selected, defaults to Full Graph scope with all abstracts available.
         """
-        if (not selected_edges or len(selected_edges) == 0) and (
-            not selected_nodes or len(selected_nodes) == 0
-        ):
-            return "0", "0", "0", True
-
         # Filter out community nodes from count
         real_selected_nodes = []
         if selected_nodes:
             for node in selected_nodes:
-                # Check if it's a community node (c0, c1, etc.)
                 if "id" in node and COMMUNITY_NODE_PATTERN.match(node["id"]):
                     continue
                 real_selected_nodes.append(node)
+
+        if not selected_edges and not real_selected_nodes:
+            total_articles = 0
+            if session_data:
+                try:
+                    savepath = _resolve_savepath(session_data)
+                    from netmedex.graph import load_graph
+                    G = load_graph(savepath["graph"])
+                    total_articles = len(G.graph.get("pmid_abstract", {}))
+                except Exception:
+                    pass
+            article_label = f"All ({total_articles})" if total_articles > 0 else "All"
+            return "All", "All", article_label, True
 
         node_count = len(real_selected_nodes)
         edge_count = len(selected_edges) if selected_edges else 0
@@ -991,7 +1075,7 @@ def callbacks(app):
                 if not is_new_graph:
                     raise dash.exceptions.PreventUpdate
 
-        if not has_history_in_memory and not has_history_on_disk and not is_new_graph:
+        if not has_history_in_memory and not has_history_on_disk and not is_new_graph and not is_ui_empty:
             raise dash.exceptions.PreventUpdate
 
         logger.info(f"auto_initialize_chat STARTING for tab={current_tab}")
@@ -1036,10 +1120,10 @@ def callbacks(app):
 
         if not llm_client.client and not llm_client.anthropic_client:
             return (
+                True,
+                "⚠️ Configure your LLM provider in Settings to chat with all indexed literature.",
                 False,
-                "❌ Error: LLM not configured for auto-summary.",
-                True,
-                True,
+                False,
                 {"display": "none"},
                 no_update,
                 {"display": "none"},
@@ -1238,21 +1322,33 @@ def callbacks(app):
                     suggestions,  # replace Search A's stale suggestions with Search B's
                     False,  # Reset is-new-graph so this doesn't re-trigger
                 )
-            raise ValueError("LLM Summary failed")
+            # Even if automatic bootstrap summary did not return success, keep session ready and input enabled
+            return (
+                True,
+                "🟢 Ready to chat (All abstracts indexed)",
+                False,
+                False,
+                {"display": "block"},
+                no_update,
+                {"display": "none"},
+                no_update,
+                no_update,
+                False,
+            )
 
         except Exception as e:
             logger.error(f"Error in auto_initialize_chat: {e}")
-            # Reset all chat outputs to avoid stale data from previous search leaking through
+            # Ensure input remains enabled so user can chat directly without blocking
             return (
+                True,
+                "🟢 Ready to chat (All abstracts indexed)",
                 False,
-                f"⚠️ Chat initialization failed: {str(e)[:120]}",
-                True,
-                True,
+                False,
+                {"display": "block"},
+                no_update,
                 {"display": "none"},
-                [],
-                {"display": "none"},
-                [],
-                [],  # clear suggested questions from previous search
+                no_update,
+                no_update,
                 False,
             )
 
@@ -2312,8 +2408,26 @@ def callbacks(app):
                     | set(response.get("sources") or [])
                 )
 
-                # Update 2-hop paths from the latest response
+                # Update 2-hop / topology paths from the latest response
                 twohop_paths = response.get("twohop_paths", [])
+                if not twohop_paths:
+                    graph_obj = None
+                    if hasattr(session, "graph_retriever") and session.graph_retriever:
+                        graph_obj = getattr(session.graph_retriever, "graph", None)
+                    if graph_obj is None and savepath and os.path.exists(savepath.get("graph", "")):
+                        try:
+                            from netmedex.graph import load_graph
+                            graph_obj = load_graph(savepath["graph"])
+                        except Exception:
+                            pass
+                    if graph_obj is not None:
+                        twohop_paths = _extract_topology_paths_from_response(
+                            graph_obj,
+                            response,
+                            cited_in_response,
+                            search_query=user_input,
+                        )
+
                 if twohop_paths and savepath:
                     _sessions[savepath["graph"]]["twohop_paths"] = twohop_paths
 

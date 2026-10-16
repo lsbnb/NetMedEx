@@ -828,31 +828,49 @@ window.dash_clientside.clientside = {
       });
     }
 
-    // 4) 2-Hop Path Highlighting
-    // Match by node *name/label* (not by _id) so the lookup is immune to
+    // 4) 2-Hop & Topology Path Highlighting
+    // Match by node label, name, or id so the lookup is immune to
     // community-suffix mismatches between the pickled graph and the displayed graph.
     const pathData = Array.isArray(twohopPaths) ? twohopPaths : [];
     if (pathData.length > 0 && anchorNodeIds.size === 0) {
-      // Build label → Cytoscape node ID map from the current elements
+      // Build label / name / id → Cytoscape node ID map from the current elements
       const labelToId = new Map();
       for (const node of nodeElements) {
-        const lbl = String((node.data || {}).label || "").toLowerCase().trim();
-        const nid = (node.data || {}).id;
-        if (lbl && nid && !hideNodeIds.has(nid)) labelToId.set(lbl, nid);
+        const d = node.data || {};
+        const nid = d.id;
+        if (!nid || hideNodeIds.has(nid)) continue;
+        if (d.label) labelToId.set(String(d.label).toLowerCase().trim(), nid);
+        if (d.name) labelToId.set(String(d.name).toLowerCase().trim(), nid);
+        labelToId.set(String(nid).toLowerCase().trim(), nid);
       }
 
       const bridgeNodeIds = new Set();
       const pathNodeIds = new Set();
       const pathEdgePairs = new Set();
+      const explicitEdgeIds = new Set();
 
       for (const p of pathData) {
         const names = (p.names || []).map(n => String(n).toLowerCase().trim());
         const cyIds = names.map(n => labelToId.get(n)).filter(Boolean);
-        if (cyIds.length < 2) continue;
+
+        // Also check if p has explicit path IDs
+        if (Array.isArray(p.path)) {
+          for (const rawId of p.path) {
+            const mapped = labelToId.get(String(rawId).toLowerCase().trim()) || (hideNodeIds.has(rawId) ? null : rawId);
+            if (mapped && !cyIds.includes(mapped)) cyIds.push(mapped);
+          }
+        }
+
+        if (cyIds.length === 0) continue;
 
         for (const id of cyIds) pathNodeIds.add(id);
 
-        // Bridge nodes: all middle positions
+        if (p.edge_id) explicitEdgeIds.add(p.edge_id);
+        if (Array.isArray(p.edge_ids)) {
+          for (const eid of p.edge_ids) explicitEdgeIds.add(eid);
+        }
+
+        // Bridge nodes: all middle positions (for 3+ nodes in chain)
         if (cyIds.length >= 3) {
           for (let i = 1; i < cyIds.length - 1; i++) {
             bridgeNodeIds.add(cyIds[i]);
@@ -860,9 +878,11 @@ window.dash_clientside.clientside = {
         }
 
         // Edge pairs using the resolved Cytoscape IDs (matches edge data.source/target)
-        for (let i = 0; i < cyIds.length - 1; i++) {
-          pathEdgePairs.add(`${cyIds[i]}|${cyIds[i + 1]}`);
-          pathEdgePairs.add(`${cyIds[i + 1]}|${cyIds[i]}`);
+        if (cyIds.length >= 2) {
+          for (let i = 0; i < cyIds.length - 1; i++) {
+            pathEdgePairs.add(`${cyIds[i]}|${cyIds[i + 1]}`);
+            pathEdgePairs.add(`${cyIds[i + 1]}|${cyIds[i]}`);
+          }
         }
       }
 
@@ -910,7 +930,8 @@ window.dash_clientside.clientside = {
           const data = edge.data || {};
           if (!data.id || hideEdgeIds.has(data.id)) continue;
           const pairKey = `${data.source}|${data.target}`;
-          if (!pathEdgePairs.has(pairKey)) continue;
+          const isMatched = pathEdgePairs.has(pairKey) || explicitEdgeIds.has(data.id);
+          if (!isMatched) continue;
           if (data.edge_type === "semantic") {
             twohopSemanticEdgeIds.push(data.id);
           } else {
@@ -934,6 +955,26 @@ window.dash_clientside.clientside = {
             ...pathEdgeBase, "line-style": "dashed", "line-dash-pattern": [10, 5],
           });
         }
+
+        // Smoothly animate & focus Cytoscape view on the highlighted topology
+        setTimeout(function() {
+          const cyEl = document.getElementById('cy');
+          if (cyEl && cyEl._cyto) {
+            try {
+              const selector = Array.from(pathNodeIds).map(function(nid) {
+                return 'node[id = "' + nid + '"]';
+              }).join(', ');
+              const collection = cyEl._cyto.$(selector);
+              if (collection && collection.length > 0) {
+                cyEl._cyto.animate({
+                  fit: { eles: collection, padding: 80 },
+                  duration: 600,
+                  easing: 'ease-in-out'
+                });
+              }
+            } catch (err) {}
+          }
+        }, 120);
       }
     }
 
