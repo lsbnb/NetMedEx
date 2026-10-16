@@ -575,40 +575,6 @@ def parse_suggestions(content, language=None):
 
 
 def callbacks(app):
-    # Client-side callback for immediate feedback
-    app.clientside_callback(
-        """
-        function(n_clicks) {
-            if (n_clicks) {
-                return [
-                    {
-                        "props": {"className": "bi bi-arrow-clockwise bi-spin me-2"},
-                        "type": "I",
-                        "namespace": "dash_html_components"
-                    },
-                    "Processing",
-                    {
-                        "props": {
-                            "className": "loading-dots",
-                            "children": [
-                                {"props": {}, "type": "Span", "namespace": "dash_html_components"},
-                                {"props": {}, "type": "Span", "namespace": "dash_html_components"},
-                                {"props": {}, "type": "Span", "namespace": "dash_html_components"}
-                            ]
-                        },
-                        "type": "Span",
-                        "namespace": "dash_html_components"
-                    }
-                ];
-            }
-            return window.dash_clientside.no_update;
-        }
-        """,
-        Output("analyze-selection-btn", "children", allow_duplicate=True),
-        Input("analyze-selection-btn", "n_clicks"),
-        prevent_initial_call=True,
-    )
-
     # Show progress bar when analysis starts, hide when children revert to original
     app.clientside_callback(
         """
@@ -1436,6 +1402,7 @@ def callbacks(app):
 
             t0 = time.time()
             logger.info("Starting Chat Analysis...")
+            reset_btn = no_update
 
             # Compact the diskcache WAL before starting so accumulated writes
             # from previous runs don't block set_progress() calls mid-callback.
