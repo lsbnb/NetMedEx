@@ -314,7 +314,7 @@ selection_info = html.Div(
             [
                 html.Div(
                     [
-                        html.H6("📊 Selection Summary", className="mb-0"),
+                        html.H6("🎯 Chat Scope & Selection", className="mb-0"),
                         html.Span(
                             [
                                 html.I(
@@ -323,9 +323,9 @@ selection_info = html.Div(
                                     style={"cursor": "pointer", "fontSize": "0.9rem"},
                                 ),
                                 dbc.Tooltip(
-                                    "This count includes all unique PMIDs from selected nodes and edges. "
-                                    "It may be larger than the 'Network Statistics' count because it includes "
-                                    "PMIDs from isolated nodes that have no edges.",
+                                    "By default, Chat is ready to answer questions across the entire indexed network. "
+                                    "If you select nodes/edges in the graph, click 'Focus Chat on Selection' to narrow "
+                                    "the literature scope to that specific sub-network.",
                                     target="selection-summary-info",
                                     placement="right",
                                 ),
@@ -342,7 +342,7 @@ selection_info = html.Div(
                                     [
                                         html.Span("Articles: ", className="text-muted small"),
                                         html.Span(
-                                            "0", id="chat-abstract-count", className="fw-bold"
+                                            "All", id="chat-abstract-count", className="fw-bold"
                                         ),
                                     ]
                                 ),
@@ -354,7 +354,7 @@ selection_info = html.Div(
                                 html.Div(
                                     [
                                         html.Span("Nodes: ", className="text-muted small"),
-                                        html.Span("0", id="chat-node-count", className="fw-bold"),
+                                        html.Span("All", id="chat-node-count", className="fw-bold"),
                                     ]
                                 ),
                             ],
@@ -365,7 +365,7 @@ selection_info = html.Div(
                                 html.Div(
                                     [
                                         html.Span("Edges: ", className="text-muted small"),
-                                        html.Span("0", id="chat-edge-count", className="fw-bold"),
+                                        html.Span("All", id="chat-edge-count", className="fw-bold"),
                                     ]
                                 ),
                             ],
@@ -378,9 +378,10 @@ selection_info = html.Div(
             className="mb-3",
         ),
         dbc.Button(
-            [html.I(className="bi bi-chat-dots me-2"), "Analyze Selection"],
+            [html.I(className="bi bi-globe me-2"), "Scope: Full Network (Ready)"],
             id="analyze-selection-btn",
-            color="success",
+            color="secondary",
+            outline=True,
             className="w-100 mb-2",
             disabled=True,
         ),
@@ -516,6 +517,7 @@ chat_panel = html.Div(
         dcc.Store(id="chat-history-store", data=[]),
         dcc.Store(id="selected-edges-data", data=None),
         dcc.Store(id="suggested-question-store", data=None),
+        dcc.Store(id="chat-scope-state", data="full"),
     ],
     id="chat-panel-container",
     style=display.none,

@@ -604,7 +604,7 @@ def callbacks(app):
             return window.dash_clientside.no_update;
         }
         """,
-        Output("analyze-selection-btn", "children"),
+        Output("analyze-selection-btn", "children", allow_duplicate=True),
         Input("analyze-selection-btn", "n_clicks"),
         prevent_initial_call=True,
     )
@@ -645,6 +645,9 @@ def callbacks(app):
             Output("chat-edge-count", "children"),
             Output("chat-abstract-count", "children"),
             Output("analyze-selection-btn", "disabled", allow_duplicate=True),
+            Output("analyze-selection-btn", "children", allow_duplicate=True),
+            Output("analyze-selection-btn", "color", allow_duplicate=True),
+            Output("analyze-selection-btn", "outline", allow_duplicate=True),
         ],
         [
             # Use 'cy' as the ID for the actual Cytoscape component
@@ -653,13 +656,17 @@ def callbacks(app):
         ],
         [
             State("current-session-path", "data"),
+            State("chat-scope-state", "data"),
         ],
         prevent_initial_call="initial_duplicate",
     )
-    def update_selection_count(selected_nodes, selected_edges, session_data):
+    def update_selection_count(selected_nodes, selected_edges, session_data, scope_state):
         """
         Update selection count based on graph selection.
-        When nothing is selected, defaults to Full Graph scope with all abstracts available.
+        Dynamically adapts the scope button:
+        - When nothing is selected & scope is full: Shows 'Scope: Full Network (Ready)' (disabled outline).
+        - When nothing is selected & scope is subnetwork: Shows 'Reset to Full Network' (active outline).
+        - When nodes/edges are selected: Shows 'Focus Chat on Selection (N)' (active primary).
         """
         # Filter out community nodes from count
         real_selected_nodes = []
@@ -680,13 +687,18 @@ def callbacks(app):
                 except Exception:
                     pass
             article_label = f"All ({total_articles})" if total_articles > 0 else "All"
-            return "All", "All", article_label, True
+
+            if scope_state == "subnetwork":
+                btn_children = [html.I(className="bi bi-arrow-counterclockwise me-2"), "Reset to Full Network"]
+                return "Sub-network", "Sub-network", "Sub-network", False, btn_children, "info", True
+            else:
+                btn_children = [html.I(className="bi bi-globe me-2"), "Scope: Full Network (Ready)"]
+                return "All", "All", article_label, True, btn_children, "secondary", True
 
         node_count = len(real_selected_nodes)
         edge_count = len(selected_edges) if selected_edges else 0
 
         # Extract unique PMIDs from selected edges AND nodes
-        # This matches the RAG indexing logic which indexes documents from both sources
         pmids = set()
         if selected_edges:
             for edge in selected_edges or []:
@@ -697,7 +709,6 @@ def callbacks(app):
                     elif isinstance(edge_pmids, str) and edge_pmids:
                         pmids.add(edge_pmids)
 
-        # Also include PMIDs from selected nodes (union, not fallback)
         if real_selected_nodes:
             for node in real_selected_nodes or []:
                 if isinstance(node, dict) and "pmids" in node:
@@ -708,11 +719,10 @@ def callbacks(app):
                         pmids.add(node_pmids)
 
         article_count = len(pmids)
+        btn_children = [html.I(className="bi bi-bullseye me-2"), f"Focus Chat on Selection ({article_count})"]
+        btn_disabled = article_count == 0
 
-        # Enable button if we have at least one article
-        button_disabled = article_count == 0
-
-        return str(node_count), str(edge_count), str(article_count), button_disabled
+        return str(node_count), str(edge_count), str(article_count), btn_disabled, btn_children, "primary", False
 
     @app.callback(
         [
@@ -1366,12 +1376,14 @@ def callbacks(app):
             Output("suggested-question-store", "data", allow_duplicate=True),
             Output("sidebar-panel-toggle", "active_tab", allow_duplicate=True),
             Output("twohop-highlight-paths", "data", allow_duplicate=True),
+            Output("chat-scope-state", "data", allow_duplicate=True),
         ],
         Input("analyze-selection-btn", "n_clicks"),
         [
             State("cy", "selectedNodeData"),
             State("cy", "selectedEdgeData"),
             State("current-session-path", "data"),
+            State("chat-scope-state", "data"),
             State("session-language", "data"),
             State("data-input", "value"),
             State("llm-provider-selector", "value"),
@@ -1410,8 +1422,8 @@ def callbacks(app):
             ),
             (
                 Output("analyze-selection-btn", "children", allow_duplicate=True),
-                [html.I(className="bi bi-arrow-repeat bi-spin me-2"), "Analyzing..."],
-                [html.I(className="bi bi-chat-dots me-2"), "Analyze Selection"],
+                [html.I(className="bi bi-arrow-repeat bi-spin me-2"), "Updating Scope..."],
+                no_update,
             ),
         ],
         progress=[
@@ -1427,6 +1439,7 @@ def callbacks(app):
         selected_nodes,
         selected_edges,
         session_data,
+        scope_state,
         session_language,
         search_query,
         llm_provider,
@@ -1460,10 +1473,7 @@ def callbacks(app):
         logger.info("initialize_chat (MANUAL) triggered")
         global _sessions
 
-        # Reset button content
-        reset_btn = [html.I(className="bi bi-chat-dots me-2"), "Analyze Selection"]
-
-        if not n_clicks or not (selected_edges or selected_nodes):
+        if not n_clicks:
             raise dash.exceptions.PreventUpdate
 
         try:
@@ -1508,6 +1518,7 @@ def callbacks(app):
                     no_update,
                     "chat",
                     [],
+                    scope_state,
                 )
 
             llm_client = _initialize_llm_from_callback_state(
@@ -1558,6 +1569,7 @@ def callbacks(app):
                     no_update,
                     "chat",
                     [],
+                    scope_state,
                 )
 
             # Load the graph to get abstracts
@@ -1575,6 +1587,7 @@ def callbacks(app):
                     no_update,
                     "chat",
                     [],
+                    scope_state,
                 )
 
             set_progress((5, "🔬 Loading graph..."))
@@ -1599,6 +1612,54 @@ def callbacks(app):
                 effective_language = session_language
             else:
                 effective_language = "English"
+
+            # Check if user clicked "Reset to Full Network" (no selection present)
+            if not (selected_edges or selected_nodes):
+                set_progress((30, "🌐 Restoring Full Network scope..."))
+                documents = _abstract_documents_from_graph(G)
+                rag_system = AbstractRAG(llm_client)
+                rag_system.index_abstracts(documents)
+                from netmedex.graph_rag import GraphRetriever
+                graph_retriever = GraphRetriever(G, node_rag=None)
+                session = ChatSession(
+                    rag_system,
+                    chat_llm_client,
+                    graph_retriever=graph_retriever,
+                    topic=search_query if search_query else "biomedical research overview",
+                )
+                session_id = savepath["graph"]
+                _sessions[session_id] = {
+                    "session": session,
+                    "rag": rag_system,
+                    "query_language": effective_language,
+                    "initial_language": effective_language,
+                }
+                context_banner = [
+                    html.Div(
+                        [
+                            html.Span("🔍 Research Context: ", className="fw-bold"),
+                            html.Span(f"Full Dataset Summary · '{search_query}'" if search_query else "Full Dataset Summary"),
+                        ],
+                        className="chat-context-query",
+                    )
+                ]
+                reset_btn = [html.I(className="bi bi-globe me-2"), "Scope: Full Network (Ready)"]
+                set_progress((100, "✅ Full Network restored!"))
+                return (
+                    True,
+                    "🟢 Scope: Full Network restored (All abstracts indexed)",
+                    False,
+                    False,
+                    {"display": "block"},
+                    context_banner,
+                    {"display": "block"},
+                    no_update,
+                    reset_btn,
+                    None,
+                    "chat",
+                    [],
+                    "full",
+                )
 
             raw_id_to_node = {str(nid): (nid, data) for nid, data in G.nodes(data=True)}
             cy_id_to_raw_id = {
@@ -1787,6 +1848,7 @@ def callbacks(app):
                     no_update,
                     "chat",
                     [],
+                    scope_state,
                 )
 
             set_progress((12, f"📄 Preparing {len(documents)} abstracts..."))
@@ -2077,6 +2139,7 @@ def callbacks(app):
             except Exception as _e:
                 logger.error(f"Failed to save initial chat history: {_e}")
 
+            reset_btn = [html.I(className="bi bi-arrow-counterclockwise me-2"), "Reset to Full Network"]
             return (
                 True,
                 _index_summary,
@@ -2090,6 +2153,7 @@ def callbacks(app):
                 None,  # ⚠️ FIX: Clear suggested-question-store on re-initialization
                 "chat",
                 twohop_paths,
+                "subnetwork",
             )
 
         except Exception as e:
@@ -2107,6 +2171,7 @@ def callbacks(app):
                 no_update,
                 "chat",
                 [],
+                scope_state,
             )
 
     @app.callback(
