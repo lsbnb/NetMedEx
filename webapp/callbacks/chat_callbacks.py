@@ -357,30 +357,41 @@ def rename_suggested_question_ids(node, suffix="-modal"):
 
 
 # Helper to extract suggested questions from AI response.
-# Relies solely on the explicit [Q1:] / [Q2:] / [Q3:] markers that the system
-# prompt instructs the LLM to emit.  Previous broad keyword matching (e.g.
-# "追問", "建議問題" as substrings) would falsely enter the suggestion section
-# inside 2-hop inference text, swallowing that content.
-# The model sometimes numbers suggestions in the answer's language instead of
-# the [Q1:] markers the prompt asks for ("[問題一：...]", "问题2：", "質問3:"),
-# which left them in the answer text as bracketed lines. Map them to Qn first.
+# Helper to extract suggested questions from AI response.
+# Relies on explicit [Q1:] / [Q2:] / [Q3:] markers that the system
+# prompt instructs the LLM to emit, while supporting localized variants
+# (e.g. "[問題一：...]", "[建議問題 1: ...]", "[Question 1: ...]", "[Q1 - ...]")
+# to prevent bare bracketed questions from leaking into the body where Markdown
+# renders them as page-reloading reference links.
+_CJK_NUMBERS = {
+    "一": "1", "二": "2", "三": "3", "四": "4", "五": "5",
+    "１": "1", "２": "2", "３": "3", "４": "4", "５": "5"
+}
+
 _LOCALIZED_QUESTION_MARKER = re.compile(
-    r"(?:問題|问题|質問|질문)\s*([一二三四五12345１２３４５])\s*[:：.．]"
+    r"(?:\[|\b)(?:\*\*)?(?:(?:建議|建议|推薦|推荐|後續|后续|追問|追问)?(?:問題|问题|質問|질문)|Question|Q)[^\S\r\n]*([1-5一二三四五１２３４５])(?:\*\*)?[^\S\r\n]*[:：.．、-][^\S\r\n]*",
+    re.IGNORECASE,
 )
-_MARKER_NUMBER = {"一": "1", "二": "2", "三": "3", "四": "4", "五": "5",
-                  "１": "1", "２": "2", "３": "3", "４": "4", "５": "5"}
+
+_SUGGESTION_HEADER_PATTERN = re.compile(
+    r"(?:\n|^)\s*(?:[-*•]|\d+\.)?\s*(?:#+\s*)?(?:Layer\s*5|建議(?:的)?(?:後續)?問題|推薦問題|建议(?:的)?(?:后续)?问题|推荐问题|提案された質問|권장\s*후속\s*질문|Suggested(?:\s+Follow-up)?\s+Questions?)[^\n]*",
+    re.IGNORECASE,
+)
 
 
-def parse_suggestions(content):
+def parse_suggestions(content, language=None):
     if not content:
         return [], ""
-    content = _LOCALIZED_QUESTION_MARKER.sub(
-        lambda m: f"Q{_MARKER_NUMBER.get(m.group(1), m.group(1))}:", content
-    )
 
     def _default_questions(text: str) -> list[str]:
+        if language == "English":
+            return [
+                "Which evidence most strongly supports the current conclusion",
+                "Which PMIDs provide direct mechanistic evidence",
+                "What is the highest-priority hypothesis to validate next",
+            ]
         has_cjk = any("\u4e00" <= c <= "\u9fff" for c in text)
-        if has_cjk:
+        if has_cjk or (language and language != "English"):
             return [
                 "哪些證據最能支持目前的核心結論",
                 "哪些 PMID 提供直接機制證據",
@@ -397,9 +408,11 @@ def parse_suggestions(content):
         seen: set = set()
         for q in raw_list:
             q = re.sub(r"\s+", " ", q).strip()
-            # Strip leading/trailing asterisks or brackets if they were captured
-            q = re.sub(r"^[\s*_\[\]()\"'-]+|[\s*_\[\]()\"'-]+$", "", q)
+            # Strip markdown bolding, quotes, brackets, list prefixes
+            q = re.sub(r"^[\s*_\[\]()\"'•\d.:-]+|[\s*_\[\]()\"'-]+$", "", q).strip()
             q = q.rstrip("?？.！!").strip()
+            if language == "English" and any("\u4e00" <= c <= "\u9fff" for c in q):
+                continue
             if q and len(q) > 3 and q.lower() not in seen:
                 suggestions.append(q)
                 seen.add(q.lower())
@@ -407,57 +420,76 @@ def parse_suggestions(content):
                 break
         return suggestions
 
-    # Unified Q1 search pattern:
-    # Matches Q1 optionally surrounded by asterisks/brackets, followed by colon/dot, and any trailing spaces/punctuation.
+    def _norm_marker(m):
+        num = _CJK_NUMBERS.get(m.group(1), m.group(1))
+        prefix = "[" if m.group(0).startswith("[") else ""
+        return f"{prefix}Q{num}: "
+
+    # 1. Normalize localized markers into uniform [Qn: ...
+    normalized = _LOCALIZED_QUESTION_MARKER.sub(_norm_marker, content)
+
+    # 2. Check for Q1 marker
     q1_pattern = r"(?:\*\*|)?\[?(?:\*\*|)?\bQ1\b[\]*]*\s*[:.][\]*:\s.-]*"
-    q1_match = re.search(q1_pattern, content, re.IGNORECASE)
+    q1_match = re.search(q1_pattern, normalized, re.IGNORECASE)
 
     if not q1_match:
-        # No Q1 marker found at all — fall back to generic default questions
-        # so that pill buttons always appear even when the LLM omits the markers.
-        if re.search(r"Suggested(?:\s+Follow-up)?\s+Questions?", content, re.IGNORECASE):
-            return _default_questions(content), content
-        return _default_questions(content), content  # always show fallback pills
+        # Check if there is an explicit list under a suggested-question header
+        header_pattern = r"(?:\n|^)[^\S\r\n]*(?:#+\s*)?(?:Layer\s*5|建議(?:的)?(?:後續)?問題|推薦問題|建议(?:的)?(?:后续)?问题|推荐问题|Suggested(?:\s+Follow-up)?\s+Questions?)[^\n]*\n"
+        h_match = re.search(header_pattern, normalized, re.IGNORECASE)
+        if h_match:
+            tail = normalized[h_match.end():]
+            lines = [line.strip() for line in tail.split("\n") if line.strip()]
+            list_items = []
+            for line in lines:
+                cleaned_line = re.sub(r"^(?:[-*•]|\d+\.)\s*", "", line).strip()
+                cleaned_line = re.sub(r"^\[|\]$", "", cleaned_line).strip()
+                if cleaned_line:
+                    list_items.append(cleaned_line)
+            cleaned = _clean_questions(list_items)
+            if cleaned:
+                before = normalized[:h_match.start()].rstrip()
+                return cleaned, before
+        return _default_questions(content), content
 
     cut = q1_match.start()
 
-    # Check if bracketed format (brackets enclosing the entire question rather than just the marker)
+    # Check if bracketed format
     matched_text = q1_match.group(0)
     q1_idx = matched_text.lower().find("q1")
     has_leading_bracket = "[" in matched_text[:q1_idx]
 
-    # Find the position of the colon or dot
     colon_match = re.search(r"[:.]", matched_text)
     colon_idx = colon_match.start() if colon_match else len(matched_text)
     has_bracket_before_colon = "]" in matched_text[:colon_idx]
 
     use_bracketed = has_leading_bracket and not has_bracket_before_colon
 
-    before = content[:cut].rstrip()
+    before = normalized[:cut].rstrip()
     before = re.sub(
-        r"\n[^\n]*(?:Layer\s*5|建議問題|Suggested(?:\s+Follow-up)?\s+Questions?|"
+        r"\n[^\n]*(?:Layer\s*5|建議(?:的)?(?:後續)?問題|推薦問題|建议(?:的)?(?:后续)?问题|推荐问题|Suggested(?:\s+Follow-up)?\s+Questions?|"
         r"建議的問題|提案された質問|권장 후속 질문)[^\n]*$",
         "",
         before,
         flags=re.IGNORECASE,
     ).rstrip()
+    before = re.sub(r"\n\s*[-*•\d.]+\s*$", "", before).rstrip()
 
-    tail = content[cut:]
+    tail = normalized[cut:]
 
     if use_bracketed:
-        # Matches [Q1: text] or [**Q1**: text] or [**Q1:** text]
         raw_qs = re.findall(
             r"\[(?:\*\*)?Q\d+(?:\*\*)?\s*[:.]\s*(.*?)\]",
             tail,
             re.IGNORECASE | re.DOTALL,
         )
     else:
-        # Split on any Q\d+ marker variation
         marker_pattern = r"(?:\*\*|)?\[?(?:\*\*|)?\bQ\d+\b[\]*]*\s*[:.][\]*:\s.-]*"
         parts = re.split(marker_pattern, tail, flags=re.IGNORECASE)
         raw_qs = [p.strip() for p in parts if p.strip()]
 
     suggestions = _clean_questions(raw_qs)
+    if not suggestions:
+        suggestions = _default_questions(content)
     return suggestions, before
 
 
@@ -1125,7 +1157,14 @@ def callbacks(app):
 
             # Store session
             session_id = savepath["graph"]
-            _sessions[session_id] = {"session": session, "rag": rag_system}
+            _sessions[session_id] = {
+                "session": session,
+                "rag": rag_system,
+                "query_language": effective_language,
+                "initial_language": effective_language,
+            }
+            if hasattr(session, "session_language"):
+                session.session_language = effective_language
 
             prompt_lang = effective_language
             # The bootstrap prompt is kept short and uses a special sentinel so that
@@ -1154,7 +1193,7 @@ def callbacks(app):
                 summary_content = summary_result.get("message") or (
                     summary_msg.content if summary_msg else ""
                 )
-                suggestions, clean_content = parse_suggestions(summary_content)
+                suggestions, clean_content = parse_suggestions(summary_content, language=effective_language)
                 summary_component = create_message_component(
                     "assistant",
                     clean_content,
@@ -1824,7 +1863,14 @@ def callbacks(app):
 
             # Register the new session (old NodeRAG was already closed before NodeRAG init above)
             session_id = savepath["graph"]
-            _sessions[session_id] = {"session": session, "rag": rag_system}
+            _sessions[session_id] = {
+                "session": session,
+                "rag": rag_system,
+                "query_language": effective_language,
+                "initial_language": effective_language,
+            }
+            if hasattr(session, "session_language"):
+                session.session_language = effective_language
 
             context_banner = [
                 html.Div(
@@ -1885,7 +1931,7 @@ def callbacks(app):
                 summary_content = summary_result.get("message") or (
                     summary_msg.content if summary_msg else ""
                 )
-                suggestions, clean_content = parse_suggestions(summary_content)
+                suggestions, clean_content = parse_suggestions(summary_content, language=effective_language)
                 cited_in_summary = sorted(
                     set(re.findall(r"(?i)PMID[:\s]\s*(\d{7,10})", summary_content))
                     | set(re.findall(r"\[(\d{7,10})\]", summary_content))
@@ -2085,7 +2131,11 @@ def callbacks(app):
         else:
             user_input = main_input if trigger_id == "chat-send-btn" else modal_input
 
-        if not user_input or not user_input.strip():
+        if isinstance(user_input, list):
+            user_input = " ".join(str(x) for x in user_input if x is not None)
+        user_input = str(user_input).strip() if user_input is not None else ""
+
+        if not user_input:
             raise dash.exceptions.PreventUpdate
 
         # Guard: session may be missing if server was restarted after graph was built
@@ -2179,10 +2229,52 @@ def callbacks(app):
             from webapp.callbacks.pipeline import detect_query_language
             from webapp.components.chat import create_message_component
 
-            # Response language follows the user's current message.
-            # If the script cannot be determined, detect_query_language returns
-            # "English" as the default — matching the "fallback to English" rule.
-            effective_language = detect_query_language(user_input)
+            # Maintain language consistency with the session's initial query
+            saved_lang = session_data.get("initial_language") or session_data.get("query_language")
+            if not saved_lang and hasattr(session, "session_language"):
+                saved_lang = session.session_language
+            if not saved_lang and _session_language:
+                saved_lang = _session_language
+            if not saved_lang and search_query:
+                saved_lang = detect_query_language(search_query)
+            if not saved_lang:
+                saved_lang = "English"
+
+            # Check if user explicitly typed in a CJK language (e.g. >= 2 characters)
+            cjk_chars = [
+                c
+                for c in user_input
+                if "\u4e00" <= c <= "\u9fff"
+                or "\u3040" <= c <= "\u30ff"
+                or "\uac00" <= c <= "\ud7af"
+            ]
+            has_cjk_intent = len(cjk_chars) >= 2
+
+            if has_cjk_intent:
+                # User intentionally typed Chinese/Japanese/Korean text
+                effective_language = detect_query_language(user_input)
+            elif (
+                saved_lang != "English"
+                and len(user_input.split()) <= 4
+                and not re.search(
+                    r"\b(what|how|why|which|can|is|are|tell|explain|show|describe)\b",
+                    user_input,
+                    re.IGNORECASE,
+                )
+            ):
+                # The user is querying a biomedical entity or symbol (e.g. "EGFR", "T790M", "osimertinib")
+                # within an ongoing non-English session. Maintain the original session language!
+                effective_language = saved_lang
+            elif saved_lang == "English":
+                # If the session was initialized in English, strictly keep English unless explicit CJK intent
+                effective_language = "English"
+            else:
+                effective_language = detect_query_language(user_input)
+
+            # Persist language state
+            session_data["query_language"] = effective_language
+            if hasattr(session, "session_language"):
+                session.session_language = effective_language
 
             # Pass focus_nodes=None so find_relevant_nodes() runs fresh on each
             # user question — reusing the initial selection caused every follow-up
@@ -2211,7 +2303,7 @@ def callbacks(app):
                 response_content = response.get("message") or (
                     assistant_msg_obj.content if assistant_msg_obj else ""
                 )
-                suggestions, clean_content = parse_suggestions(response_content)
+                suggestions, clean_content = parse_suggestions(response_content, language=effective_language)
 
                 # Sources = only show PMIDs actually cited/mentioned in the text
                 cited_in_response = sorted(
@@ -2858,8 +2950,11 @@ def callbacks(app):
             inputs = ctx.inputs_list[0]
             for i, input_item in enumerate(inputs):
                 if input_item["id"]["index"] == triggered_index:
-                    matched_text = question_texts[i]
-                    return "", "", matched_text, "chat"
+                    raw_text = question_texts[i]
+                    if isinstance(raw_text, list):
+                        raw_text = " ".join(str(item) for item in raw_text if item is not None)
+                    matched_text = str(raw_text).strip() if raw_text is not None else ""
+                    return "", "", matched_text, no_update
         except Exception as e:
             logger.error(f"Error identifying clicked question: {e}")
 

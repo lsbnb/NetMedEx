@@ -220,8 +220,26 @@ window.dash_clientside.clientside = {
                   },
                   {
                     props: {
-                      children: `PMID: ${pmid}`,
-                      style: { fontSize: "0.8em", marginTop: "4px", color: "#6c757d" }
+                      children: [
+                        "PMID: ",
+                        {
+                          type: "A",
+                          namespace: "dash_html_components",
+                          props: {
+                            href: `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`,
+                            target: "_blank",
+                            rel: "noopener noreferrer",
+                            children: `${pmid}`,
+                            style: {
+                              color: "#0d6efd",
+                              textDecoration: "underline",
+                              cursor: "pointer",
+                              fontWeight: "500"
+                            }
+                          }
+                        }
+                      ],
+                      style: { fontSize: "0.85em", marginTop: "4px", color: "#6c757d" }
                     },
                     type: "P",
                     namespace: "dash_html_components"
@@ -978,10 +996,58 @@ document.addEventListener("click", function (e) {
   }, 2000);
 });
 
-// Chat Send Button Processing Feedback
+// Prevent accidental reload from empty, fragment, or pseudo-reference links in chat markdown
+document.addEventListener("click", function (e) {
+  const link = e.target.closest("#chat-messages a, #modal-chat-content a");
+  if (!link) return;
+  const href = link.getAttribute("href");
+  if (!href || href === "#" || href.trim() === "" || href.startsWith("javascript:")) {
+    e.preventDefault();
+    e.stopPropagation();
+    return false;
+  }
+  // Allow real external links (PubMed, HTTPS/HTTP URLs) but prevent relative path navigations that reload the app
+  if (!href.startsWith("http://") && !href.startsWith("https://") && !href.startsWith("mailto:")) {
+    e.preventDefault();
+    e.stopPropagation();
+    return false;
+  }
+});
+
+// Chat Send Button & Suggested Questions Processing Feedback
 document.addEventListener("click", function (e) {
   const btn = e.target.closest(".suggested-question-btn, #chat-send-btn, #modal-chat-send-btn");
   if (!btn) return;
+
+  // Handle suggested question pills: immediate visual feedback and debounce/disable
+  if (btn.classList.contains("suggested-question-btn")) {
+    if (btn.dataset.clicked === "true") {
+      e.preventDefault();
+      e.stopPropagation();
+      return false;
+    }
+    btn.dataset.clicked = "true";
+
+    // Disable all suggestion buttons in this group to avoid race conditions
+    const parentContainer = btn.closest(".message-suggestions") || btn.parentElement;
+    if (parentContainer) {
+      const allPills = parentContainer.querySelectorAll(".suggested-question-btn");
+      allPills.forEach((p) => {
+        p.style.pointerEvents = "none";
+        p.style.opacity = p === btn ? "1.0" : "0.5";
+      });
+    }
+
+    // Add inline micro-spinner to the clicked button
+    if (!btn.querySelector(".spinner-border")) {
+      const spinner = document.createElement("span");
+      spinner.className = "spinner-border spinner-border-sm me-1";
+      spinner.setAttribute("role", "status");
+      spinner.setAttribute("aria-hidden", "true");
+      btn.prepend(spinner);
+    }
+  }
+
   btn.classList.add("processing");
 
   const thinkingHTML = '<span class="chat-thinking-dots"><span></span><span></span><span></span></span>';

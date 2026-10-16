@@ -562,14 +562,20 @@ a:hover {
 .Select-value,
 .Select-value-label,
 .Select-input,
-.Select-placeholder,
 [class*="-control"],
 [class*="-singleValue"],
-[class*="-placeholder"],
 [class*="-ValueContainer"],
 [class*="-Input"] {
     color: #1f0737 !important;
     background-color: #ffffff !important;
+}
+
+.Select-placeholder,
+[class*="-placeholder"],
+#connect-node-select .Select-placeholder,
+#connect-node-select [class*="-placeholder"] {
+    color: #6c757d !important;
+    background-color: transparent !important;
 }
 
 [class*="-singleValue"],

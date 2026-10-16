@@ -73,16 +73,25 @@ class ChatSession:
     # for follow-up questions. Token the LLM must return verbatim (and only that)
     # when the tier-1 (previous-reply-PMIDs-only) context can't answer the question.
     _PMID_GROUNDING_SENTINEL = "__NEED_WIDER_SEARCH__"
-    # Deterministic disclosure appended (by code, not trusted to the LLM) whenever
-    # tier 2 cites a PMID that wasn't already part of the previous reply.
-    _PMID_GROUNDING_DISCLOSURE_TEMPLATE = (
-        "前次回覆之文獻與圖譜節點未記載此資訊，"
-        "本題答案由已建立索引之 PubMed 文獻庫中新增檢索的 PMID: {pmids} 補充提供。"
-    )
-    # Returned verbatim, bypassing the LLM entirely, when even the full index has
-    # nothing -- mirrors _build_entity_listing_response's bypass-for-determinism
-    # pattern so this exact wording can never be paraphrased away.
-    _PMID_GROUNDING_REFUSAL = "根據目前已建立索引之 PubMed 文獻與圖譜，無法回答此追問。"
+    # Multilingual deterministic disclosures appended whenever tier 2 cites a PMID that wasn't part of previous reply
+    _PMID_GROUNDING_DISCLOSURES = {
+        "English": "This answer is supplemented by newly retrieved PMID: {pmids} from the indexed PubMed literature database.",
+        "Traditional Chinese": (
+            "前次回覆之文獻與圖譜節點未記載此資訊，"
+            "本題答案由已建立索引之 PubMed 文獻庫中新增檢索的 PMID: {pmids} 補充提供。"
+        ),
+        "Japanese": "この回答は、インデックス化されたPubMed文献データベースから新しく検索されたPMID: {pmids} によって補足されています。",
+        "Korean": "이 답변은 색인된 PubMed 문헌 데이터베이스에서 새로 검색된 PMID: {pmids} 로 보완되었습니다.",
+    }
+    _PMID_GROUNDING_REFUSALS = {
+        "English": "Based on the currently indexed PubMed literature and knowledge graph, this follow-up question cannot be answered.",
+        "Traditional Chinese": "根據目前已建立索引之 PubMed 文獻與圖譜，無法回答此追問。",
+        "Japanese": "現在インデックス化されているPubMed文献および知識グラフに基づき、このフォローアップ質問には回答できません。",
+        "Korean": "현재 색인된 PubMed 문헌 및 지식 그래프를 기반으로 이 후속 질문에 답변할 수 없습니다.",
+    }
+    # Default backward compatibility templates align with default session_language="English":
+    _PMID_GROUNDING_DISCLOSURE_TEMPLATE = _PMID_GROUNDING_DISCLOSURES["English"]
+    _PMID_GROUNDING_REFUSAL = _PMID_GROUNDING_REFUSALS["English"]
 
     def __init__(
         self,
@@ -117,6 +126,7 @@ class ChatSession:
         # Full unbounded message log used exclusively for export (download history).
         # Never trimmed — mirrors what the user sees in the UI chat panel.
         self.full_history: list[ChatMessage] = []
+        self.session_language: str = "English"
 
         # system_prompt is the core ROLE, OPERATIONAL RULES and OUTPUT STRUCTURE.
         self.system_prompt = """### ROLE
@@ -926,6 +936,26 @@ Each question MUST:
         assistant_content = self._strip_generic_subtype_prefix(assistant_content)
         return assistant_content
 
+    @staticmethod
+    def _clean_english_purity(text: str) -> str:
+        """Replace accidental Chinese headings or prompt leakage with proper English headings."""
+        if not text:
+            return text
+        replacements = [
+            (r"(?i)#*\s*直接文獻證據", "## Layer 1 — Evidence-Based Answer"),
+            (r"(?i)#*\s*關聯推論\s*/\s*推測假說|#*\s*關聯推論", "## Layer 2 — Association / Speculative Inference"),
+            (r"(?i)#*\s*因果生物機制假說", "## Layer 3 — Causal Biomedical Mechanism"),
+            (r"(?i)#*\s*整合摘要", "## Layer 4 — Final Integrated Summary"),
+            (r"(?i)#*\s*建議(?:的)?(?:後續)?問題[:：]?", "## Layer 5 — Suggested Follow-up Questions"),
+            (r"\[直接回答\]", "[Direct Answer]"),
+            (r"(?m)^\s*建議問題[:：]", "Suggested Questions:"),
+            (r"(?m)^\s*推薦問題[:：]", "Suggested Questions:"),
+        ]
+        res = text
+        for pat, rep in replacements:
+            res = re.sub(pat, rep, res)
+        return res
+
     def _finalize_chat_turn(
         self,
         user_msg: ChatMessage,
@@ -941,6 +971,9 @@ Each question MUST:
         grounding tiers so citation handling and history bookkeeping never
         diverge between them.
         """
+        if getattr(self, "session_language", "English") == "English":
+            assistant_content = self._clean_english_purity(assistant_content)
+
         if final_sources is None:
             cited_pmids = set(
                 re.findall(r"(?i)PMID[:\s]\s*(\d{7,10})", assistant_content)
@@ -1143,9 +1176,12 @@ Each question MUST:
         # pmids_used rather than the text length.
         tier2_has_content = bool(tier2_pmids_used) or bool(tier2_graph_context.strip())
         if not tier2_has_content:
+            refusal_text = self._PMID_GROUNDING_REFUSALS.get(
+                session_language, self._PMID_GROUNDING_REFUSALS["English"]
+            )
             return self._finalize_chat_turn(
                 user_msg=user_msg,
-                assistant_content=self._PMID_GROUNDING_REFUSAL,
+                assistant_content=refusal_text,
                 pmids_used=[],
                 twohop_paths=[],
                 suggest_semantic_edge_method=False,
@@ -1176,9 +1212,10 @@ Each question MUST:
         )
         new_pmids = sorted(cited_pmids - previous_pmids)
         if new_pmids:
-            disclosure = self._PMID_GROUNDING_DISCLOSURE_TEMPLATE.format(
-                pmids=", ".join(new_pmids)
+            disc_template = self._PMID_GROUNDING_DISCLOSURES.get(
+                session_language, self._PMID_GROUNDING_DISCLOSURES["English"]
             )
+            disclosure = disc_template.format(pmids=", ".join(new_pmids))
             tier2_answer = f"{tier2_answer}\n\n---\n\n{disclosure}"
 
         final_sources = [p for p in tier2_pmids_used if p in cited_pmids]
@@ -1225,6 +1262,7 @@ Each question MUST:
             Dictionary with response and metadata
         """
         try:
+            self.session_language = session_language
             # Add user message to history
             user_msg = ChatMessage(role="user", content=user_message)
             self.history.append(user_msg)
@@ -1612,7 +1650,15 @@ Each question MUST:
             context_str = "N/A"
 
         lang_directive = ""
-        if session_language and session_language != "English":
+        if session_language == "English":
+            lang_directive = (
+                "\n[CRITICAL LANGUAGE REQUIREMENT: The user's query is in English. "
+                "You MUST write the ENTIRE response (including ALL section headings, "
+                "sub-labels, tables, and suggested follow-up questions) purely in English. "
+                "Do NOT use any Chinese, Japanese, Korean, or other non-English characters anywhere in your response. "
+                "Keep all headings and labels strictly in English as specified in the OUTPUT STRUCTURE.]"
+            )
+        elif session_language:
             lang_directive = (
                 f"\n[CRITICAL LANGUAGE REQUIREMENT: You MUST write the ENTIRE response (including ALL section headings, "
                 f"bold sub-labels, and content) in {session_language}. Do NOT write any part of the final response "

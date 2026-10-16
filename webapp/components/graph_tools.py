@@ -107,15 +107,22 @@ core_connect = html.Div(
     [
         generate_param_title(
             "Connect to Core Nodes",
-            "Search one or more entities in the full knowledge graph and add their\n"
-            "best paths to the core nodes shown at start, within the hop limit.\n"
-            "Paths prefer fewer hops and edges supported by more papers, and avoid\n"
-            "detours through generic hubs (e.g. patient, inflammation).",
+            "【Overview】\n"
+            "Search for entities from the full knowledge base that are not currently displayed in the network "
+            "(e.g. specific genes, miRNAs, diseases, or drugs), and automatically find and add their most informative, "
+            "high-confidence paths to the core nodes.\n\n"
+            "【Usage】\n"
+            "1. Search and select the external entities you want to expand.\n"
+            "2. Set Max hops (maximum intermediate hops, default 3).\n"
+            "3. Click 'Add & connect' to add the new entities and their connecting paths to the network.\n\n"
+            "【Note】\n"
+            "• If a selected entity already exists in the current network view, the system will highlight and focus on it directly without duplicating nodes.\n"
+            "• The algorithm favors paths with fewer hops and higher literature support, while automatically penalizing generic hub detours.",
         ),
         dcc.Dropdown(
             id="connect-node-select",
             options=[],
-            placeholder="Type entities, e.g. miR-21, NLRP3, IL-6",
+            placeholder="Search entities to expand, e.g. miR-21, NLRP3",
             multi=True,
             searchable=True,
             clearable=True,

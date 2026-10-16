@@ -8,6 +8,7 @@ message display, input box, and source citations.
 """
 
 import re
+import uuid
 
 import dash_bootstrap_components as dbc
 from dash import dcc, html
@@ -17,10 +18,11 @@ from webapp.utils import display
 
 # "[some text]" with no "(url)" is a Markdown shortcut reference link: Dash's
 # Markdown renders it as a link with no target, and clicking it reloads the page
-# (the app falls back to the Search panel). Seen with a suggested question the
-# model wrote as "[問題一：...]". Escape every bracket pair that is not part of a
-# real link; fenced code (Mermaid "A[label]" syntax) is left untouched.
-_BARE_BRACKETS = re.compile(r"(?<![\\\]])\[([^\[\]\n]+)\](?![(\[:])")
+# (the app falls back to the Search panel). Escape any bracket pair that is not
+# part of a real Markdown URL link; fenced code (Mermaid "A[label]" syntax) is left untouched.
+_BARE_BRACKETS = re.compile(
+    r"(?<!\\)\[([^\[\]\n]+)\](?!\(\s*(?:https?://|#|[a-zA-Z0-9_./]+\)))"
+)
 
 
 def escape_bare_brackets(text: str) -> str:
@@ -47,9 +49,6 @@ def create_message_component(
         if is_user
         else f"{base_message_class} mb-3"
     )
-
-    import re
-    import uuid
 
     # Aggressive Regex for PMID link conversion
     # Matches: PMID: 123456, PMID 123456, PMID123456, [123456], (123456), or bare 7-10 digit numbers
@@ -86,7 +85,7 @@ def create_message_component(
     # doesn't treat them as reference links.  Match any [Human...] or [Animal...]
     # variant (including "unspecified", "In vitro", etc.) and CJK equivalents.
     _STUDY_TYPE_LABELS = re.compile(
-        r"\[((?:Human|Animal|人類|動物|ヒト|인간|동물)[^\]]{0,60})\]",
+        r"\[((?:Human|Animal|人類|動物|ヒト|인간|동物)[^\]]{0,60})\]",
         re.IGNORECASE,
     )
     content = _STUDY_TYPE_LABELS.sub(lambda m: f"**({m.group(1)})**", content)
@@ -126,61 +125,27 @@ def create_message_component(
             html.I(className="bi bi-robot"), className="chat-avatar assistant-avatar"
         )
 
-        import re
-
         main_content = content
         if suggestions is None:
-            suggestions = []
-            # Robust parsing for suggested questions using multiple headers
-            suggestion_headers = [
-                "Suggested Questions:",
-                "Suggested Questions：",
-                "建議問題:",
-                "建議問題：",
-                "建議的問題:",
-                "建議的問題：",
-                "Suggested Follow-up:",
-                "Suggested Follow-up：",
-                "提案された質問:",
-                "提案された質問：",
-            ]
-            found_header = None
-            for header in suggestion_headers:
-                bolded = f"**{header}**"
-                if bolded in content:
-                    found_header = bolded
-                    break
-
-            if not found_header:
-                for header in suggestion_headers:
-                    if header in content:
-                        found_header = header
-                        break
-            if found_header:
-                parts = content.split(found_header)
-                main_content = parts[0].strip()
-                raw_suggestions = parts[1].strip().split("\n")
-                for line in raw_suggestions:
-                    line = line.strip()
-                    # Remove bullet/numbering
-                    clean_line = re.sub(r"^(?:\d+\.|\*|-|•)\s*", "", line).strip()
-                    # Handle Q1: [Q1:] or other variations
-                    clean_line = re.sub(
-                        r"^\[?Q\d*[:\.\-\)\、：]?\s*(.*?)\]?$", r"\1", clean_line
-                    ).strip()
-                    # Remove trailing punctuation
-                    clean_line = re.sub(r"[.?!]$", "", clean_line).strip()
-                    if clean_line and len(clean_line) > 3:
-                        suggestions.append(clean_line)
+            try:
+                from webapp.callbacks.chat_callbacks import parse_suggestions
+                suggestions, parsed_main = parse_suggestions(content)
+                if parsed_main:
+                    main_content = parsed_main
+            except Exception:
+                suggestions = []
 
         # Strip mermaid code blocks — we replace them with structured path cards
         main_content = re.sub(r"```mermaid[\s\S]*?```", "", main_content, flags=re.IGNORECASE)
         main_content = normalize_mermaid_blocks(main_content)
         main_content = re.sub(r"[\s\*_#\-]+$", "", main_content).strip()
 
-        # pmid_pattern is applied to main_content later during rendering
+        # Both PMID link formatting and bracket escaping must be strictly applied
+        rendered_content = re.sub(pmid_pattern, replace_pmid, main_content)
+        rendered_content = escape_bare_brackets(rendered_content)
+
         markdown_component = dcc.Markdown(
-            re.sub(pmid_pattern, replace_pmid, main_content),
+            rendered_content,
             className="message-text m-0",
             dangerously_allow_html=False,
             link_target="_blank",
@@ -270,6 +235,7 @@ chat_messages = html.Div(
     style={
         "height": "380px",
         "overflowY": "auto",
+        "scrollBehavior": "smooth",
         "border": "1px solid #ddd",
         "borderRadius": "8px",
         "padding": "15px",
