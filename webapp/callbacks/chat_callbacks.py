@@ -654,7 +654,7 @@ def callbacks(app):
         [
             State("current-session-path", "data"),
         ],
-        prevent_initial_call=False,
+        prevent_initial_call="initial_duplicate",
     )
     def update_selection_count(selected_nodes, selected_edges, session_data):
         """
