@@ -1205,7 +1205,12 @@ class _RestrictedGraphUnpickler(pickle.Unpickler):
             "bytes",
             "bytearray",
         },
-        "collections": {"defaultdict"},
+        "collections": {"defaultdict", "OrderedDict", "deque"},
+        "datetime": {"timedelta", "datetime", "date", "time", "timezone"},
+        "http.cookiejar": {"Cookie", "DefaultCookiePolicy"},
+        "netmedex.pubtator_data": {"PubTatorAnnotation", "PubTatorArticle", "PubTatorRelation"},
+        "netmedex.pubtator_graph_data": {"PubTatorEdge", "PubTatorNode"},
+        "netmedex.semantic_re": {"SemanticEdge"},
         "networkx.classes.graph": {"Graph"},
         "networkx.classes.digraph": {"DiGraph"},
         "networkx.classes.multigraph": {"MultiGraph"},
@@ -1238,10 +1243,16 @@ class _RestrictedGraphUnpickler(pickle.Unpickler):
             "UnionMultiInner",
         },
         "networkx.classes.filters": {"no_filter", "hide_nodes", "hide_edges"},
-        "numpy": {"ndarray", "dtype"},
-        "numpy.core.multiarray": {"_reconstruct", "scalar"},
-        "numpy._core.multiarray": {"_reconstruct", "scalar"},
-        "numpy._core._multiarray_umath": {"_reconstruct"},
+        "numpy": {"ndarray", "dtype", "int64", "int32", "float64", "float32", "bool_"},
+        "numpy.core.multiarray": {"_reconstruct", "scalar", "_vec_string"},
+        "numpy._core.multiarray": {"_reconstruct", "scalar", "_vec_string"},
+        "numpy.core.numeric": {"_frombuffer", "_reconstruct", "scalar"},
+        "numpy._core.numeric": {"_frombuffer", "_reconstruct", "scalar"},
+        "numpy._core._multiarray_umath": {"_reconstruct", "scalar"},
+        "requests.cookies": {"RequestsCookieJar"},
+        "requests.models": {"PreparedRequest", "Response"},
+        "requests.structures": {"CaseInsensitiveDict"},
+        "urllib3.response": {"HTTPResponse"},
     }
 
     def find_class(self, module, name):
@@ -1252,6 +1263,9 @@ class _RestrictedGraphUnpickler(pickle.Unpickler):
 
 
 def safe_load_graph_pickle(payload: bytes) -> nx.Graph:
+    # No fallback to plain pickle: uploaded graph files reach this function, and
+    # an unrestricted load would run whatever code the file references. A graph
+    # that needs another class gets it added to _RestrictedGraphUnpickler._ALLOWED.
     graph = _RestrictedGraphUnpickler(io.BytesIO(payload)).load()
     if not isinstance(graph, nx.Graph):
         raise ValueError("Graph pickle payload is not a NetworkX graph.")

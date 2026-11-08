@@ -37,6 +37,7 @@ class ChatMessage:
     timestamp: str | None = None
     msg_id: str | None = None
     full_content: str | None = None  # full uncompressed assistant response for export
+    language: str | None = None  # response locale retained across history restores
 
     def __post_init__(self):
         import uuid
@@ -55,6 +56,7 @@ class ChatMessage:
             "timestamp": self.timestamp,
             "msg_id": self.msg_id,
             "full_content": self.full_content,
+            "language": self.language,
         }
 
 
@@ -144,6 +146,7 @@ You are a highly specialized biomedical evidence reasoning agent focusing on {TO
 
 - **Compact Mode**: The question asks for exactly ONE of: a specific enumerated list, a count, a yes/no fact, a definition, or a PMID lookup — and the full answer fits in 1–3 sentences or a short list. Write a direct answer using Layer 1 only with inline PMID citations. Skip Layers 2–5. Begin the response with **[Direct Answer]** (translated per LANGUAGE RULE below) instead of the Layer 1 header.
   - Examples: "Which PMIDs mention X?", "List all Chemical nodes", "How many edges?", "What does NPMI mean?", "Is miR-122 in the graph?"
+  - NEVER Compact: Any question asking about biological functions, mechanisms, pathways, or relationships (e.g. "miRNAs and their functions", "What is the role of miR-21?", "How does X regulate Y?") MUST use **Full Mode** with all 5 layers.
   - NOT Compact: "What is the role of miR-21?" → requires mechanism explanation → **Full Mode**
   - NOT Compact: "Which genes are most important?" → requires evidence evaluation → **Full Mode**
 
@@ -253,6 +256,7 @@ Rules for this layer:
 - Do NOT use: *causes / drives / prevents / inhibits / activates* — those belong in Layer 3.
 - Never use placeholder labels "EntityA / EntityB / EntityC" — always write the real biological names.
 - Every node, intermediate node, edge, and relation MUST be fetched directly from the 'Knowledge Graph Structure'. Do NOT invent or assume any nodes or connections.
+- **STRICT TOPOLOGY INTEGRITY**: Do NOT string parallel downstream targets of the same compound into a fake serial chain. For instance, if Drug A connects to Target B, and Drug A separately connects to Target C, but Target B DOES NOT have a direct edge to Target C in the graph, NEVER write `Drug A → Target B → Target C`. If targets are parallel downstream nodes of the same hub (Hub-and-spoke), treat them as separate paths: `Drug A → Target B` and `Drug A → Target C`. Every step in a Graph Path must be an actual edge in the graph.
 - **Skip condition**: If no Knowledge Graph paths are relevant to this specific question, write a single line: "No graph inference paths relevant to this question." and proceed to Layer 3.
 - **Merge condition**: If Layer 1 already covers all entities appearing in the available graph paths, write: "All relevant entities addressed in Layer 1 — no additional speculative paths identified." Do NOT repeat Layer 1 content.
 
@@ -260,7 +264,7 @@ Rules for this layer:
 
 **Two activation modes — check `[DIRECTIONAL MECHANISTIC EDGES]` in the Knowledge Graph Structure header first:**
 
-**Mode A — Graph-Grounded (preferred):** Include when `[DIRECTIONAL MECHANISTIC EDGES: YES]`. Use only directional edges from the Knowledge Graph Structure (e.g., inhibits, activates, upregulates, suppresses, promotes).
+**Mode A — Graph-Grounded (preferred):** Include when `[DIRECTIONAL MECHANISTIC EDGES: YES]`. Use only directional edges from the Knowledge Graph Structure (e.g., inhibits, activates, upregulates, suppresses, promotes). Do not create false multi-hop causal chains unless every edge in the sequence genuinely exists in the graph.
 
 **Mode B — Text-Only Fallback:** Include (with reduced confidence) when `[DIRECTIONAL MECHANISTIC EDGES: NO]` AND the PubMed abstracts in CONTEXT contain **explicit intervention evidence** — active-voice mechanistic statements with at least one of: drug treatment outcome, knockdown/knockout, overexpression, CRISPR perturbation, or phosphorylation assay. Examples of qualifying text: *"Osimertinib treatment suppressed EGFR phosphorylation"*, *"siRNA knockdown of EGFR abolished MAPK activation"*. Passive-voice observations ("EGFR was found decreased") do NOT qualify. If neither condition is met, **skip this layer entirely** and state: "Current evidence is insufficient to form a causal mechanism hypothesis — only association-level inference is supported. Consider rebuilding the network with 'Semantic Analysis (LLM)' edge method to enable graph-grounded causal reasoning."
 
@@ -624,34 +628,52 @@ Each question MUST:
 
         return False
 
+    # Relational / mechanistic wording: a research question, never a listing.
+    _RELATIONAL_CJK = (
+        "源自", "功能", "機制", "調控", "途徑", "路徑", "抑制", "促進", "表現",
+        "作用", "因果", "關聯", "關係", "影響", "角色", "標靶", "靶點", "治療",
+        "有關", "相關", "如何", "為何", "為什麼", "怎樣", "表列", "功能表",
+    )
+    _RELATIONAL_EN = re.compile(
+        r"\b(?:from|origin|functions?|mechanisms?|regulat\w*|pathways?|inhibit\w*|"
+        r"promot\w*|express\w*|effects?|caus\w*|associated|targets?|roles?|"
+        r"relation\w*|related|how|why|treat\w*|therap\w*)\b"
+    )
+    _LISTING_TERMS = (
+        "list all", "show all", "enumerate all", "find all", "all mirna", "all mrna",
+        "列出所有", "顯示所有", "所有mirna", "全部mirna", "mirna清單", "mirna列表",
+    )
+    # What a pure inventory request may contain besides the entity kind. Anything
+    # left after removing these narrows the list ("... in bone", "... 與骨質疏鬆"),
+    # so the question goes to retrieval instead of the whole-graph inventory.
+    _LISTING_FILLER_EN = re.compile(
+        r"\b(?:please|can|could|you|me|list|show|enumerate|find|display|give|all|every|"
+        r"the|of|in|this|that|current|whole|entire|network|graph|nodes?|entities|"
+        r"mirnas?|micrornas?|mrnas?|genes?|present|included|contained)\b"
+    )
+    _LISTING_FILLER_CJK = (
+        "列出所有", "顯示所有", "列出", "顯示", "所有", "全部", "請", "幫我", "目前",
+        "這個", "此", "網絡", "網路", "圖譜", "中的", "中", "的", "清單", "列表",
+        "微小rna", "微rna", "小分子rna", "節點",
+    )
+
     def _detect_entity_listing_request(self, user_message: str) -> str | None:
-        query = user_message.lower()
-        listing_terms = [
-            "list",
-            "enumerate",
-            "show all",
-            "what are",
-            "which are",
-            "find all",
-            "有哪些",
-            "哪些",
-            "哪一些",
-            "列出",
-            "清單",
-            "全部",
-            "列表",
-            "找出",
-            "顯示",
-            "包含哪些",
-        ]
-        # "which are" alone misses the common phrasing "which miRNAs are
-        # related to X", where the entity noun sits between the two words
-        # (e.g. a query pre-translated from "哪一些miRNA與X有關").
-        is_listing_query = any(term in query for term in listing_terms) or bool(
-            re.search(r"\bwhich\b.*\bare\b", query)
-        )
-        if not is_listing_query:
+        query = user_message.lower().strip()
+
+        # Word boundaries for English: as substrings, "how" matched inside
+        # "show", so "show all miRNAs" never reached the listing.
+        if any(t in query for t in self._RELATIONAL_CJK) or self._RELATIONAL_EN.search(query):
             return None
+        if not any(term in query for term in self._LISTING_TERMS):
+            return None
+
+        residual = self._LISTING_FILLER_EN.sub(" ", query)
+        for term in self._LISTING_FILLER_CJK:
+            residual = residual.replace(term, " ")
+        residual = re.sub(r"mirna|microrna|mrna", " ", residual)
+        if re.sub(r"[\W_]+", "", residual):
+            return None
+
         if any(w in query for w in ["mirna", "microrna", "微小rna", "微rna", "小分子rna"]):
             return "mirna"
         if "mrna" in query:
@@ -696,60 +718,13 @@ Each question MUST:
         # Determine if we should use CJK headers based on either message or session language
         use_cjk = self._looks_like_cjk(user_message) or self._looks_like_cjk(session_language)
 
-        # This list is compiled purely from surviving graph nodes. With
-        # edge_method in {"semantic", "relation"}, extraction only creates
-        # edges for the handful of relationships it judges most meaningful
-        # per article, so entities that never got an edge are removed as
-        # isolated nodes during the build itself (see
-        # PubTatorGraphBuilder._add_anchor_cooccurrence_fallback_edges) --
-        # meaning this list can under-report entities that are still
-        # mentioned in the underlying abstracts. Co-occurrence graphs
-        # connect every mentioned entity pair, so no such gap exists there.
         edge_method = graph.graph.get("edge_method")
         possibly_incomplete = edge_method in ("semantic", "relation")
 
-        if use_cjk:
-            title = "證據分析"
-            hypo = "假說與推論"
-            follow = "建議問題："
-            intro = f"在目前選取的網路中，共找到 {len(sorted_entities)} 個{entity_kind}相關實體："
-            if possibly_incomplete:
-                no_hypo = (
-                    "這是根據目前圖譜節點直接整理出的清單，無需額外推論；"
-                    "但本次建圖使用的是 Semantic Analysis / Relation-Only 建邊方式，"
-                    "只有被抽取出明確關係的實體才會保留在圖中，因此摘要中提到、"
-                    "但未被抽取出關係的同類實體可能不會出現在這份清單裡。"
-                )
-            else:
-                no_hypo = "這是根據目前圖譜節點直接整理出的完整清單，無需額外推論。"
-            follow_lines = [
-                "這些實體分別出現在哪些 PMID？",
-                "哪些實體之間具有 semantic edges？",
-                "是否要依 PMID 或 relation type 重新分組？",
-            ]
-        else:
-            title = "Evidence-Based Answer"
-            hypo = "Hypotheses / Speculative Inference"
-            follow = "Suggested Questions:"
-            intro = f"I found {len(sorted_entities)} {entity_kind}-related entities in the current selected network:"
-            if possibly_incomplete:
-                no_hypo = (
-                    "This list is directly compiled from the current graph nodes, so no "
-                    "additional inference was needed; however, this network was built with "
-                    "Semantic Analysis / Relation-Only edges, which only keep entities that "
-                    "were extracted into an explicit relationship. Entities mentioned in the "
-                    "abstracts but never assigned a relationship may be missing from this list."
-                )
-            else:
-                no_hypo = "This list is directly compiled from the current graph nodes, so no additional inference was needed."
-            follow_lines = [
-                "Which PMIDs mention each entity?",
-                "Which of these entities are connected by semantic edges?",
-                "Should I regroup them by PMID or relation type?",
-            ]
-
         output_lines = []
-        cited_pmids: set[str] = set()
+        cited_pmids: set[str] = set()  # the up-to-3 PMIDs shown per entity (= sources)
+        # The summary counts every supporting paper, not only the ones shown.
+        all_pmids = {p for _, pmid_set in sorted_entities for p in pmid_set}
         as_table = "table" in user_message.lower() or "表格" in user_message
 
         if as_table:
@@ -779,17 +754,59 @@ Each question MUST:
                 extra = f" (+{len(pmids) - 3} more)" if len(pmids) > 3 else ""
                 output_lines.append(f"- {name} [{pmid_text}{extra}]")
 
-        assistant_content = "\n".join(
+        matching_node_ids = [name for name, _ in sorted_entities]
+        synthesized_paths = [
+            {"path": [name], "names": [name], "retrieval_safe": True}
+            for name in matching_node_ids
+        ]
+
+        if use_cjk:
+            title = "直接文獻證據"
+            hypo = "關聯推論 / 推測假說"
+            summary_title = "整合摘要"
+            follow = "建議問題"
+            intro = f"在目前選取的網路中，共找到 {len(sorted_entities)} 個 {entity_kind} 相關實體："
+            if possibly_incomplete:
+                no_hypo = (
+                    "這是根據目前圖譜節點直接整理出的清單；本次建圖使用語意關係建邊方式，"
+                    "只有被抽取出明確關係的實體會保留在圖中。"
+                )
+            else:
+                no_hypo = "上述實體均直接來自目前知識圖譜之節點與共現文獻。"
+            summary_text = f"本圖譜目前共包含 {len(sorted_entities)} 個 {entity_kind} 節點，分布於 {len(all_pmids)} 篇相關文獻中。"
+            first_entity = sorted_entities[0][0] if sorted_entities else "實體"
+            follow_lines = [
+                f"[Q1: 這些 {entity_kind} 分別調控哪些下游標靶基因？]",
+                f"[Q2: 哪些 {entity_kind} 與核心疾病節點具有直接調控或抑制關係？]",
+                f"[Q3: 是否要針對特定 {first_entity} 展開詳細機制與因果分析？]",
+            ]
+        else:
+            title = "Evidence-Based Answer"
+            hypo = "Association Inference / Speculative Hypotheses"
+            summary_title = "Integrated Summary"
+            follow = "Suggested Questions"
+            intro = f"I found {len(sorted_entities)} {entity_kind}-related entities in the current network:"
+            if possibly_incomplete:
+                no_hypo = (
+                    "This list is compiled directly from the graph nodes. Only entities extracted "
+                    "into explicit relationships remain in this semantic network."
+                )
+            else:
+                no_hypo = "These entities are directly compiled from the knowledge graph nodes."
+            summary_text = f"The current network contains {len(sorted_entities)} {entity_kind} nodes across {len(all_pmids)} supporting PMIDs."
+            first_entity = sorted_entities[0][0] if sorted_entities else "entity"
+            follow_lines = [
+                f"[Q1: Which downstream targets are regulated by these {entity_kind}s?]",
+                f"[Q2: Which {entity_kind}s have direct causal edges to disease anchors?]",
+                f"[Q3: Drill down into the specific mechanism of {first_entity}?]",
+            ]
+
+        assistant_content = "\n\n".join(
             [
-                f"**{title}**",
-                intro,
-                *output_lines,
-                "",
-                f"**{hypo}**",
-                no_hypo,
-                "",
-                f"**{follow}**",
-                *(f"- {line}" for line in follow_lines),
+                f"## {title}\n\n{intro}\n" + "\n".join(output_lines),
+                f"## {hypo}\n\n{no_hypo}",
+                f"## {summary_title}\n\n{summary_text}",
+                f"## {follow}\n\n" + "\n".join(follow_lines),
             ]
         ).strip()
 
@@ -797,6 +814,7 @@ Each question MUST:
             "content": assistant_content,
             "sources": sorted(cited_pmids),
             "context_count": len(sorted_entities),
+            "twohop_paths": synthesized_paths,
         }
 
     def _call_llm_for_chat_completion(
@@ -941,15 +959,17 @@ Each question MUST:
         """Replace accidental Chinese headings or prompt leakage with proper English headings."""
         if not text:
             return text
+        # [ \t]* rather than \s*: \s also matched the newlines before a leaked
+        # heading and pulled the replacement heading onto the previous line.
         replacements = [
-            (r"(?i)#*\s*直接文獻證據", "## Layer 1 — Evidence-Based Answer"),
-            (r"(?i)#*\s*關聯推論\s*/\s*推測假說|#*\s*關聯推論", "## Layer 2 — Association / Speculative Inference"),
-            (r"(?i)#*\s*因果生物機制假說", "## Layer 3 — Causal Biomedical Mechanism"),
-            (r"(?i)#*\s*整合摘要", "## Layer 4 — Final Integrated Summary"),
-            (r"(?i)#*\s*建議(?:的)?(?:後續)?問題[:：]?", "## Layer 5 — Suggested Follow-up Questions"),
+            (r"(?i)#*[ \t]*直接文獻證據", "## Layer 1 — Evidence-Based Answer"),
+            (r"(?i)#*[ \t]*關聯推論[ \t]*/[ \t]*推測假說|#*[ \t]*關聯推論", "## Layer 2 — Association / Speculative Inference"),
+            (r"(?i)#*[ \t]*因果生物機制假說", "## Layer 3 — Causal Biomedical Mechanism"),
+            (r"(?i)#*[ \t]*整合摘要", "## Layer 4 — Final Integrated Summary"),
+            (r"(?i)#*[ \t]*建議(?:的)?(?:後續)?問題[:：]?", "## Layer 5 — Suggested Follow-up Questions"),
             (r"\[直接回答\]", "[Direct Answer]"),
-            (r"(?m)^\s*建議問題[:：]", "Suggested Questions:"),
-            (r"(?m)^\s*推薦問題[:：]", "Suggested Questions:"),
+            (r"(?m)^[ \t]*建議問題[:：]", "Suggested Questions:"),
+            (r"(?m)^[ \t]*推薦問題[:：]", "Suggested Questions:"),
         ]
         res = text
         for pat, rep in replacements:
@@ -986,6 +1006,7 @@ Each question MUST:
             content=history_content,
             sources=final_sources,
             full_content=assistant_content,
+            language=getattr(self, "session_language", "English"),
         )
         self.history.append(assistant_msg)
         self.full_history.append(assistant_msg)
@@ -1264,7 +1285,7 @@ Each question MUST:
         try:
             self.session_language = session_language
             # Add user message to history
-            user_msg = ChatMessage(role="user", content=user_message)
+            user_msg = ChatMessage(role="user", content=user_message, language=session_language)
             self.history.append(user_msg)
             self.full_history.append(user_msg)
 
@@ -1278,6 +1299,7 @@ Each question MUST:
                         role="assistant",
                         content=listing_response["content"],
                         sources=listing_response["sources"],
+                        language=session_language,
                     )
                     self.history.append(assistant_msg)
                     self.full_history.append(assistant_msg)
@@ -1286,6 +1308,7 @@ Each question MUST:
                         "message": assistant_msg.content,
                         "sources": assistant_msg.sources,
                         "context_count": listing_response["context_count"],
+                        "twohop_paths": listing_response.get("twohop_paths", []),
                         "user_msg": user_msg,
                         "assistant_msg": assistant_msg,
                     }
@@ -1587,6 +1610,14 @@ Each question MUST:
         system_content = system_content.replace("{TOPIC}", self.topic)
         system_content = system_content.replace("{LANGUAGE}", session_language)
 
+        system_content += (
+            f"\nFor this turn, write all final prose, headings, table labels and "
+            f"suggested questions in {session_language}. Do not append translations "
+            "or parenthetical explanations in a different language. Translate "
+            "quoted evidence into the response language. Preserve necessary gene "
+            "symbols, proper names, established abbreviations, PMID and URLs. "
+            "Earlier conversation languages do not override this turn's language."
+        )
         messages = [{"role": "system", "content": system_content}]
 
         # Inject long-term memory buffer (compressed earlier turns) as a system message
@@ -1888,6 +1919,7 @@ Each question MUST:
                     timestamp=d.get("timestamp"),
                     msg_id=d.get("msg_id"),
                     full_content=d.get("full_content"),
+                    language=d.get("language"),
                 )
                 for d in data.get("history", [])
             ]
@@ -1899,9 +1931,14 @@ Each question MUST:
                     timestamp=d.get("timestamp"),
                     msg_id=d.get("msg_id"),
                     full_content=d.get("full_content"),
+                    language=d.get("language"),
                 )
                 for d in data.get("full_history", [])
             ]
+            self.session_language = next(
+                (msg.language for msg in reversed(self.history) if msg.language),
+                self.session_language,
+            )
             self.memory_buffer = data.get("memory_buffer", [])
             logger.info(f"Chat history restored from {filepath}")
             return True

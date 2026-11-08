@@ -169,20 +169,32 @@ def create_cytoscape_node(node, size=25, degree=0):
 
     node_id, node_attr = node
     is_community_node = bool(COMMUNITY_NODE_PATTERN.search(str(node_id)))
-    node_type = "Community" if is_community_node else node_attr["type"]
+    node_type = "Community" if is_community_node else node_attr.get("type", "Gene")
+    from netmedex.graph_data import NODE_COLOR_MAP, NODE_SHAPE_MAP
+
+    node_color = node_attr.get("color") or NODE_COLOR_MAP.get(node_type, "#888888")
+    label_color = node_attr.get("label_color", "#000000")
+    node_shape = convert_shape(node_attr.get("shape") or NODE_SHAPE_MAP.get(node_type, "ELLIPSE"))
+    pmids = list(node_attr.get("pmids") or [])
+    num_articles = node_attr.get("num_articles")
+    if num_articles is None:
+        num_articles = len(pmids)
+    mesh = node_attr.get("mesh") or str(node_id)
+    label = node_attr.get("name") or str(node_id)
+
     node_info = {
         "data": {
-            "id": node_attr["_id"],
+            "id": node_attr.get("_id") or str(node_id),
             "raw_node_id": str(node_id),
             "parent": node_attr.get("parent", None),
-            "color": node_attr["color"],
-            "label_color": node_attr["label_color"],
-            "label": node_attr["name"],
+            "color": node_color,
+            "label_color": label_color,
+            "label": label,
             "aliases": list(node_attr.get("aliases", [])),
-            "shape": convert_shape(node_attr["shape"]),
-            "pmids": list(node_attr["pmids"]),
-            "num_articles": node_attr["num_articles"],
-            "standardized_id": node_attr["mesh"],
+            "shape": node_shape,
+            "pmids": pmids,
+            "num_articles": num_articles,
+            "standardized_id": mesh,
             "node_type": node_type,
             "is_community": is_community_node,
             "node_size": size,

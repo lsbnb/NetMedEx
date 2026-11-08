@@ -57,7 +57,7 @@ def build_expansion_elements(G, center, new_nodes, shown_ids: dict, center_pos):
     node id -> element id currently on screen (kept so edges attach to them)."""
     H = G.subgraph(set(new_nodes) | set(shown_ids)).copy()
     for n, data in H.nodes(data=True):
-        data["_id"] = shown_ids.get(n) or generate_stable_id(f"node_{n}")
+        data["_id"] = shown_ids.get(n) or shown_ids.get(str(n)) or generate_stable_id(f"node_{n}")
         if isinstance(data.get("name"), str):
             data["name"] = data["name"].lower()
 

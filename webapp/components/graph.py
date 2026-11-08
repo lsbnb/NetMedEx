@@ -90,6 +90,7 @@ graph = html.Div(
                 dcc.Store(id="memory-confidence-threshold", data=0.0),
                 dcc.Store(id="session-language", data="English"),
                 dcc.Store(id="twohop-highlight-paths", data=[]),
+                dcc.Store(id="subnetwork-layout-trigger"),
                 dcc.Store(id="sidebar-collapsed-store", storage_type="local", data=False),
             ],
             id="cy-graph-container",

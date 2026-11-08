@@ -70,7 +70,7 @@ def callbacks(app):
         Output("current-session-path", "data"),
         Output("total-stats", "data"),
         Output("session-language", "data"),
-        Output("sidebar-panel-toggle", "active_tab"),
+        Output("sidebar-panel-toggle", "active_tab", allow_duplicate=True),
         Output("output", "children", allow_duplicate=True),
         Output("data-input", "value", allow_duplicate=True),
         Output("input-type-selection", "value", allow_duplicate=True),

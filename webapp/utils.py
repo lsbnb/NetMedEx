@@ -30,12 +30,19 @@ DATA_FILENAME = {
 }
 _SESSION_SECRET = os.getenv("NETMEDEX_SESSION_SECRET")
 if not _SESSION_SECRET:
-    # Background callbacks run in *spawned* processes (see app.py), which
-    # re-import this module: a per-process random secret meant a token signed
-    # in one process failed verification in another ("Graph session data not
-    # found" when a chat started from a graph opened by the main process).
-    # Exporting it lets every spawned worker inherit the same secret.
-    _SESSION_SECRET = secrets.token_hex(32)
+    secret_file = BASE_SAVEDIR / ".session_secret"
+    try:
+        if secret_file.exists():
+            _SESSION_SECRET = secret_file.read_text(encoding="utf-8").strip()
+        if not _SESSION_SECRET:
+            _SESSION_SECRET = secrets.token_hex(32)
+            BASE_SAVEDIR.mkdir(parents=True, exist_ok=True)
+            # Owner-only: anyone who can read the secret can forge session tokens.
+            fd = os.open(secret_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(_SESSION_SECRET)
+    except Exception:
+        _SESSION_SECRET = secrets.token_hex(32)
     os.environ["NETMEDEX_SESSION_SECRET"] = _SESSION_SECRET
 
 
@@ -72,6 +79,9 @@ def _session_id_from_token(token: str) -> str:
 
     session_id = _validate_session_id(session_id)
     expected_sig = _session_signature(session_id)
+    # No exception for sessions that exist on disk: that would accept any token
+    # naming a known session id. Tokens survive restarts because the secret is
+    # persisted in BASE_SAVEDIR/.session_secret.
     if not hmac.compare_digest(supplied_sig, expected_sig):
         raise SessionPathError("Invalid session token signature")
     return session_id

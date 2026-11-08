@@ -86,8 +86,9 @@ app._favicon = "NetMedEx_ico.ico"
 
 from webapp.components.graph import graph
 from webapp.components.sidebar import sidebar
+from webapp.components.chat import chat_modal
 
-current_session_path = dcc.Store(id="current-session-path", storage_type="session")
+current_session_path = dcc.Store(id="current-session-path", storage_type="memory")
 # True when NETMEDEX_PRELOAD_GRAPH names a server-side graph to open on page load
 # (see webapp/callbacks/preload.py).
 preload_graph_trigger = dcc.Store(
@@ -95,7 +96,7 @@ preload_graph_trigger = dcc.Store(
 )
 
 content = html.Div(
-    [current_session_path, preload_graph_trigger, sidebar, graph],
+    [current_session_path, preload_graph_trigger, sidebar, graph, chat_modal],
     className="d-flex flex-row position-relative h-100",
 )
 

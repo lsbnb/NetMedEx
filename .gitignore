@@ -255,3 +255,8 @@ data/pediatric_10k/pubtator.json
 *.csv
 *.jsonl
 
+# Keep the chat/network integration regression suite reviewable.
+!tests/
+tests/*
+!tests/test_chat_interaction_final.py
+!tests/test_review_fixes.py

@@ -13,7 +13,7 @@ from dash import (
 )
 
 from netmedex.cytoscape_js import create_cytoscape_js
-from webapp.callbacks.graph_utils import rebuild_graph
+from webapp.callbacks.graph_utils import load_graph_cached, rebuild_graph
 from webapp.utils import SessionPathError, resolve_session_savepath
 
 logger = logging.getLogger(__name__)
@@ -28,11 +28,20 @@ def build_pmid_citation_dict(graph_obj):
     }
 
 
-def get_layout_config(layout_name, node_repulsion=45000, node_count=0):
+def get_layout_config(layout_name, node_repulsion=45000, node_count=0, has_compound=False):
     """
     Get optimized layout configuration based on layout name.
     Targeting better visualization for compound/community graphs and viewport fitting.
     """
+    if node_count == 0:
+        return {"name": "preset", "fit": True, "padding": 60}
+
+    # When compound parent nodes exist (community mode), geometric layouts like circle or
+    # concentric crash Cytoscape.js because compound nodes lack standalone coordinates.
+    # Safely fallback to fcose in compound mode.
+    if has_compound and layout_name in ("circle", "concentric", "breadthfirst", "grid"):
+        layout_name = "fcose"
+
     if layout_name == "fcose":
         # Adaptive parameters: prevent browser freeze on dense graphs
         if node_count > 500:
@@ -176,20 +185,24 @@ def get_layout_config(layout_name, node_repulsion=45000, node_count=0):
 def callbacks(app):
     @app.callback(
         Output("cy", "layout", allow_duplicate=True),
-        Output("node-degree", "value"),
+        Output("node-degree", "value", allow_duplicate=True),
         Output("graph-cut-weight", "value", allow_duplicate=True),
         Output("confidence-threshold", "value"),
         Output("graph-node-search", "value"),
         Output("graph-visible-node-types", "value"),
+        Output("graph-visible-edge-types", "value", allow_duplicate=True),
+        Output("edge-label-toggle", "value"),
         Input("graph-reset-view-btn", "n_clicks"),
         State("graph-layout", "value"),
         State("fcose-node-repulsion", "value"),
         State("weighting-method", "value"),
+        State("graph-visible-edge-types", "options"),
         prevent_initial_call=True,
     )
-    def reset_graph_view(n_clicks, layout_name, node_repulsion, weighting_method):
+    def reset_graph_view(n_clicks, layout_name, node_repulsion, weighting_method,
+                         edge_type_options):
         if not n_clicks:
-            return no_update, no_update, no_update, no_update, no_update, no_update
+            return no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update
 
         # Default cut weight depends on weighting method
         default_cut = [0.3, 1.0] if weighting_method == "npmi" else [0, 20]
@@ -203,12 +216,36 @@ def callbacks(app):
             "Gene",
             "Disease",
             "Chemical",
+            "Phenotype",
+            "Pathway",
+            "BiologicalProcess",
+            "CellularComponent",
             "Species",
             "CellLine",
             "DNAMutation",
             "ProteinMutation",
             "SNP",
             "Community",
+        ]
+        # Every relation the graph actually has (options are built from the
+        # rendered edges); a fixed list hid semantic relations such as
+        # "upregulates" or "binds_to" that are not in it.
+        default_edge_types = [
+            o["value"] for o in (edge_type_options or []) if isinstance(o, dict) and "value" in o
+        ] or [
+            "activates",
+            "promotes",
+            "inhibits",
+            "suppresses",
+            "regulates",
+            "treats",
+            "causes",
+            "associated_with",
+            "interacts_with",
+            "co_mention",
+            "semantic",
+            "node",
+            "community",
         ]
 
         return (
@@ -218,6 +255,8 @@ def callbacks(app):
             0.0,  # confidence-threshold
             "",  # graph-node-search
             default_node_types,  # graph-visible-node-types
+            default_edge_types,  # graph-visible-edge-types
+            ["show_edge_labels"],  # edge-label-toggle
         )
 
     @app.callback(
@@ -289,6 +328,9 @@ def callbacks(app):
         State("cy-graph-container", "style"),
         State("current-session-path", "data"),
         State("weighting-method", "value"),
+        State("graph-node-search", "value"),
+        State("twohop-highlight-paths", "data"),
+        State("cy", "selectedNodeData"),
         prevent_initial_call=True,
     )
     def update_graph(
@@ -308,6 +350,9 @@ def callbacks(app):
         container_style,
         session_data,
         weighting_method,
+        graph_node_search,
+        twohop_highlight_paths,
+        selected_node_data,
     ):
         triggered = [t["prop_id"] for t in callback_context.triggered]
         print(f"DEBUG: update_graph triggered by {triggered}")
@@ -378,7 +423,55 @@ def callbacks(app):
                 no_update,
             )
 
-        if rebuild_needed or layout_changed:
+        # When only layout/repulsion changed (topology unchanged)
+        if not rebuild_needed and layout_changed:
+            has_subnetwork_highlight = bool(
+                (graph_node_search and str(graph_node_search).strip())
+                or (twohop_highlight_paths and len(twohop_highlight_paths) > 0)
+                or (selected_node_data and len(selected_node_data) > 0)
+            )
+            if has_subnetwork_highlight:
+                # Subnetwork layout is handled entirely client-side on the highlighted nodes
+                return (
+                    no_update,
+                    no_update,
+                    False,
+                    new_node_degree,
+                    new_cut_weight,
+                    cy_params,
+                    graph_layout,
+                    node_repulsion,
+                    new_confidence_threshold,
+                    no_update,
+                    no_update,
+                )
+            else:
+                n_nodes = 100
+                graph_path = savepath.get("graph") if savepath else None
+                if graph_path and os.path.exists(graph_path):
+                    try:
+                        g_tmp = load_graph_cached(graph_path)
+                        n_nodes = len(g_tmp.nodes)
+                    except Exception:
+                        pass
+                layout_config = get_layout_config(
+                    graph_layout, node_repulsion, node_count=n_nodes, has_compound=show_community
+                )
+                return (
+                    no_update,
+                    layout_config,
+                    False,
+                    new_node_degree,
+                    new_cut_weight,
+                    cy_params,
+                    graph_layout,
+                    node_repulsion,
+                    new_confidence_threshold,
+                    no_update,
+                    no_update,
+                )
+
+        if rebuild_needed:
             try:
                 t0 = time.time()
                 # Defensive check: Ensure graph path exists before trying to load it
@@ -421,7 +514,13 @@ def callbacks(app):
 
                 elements = [*graph_json["elements"]["nodes"], *graph_json["elements"]["edges"]]
                 n_nodes = len(graph_json["elements"]["nodes"])
-                layout_config = get_layout_config(graph_layout, node_repulsion, node_count=n_nodes)
+                has_compound = show_community or any(
+                    isinstance(el, dict) and el.get("data", {}).get("is_community")
+                    for el in graph_json["elements"]["nodes"]
+                )
+                layout_config = get_layout_config(
+                    graph_layout, node_repulsion, node_count=n_nodes, has_compound=has_compound
+                )
                 logger.info(
                     "Graph update timing: rebuild=%.2fs cytoscape_json=%.2fs total_server=%.2fs nodes=%s edges=%s layout=%s",
                     t_rebuild - t0,
@@ -541,6 +640,44 @@ def callbacks(app):
         Input("graph-visible-node-types", "value"),
         Input("cy", "elements"),
         Input("twohop-highlight-paths", "data"),
+        Input("graph-visible-edge-types", "value"),
+        Input("edge-label-toggle", "value"),
         State("cy", "stylesheet"),
         prevent_initial_call=False,
     )
+
+    clientside_callback(
+        ClientsideFunction(namespace="clientside", function_name="update_edge_relationship_options"),
+        Output("graph-visible-edge-types", "options"),
+        Output("graph-visible-edge-types", "value", allow_duplicate=True),
+        Input("cy", "elements"),
+        State("graph-visible-edge-types", "value"),
+        State("graph-visible-edge-types", "options"),
+        prevent_initial_call=True,
+    )
+
+    clientside_callback(
+        ClientsideFunction(namespace="clientside", function_name="handle_graph_layout_change"),
+        Output("subnetwork-layout-trigger", "data"),
+        Input("graph-layout", "value"),
+        Input("fcose-node-repulsion", "value"),
+        prevent_initial_call=True,
+    )
+
+    @app.callback(
+        Output("node-degree", "value", allow_duplicate=True),
+        Input("btn-degree-all", "n_clicks"),
+        Input("btn-degree-backbone", "n_clicks"),
+        Input("btn-degree-hubs", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def quick_set_node_degree(n_all, n_backbone, n_hubs):
+        ctx = callback_context.triggered_id
+        if ctx == "btn-degree-all":
+            return 1
+        elif ctx == "btn-degree-backbone":
+            return 2
+        elif ctx == "btn-degree-hubs":
+            return 3
+        return no_update
+

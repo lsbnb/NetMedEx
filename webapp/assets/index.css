@@ -732,6 +732,65 @@ a:hover {
     background-color: #f0f7ff !important;
 }
 
+.path-focus-btn {
+    border-radius: 50rem !important;
+    border: 1px solid rgba(13, 110, 253, 0.3) !important;
+    background-color: #f0f7ff !important;
+    color: #0d6efd !important;
+    font-size: 0.8rem !important;
+    font-weight: 500 !important;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
+    text-transform: none !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05) !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    cursor: pointer !important;
+}
+
+.path-focus-btn:hover {
+    background-color: #0d6efd !important;
+    border-color: #0a58ca !important;
+    color: #ffffff !important;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 8px rgba(13, 110, 253, 0.25) !important;
+}
+
+.path-focus-btn:hover i {
+    color: #ffffff !important;
+}
+
+.path-focus-btn:active, .path-focus-btn.active {
+    background-color: #0a58ca !important;
+    color: #ffffff !important;
+    transform: translateY(0px) !important;
+}
+
+.path-focus-btn:active i, .path-focus-btn.active i {
+    color: #ffd700 !important;
+}
+
+.entity-focus-btn {
+    border-radius: 50rem !important;
+    border: 1px solid #cbd5e1 !important;
+    background-color: #f8fafc !important;
+    color: #334155 !important;
+    font-size: 0.78rem !important;
+    font-weight: 500 !important;
+    transition: all 0.15s ease !important;
+    cursor: pointer !important;
+}
+
+.entity-focus-btn:hover {
+    background-color: #0284c7 !important;
+    border-color: #0284c7 !important;
+    color: #ffffff !important;
+    transform: translateY(-1px);
+    box-shadow: 0 2px 6px rgba(2, 132, 199, 0.25) !important;
+}
+
+.entity-focus-btn:hover i {
+    color: #ffffff !important;
+}
 
 .message-suggestions {
     background-color: transparent !important;
@@ -950,3 +1009,349 @@ a:hover {
     border-left: 3px solid rgba(13, 202, 240, 0.5);
     padding-left: 8px;
 }
+
+/* Relationship category toggle buttons */
+.rel-cat-btn {
+    border-radius: 50rem !important;
+    font-size: 0.72rem !important;
+    font-weight: 500 !important;
+    transition: all 0.15s ease-in-out !important;
+    border: 1px solid transparent !important;
+    cursor: pointer !important;
+}
+
+.rel-cat-btn.cat-activation {
+    background-color: rgba(40, 167, 69, 0.15) !important;
+    color: #28a745 !important;
+    border-color: rgba(40, 167, 69, 0.4) !important;
+}
+.rel-cat-btn.cat-activation.active {
+    background-color: #28a745 !important;
+    color: #ffffff !important;
+}
+
+.rel-cat-btn.cat-inhibition {
+    background-color: rgba(220, 53, 69, 0.15) !important;
+    color: #dc3545 !important;
+    border-color: rgba(220, 53, 69, 0.4) !important;
+}
+.rel-cat-btn.cat-inhibition.active {
+    background-color: #dc3545 !important;
+    color: #ffffff !important;
+}
+
+.rel-cat-btn.cat-regulation {
+    background-color: rgba(13, 110, 253, 0.15) !important;
+    color: #0d6efd !important;
+    border-color: rgba(13, 110, 253, 0.4) !important;
+}
+.rel-cat-btn.cat-regulation.active {
+    background-color: #0d6efd !important;
+    color: #ffffff !important;
+}
+
+.rel-cat-btn.cat-treatment {
+    background-color: rgba(111, 66, 193, 0.15) !important;
+    color: #6f42c1 !important;
+    border-color: rgba(111, 66, 193, 0.4) !important;
+}
+.rel-cat-btn.cat-treatment.active {
+    background-color: #6f42c1 !important;
+    color: #ffffff !important;
+}
+
+.rel-cat-btn.cat-interaction {
+    background-color: rgba(253, 126, 20, 0.15) !important;
+    color: #fd7e14 !important;
+    border-color: rgba(253, 126, 20, 0.4) !important;
+}
+.rel-cat-btn.cat-interaction.active {
+    background-color: #fd7e14 !important;
+    color: #ffffff !important;
+}
+
+.rel-cat-btn.cat-cooccurrence {
+    background-color: rgba(108, 117, 125, 0.15) !important;
+    color: #495057 !important;
+    border-color: rgba(108, 117, 125, 0.4) !important;
+}
+.rel-cat-btn.cat-cooccurrence.active {
+    background-color: #6c757d !important;
+    color: #ffffff !important;
+}
+
+.specific-edge-types-checklist .form-check {
+    margin-right: 12px;
+    margin-bottom: 4px;
+}
+
+/* ==========================================================================
+   Floating Draggable Chat Window (Independent & Non-blocking Network Interactive Mode)
+   ========================================================================== */
+
+/* Independent Floating Chat Window Element */
+.independent-floating-chat {
+    position: fixed;
+    right: 28px;
+    bottom: 28px;
+    width: 520px;
+    max-width: calc(100vw - 40px);
+    height: 640px;
+    max-height: calc(100vh - 40px);
+    margin: 0;
+    z-index: 1060;
+    border-radius: 14px;
+    border: 1px solid rgba(0, 0, 0, 0.16);
+    box-shadow: 0 18px 48px rgba(15, 23, 42, 0.28), 0 4px 16px rgba(15, 23, 42, 0.12);
+    display: flex;
+    flex-direction: column;
+    background: #ffffff;
+    overflow: hidden;
+    resize: both;
+    min-width: 320px;
+    min-height: 220px;
+    transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1), height 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.1s ease;
+}
+
+.independent-floating-chat[style*="display: none"] {
+    display: none !important;
+}
+
+.independent-floating-chat.is-dragging {
+    transition: none !important;
+    user-select: none;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.36), 0 8px 24px rgba(15, 23, 42, 0.2) !important;
+    opacity: 0.96;
+}
+
+.independent-floating-chat.is-minimized {
+    height: 48px !important;
+    width: 340px !important;
+    min-height: 0 !important;
+    resize: none !important;
+    overflow: hidden !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18) !important;
+}
+
+.independent-floating-chat.is-minimized .floating-chat-header {
+    border-radius: 14px;
+    border-bottom: none;
+    padding: 8px 12px;
+    cursor: pointer;
+}
+
+.independent-floating-chat.is-minimized:hover {
+    box-shadow: 0 12px 32px rgba(13, 148, 136, 0.28) !important;
+}
+
+.independent-floating-chat.is-minimized .floating-chat-body,
+.independent-floating-chat.is-minimized .floating-chat-footer {
+    display: none !important;
+}
+
+.independent-floating-chat.is-maximized {
+    position: fixed !important;
+    top: 20px !important;
+    bottom: 20px !important;
+    left: 20px !important;
+    right: 20px !important;
+    width: calc(100vw - 40px) !important;
+    height: calc(100vh - 40px) !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    resize: none !important;
+}
+
+/* Ensure body does not lock scroll when floating modal is open */
+body.modal-open:has(.floating-chat-window) {
+    overflow: auto !important;
+    padding-right: 0 !important;
+}
+
+/* Remove any backdrop rendered for floating chat window */
+.floating-chat-window.modal,
+.floating-chat-window ~ .modal-backdrop {
+    background: transparent !important;
+}
+
+.floating-chat-window ~ .modal-backdrop {
+    display: none !important;
+    pointer-events: none !important;
+}
+
+/* Floating window container: allows all mouse clicks to fall through to Cytoscape */
+.floating-chat-window.modal {
+    pointer-events: none !important;
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    background: transparent !important;
+    overflow: visible !important;
+    z-index: 1055 !important;
+    padding: 0 !important;
+}
+
+/* Floating dialog: captures mouse events for chat interaction */
+.floating-chat-window .modal-dialog {
+    pointer-events: auto !important;
+    position: fixed !important;
+    right: 28px;
+    bottom: 28px;
+    width: 520px;
+    max-width: calc(100vw - 40px);
+    height: 640px;
+    max-height: calc(100vh - 40px);
+    margin: 0 !important;
+    z-index: 1060 !important;
+    border-radius: 14px;
+    box-shadow: 0 18px 48px rgba(15, 23, 42, 0.24), 0 4px 16px rgba(15, 23, 42, 0.12);
+    display: flex;
+    flex-direction: column;
+    transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1), height 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.1s ease;
+}
+
+.floating-chat-window .modal-dialog.is-dragging {
+    transition: none !important;
+    user-select: none;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.32), 0 8px 24px rgba(15, 23, 42, 0.18);
+    opacity: 0.96;
+}
+
+.floating-chat-window .modal-content {
+    height: 100% !important;
+    border-radius: 14px !important;
+    border: 1px solid rgba(0, 0, 0, 0.14) !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+    resize: both;
+    min-width: 320px;
+    min-height: 220px;
+    max-width: 95vw;
+    max-height: 95vh;
+}
+
+/* Header */
+.floating-chat-header {
+    background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+    border-bottom: 1px solid #e2e8f0;
+    cursor: move;
+    user-select: none;
+    display: flex;
+    align-items: center;
+    padding: 10px 14px;
+    border-top-left-radius: 14px;
+    border-top-right-radius: 14px;
+    flex-shrink: 0;
+}
+
+.floating-chat-header .drag-handle-icon {
+    cursor: grab;
+    color: #64748b;
+    font-size: 1.15rem;
+    transition: color 0.15s ease;
+}
+
+.floating-chat-header:active .drag-handle-icon {
+    cursor: grabbing;
+    color: #0f172a;
+}
+
+.floating-chat-header .modal-title-text {
+    font-size: 0.95rem;
+    color: #1e293b;
+    letter-spacing: -0.01em;
+}
+
+.floating-win-btn {
+    border: none !important;
+    background: transparent !important;
+    padding: 4px 6px !important;
+    border-radius: 6px !important;
+    color: #64748b !important;
+    transition: all 0.15s ease !important;
+    line-height: 1 !important;
+    box-shadow: none !important;
+}
+
+.floating-win-btn:hover {
+    background-color: rgba(0, 0, 0, 0.08) !important;
+    color: #0f172a !important;
+}
+
+.floating-win-btn.close-btn:hover {
+    background-color: #fee2e2 !important;
+    color: #dc2626 !important;
+}
+
+/* Body */
+.floating-chat-body {
+    flex: 1 1 auto;
+    min-height: 120px;
+    overflow-y: auto;
+    padding: 16px;
+    background: #ffffff;
+}
+
+/* Footer */
+.floating-chat-footer {
+    border-top: 1px solid #e2e8f0;
+    background: #f8fafc;
+    padding: 10px 14px;
+    border-bottom-left-radius: 14px;
+    border-bottom-right-radius: 14px;
+    flex-shrink: 0;
+}
+
+/* Minimized State (Legacy modal-dialog) */
+.floating-chat-window .modal-dialog.is-minimized {
+    height: 46px !important;
+    width: 320px !important;
+    min-height: 0 !important;
+    resize: none !important;
+    overflow: hidden !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18) !important;
+}
+
+.floating-chat-window .modal-dialog.is-minimized .modal-content {
+    height: 46px !important;
+    min-height: 0 !important;
+    resize: none !important;
+    border-radius: 12px;
+}
+
+.floating-chat-window .modal-dialog.is-minimized .floating-chat-header {
+    border-radius: 12px;
+    border-bottom: none;
+    padding: 8px 12px;
+}
+
+.floating-chat-window .modal-dialog.is-minimized .floating-chat-body,
+.floating-chat-window .modal-dialog.is-minimized .floating-chat-footer {
+    display: none !important;
+}
+
+/* Maximized State (Legacy modal-dialog) */
+.floating-chat-window .modal-dialog.is-maximized {
+    position: fixed !important;
+    top: 20px !important;
+    bottom: 20px !important;
+    left: 20px !important;
+    right: 20px !important;
+    width: calc(100vw - 40px) !important;
+    height: calc(100vh - 40px) !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+}
+
+.floating-chat-window .modal-dialog.is-maximized .modal-content {
+    resize: none !important;
+    max-width: 100% !important;
+    max-height: 100% !important;
+}
+

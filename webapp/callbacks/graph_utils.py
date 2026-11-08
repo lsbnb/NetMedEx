@@ -49,9 +49,11 @@ def get_anchor_nodes(graph: nx.Graph) -> set:
     return PubTatorGraphBuilder.find_query_anchor_nodes(graph, graph.graph.get("query"))
 
 
-def filter_node(G: nx.Graph, node_degree_threshold: int):
+def filter_node(G: nx.Graph, node_degree_threshold: int, protected_nodes: set | None = None):
+    if protected_nodes is None:
+        protected_nodes = set()
     for node, degree in list(G.degree()):
-        if degree < node_degree_threshold:
+        if degree < node_degree_threshold and node not in protected_nodes:
             G.remove_node(node)
 
 
@@ -133,7 +135,7 @@ def rebuild_graph(
     # 2. Apply cuts and rank filters (standard behavior)
     PubTatorGraphBuilder._remove_edges_by_weight(graph, edge_weight_cutoff=cut_weight)
     PubTatorGraphBuilder._remove_isolated_nodes(graph)
-    filter_node(graph, node_degree)
+    filter_node(graph, node_degree, protected_nodes=anchor_nodes)
 
     # 3. Node Pruning (if still too big after edge filter)
     MAX_INTERACTIVE_NODES = 1500

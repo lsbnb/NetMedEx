@@ -1,13 +1,14 @@
-from __future__ import annotations
-
+import logging
 import os
 
-from dash import Input, Output, State, dcc
+from dash import Input, Output, State, dcc, no_update
 
 from netmedex.cytoscape_js import save_as_html
 from netmedex.cytoscape_xgmml import save_as_xgmml
 from webapp.callbacks.graph_utils import rebuild_graph
 from webapp.utils import SessionPathError, resolve_session_savepath
+
+logger = logging.getLogger(__name__)
 
 
 def _resolve_savepath(session_data):
@@ -57,18 +58,22 @@ def callbacks(app):
         prevent_initial_call=True,
     )
     def export_html(n_clicks, layout, node_degree, weight, session_data):
-        savepath = _resolve_savepath(session_data)
-        if savepath is None:
-            return
+        try:
+            savepath = _resolve_savepath(session_data)
+            if savepath is None:
+                return no_update
 
-        if not os.path.exists(savepath["graph"]):
-            return None
+            if not os.path.exists(savepath.get("graph", "")):
+                return no_update
 
-        G = rebuild_graph(
-            node_degree, weight, format="html", with_layout=True, graph_path=savepath["graph"]
-        )
-        save_as_html(G, savepath["html"], layout=layout)
-        return dcc.send_file(savepath["html"], filename="output.html")
+            G = rebuild_graph(
+                node_degree, weight, format="html", with_layout=True, graph_path=savepath["graph"]
+            )
+            save_as_html(G, savepath["html"], layout=layout)
+            return dcc.send_file(savepath["html"], filename="output.html")
+        except Exception as e:
+            logger.error("Failed to export HTML: %s", e, exc_info=True)
+            return no_update
 
     @app.callback(
         Output("export-xgmml", "data"),
@@ -80,15 +85,22 @@ def callbacks(app):
         prevent_initial_call=True,
     )
     def export_xgmml(n_clicks, layout, node_degree, weight, session_data):
-        savepath = _resolve_savepath(session_data)
-        if savepath is None:
-            return
+        try:
+            savepath = _resolve_savepath(session_data)
+            if savepath is None:
+                return no_update
 
-        G = rebuild_graph(
-            node_degree, weight, format="xgmml", with_layout=True, graph_path=savepath["graph"]
-        )
-        save_as_xgmml(G, savepath["xgmml"])
-        return dcc.send_file(savepath["xgmml"], filename="output.xgmml")
+            if not os.path.exists(savepath.get("graph", "")):
+                return no_update
+
+            G = rebuild_graph(
+                node_degree, weight, format="xgmml", with_layout=True, graph_path=savepath["graph"]
+            )
+            save_as_xgmml(G, savepath["xgmml"])
+            return dcc.send_file(savepath["xgmml"], filename="output.xgmml")
+        except Exception as e:
+            logger.error("Failed to export XGMML: %s", e, exc_info=True)
+            return no_update
 
     @app.callback(
         Output("export-edge-csv", "data"),
@@ -101,17 +113,24 @@ def callbacks(app):
     def export_edge_csv(n_clicks, tap_edge, pmid_title, session_data):
         import csv
 
-        savepath = _resolve_savepath(session_data)
-        if savepath is None or not tap_edge or not pmid_title:
-            return None
+        try:
+            savepath = _resolve_savepath(session_data)
+            if savepath is None or not tap_edge or not pmid_title:
+                return no_update
 
-        with open(savepath["edge_info"], "w", newline="") as f:
-            writer = csv.writer(f)
-            writer.writerow(["PMID", "Title"])
-            writer.writerows([[pmid, pmid_title[pmid]] for pmid in tap_edge["pmids"]])
-        n1, n2 = tap_edge["label"].split(" (interacts with) ")
-        filename = _safe_download_name(f"{n1}_{n2}.csv", "edge_info.csv")
-        return dcc.send_file(savepath["edge_info"], filename=filename)
+            with open(savepath["edge_info"], "w", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(["PMID", "Title"])
+                writer.writerows([[pmid, pmid_title.get(pmid, "")] for pmid in tap_edge.get("pmids", [])])
+            label_text = tap_edge.get("label", "edge")
+            parts = label_text.split(" (interacts with) ") if " (interacts with) " in label_text else [label_text]
+            n1 = parts[0]
+            n2 = parts[1] if len(parts) > 1 else "data"
+            filename = _safe_download_name(f"{n1}_{n2}.csv", "edge_info.csv")
+            return dcc.send_file(savepath["edge_info"], filename=filename)
+        except Exception as e:
+            logger.error("Failed to export edge CSV: %s", e, exc_info=True)
+            return no_update
 
     @app.callback(
         Output("export-graph", "data"),
@@ -120,18 +139,16 @@ def callbacks(app):
         prevent_initial_call=True,
     )
     def export_graph_pickle(n_clicks, session_data):
-        """Export the full graph state as a pickle file.
+        """Export the full graph state as a pickle file."""
+        try:
+            savepath = _resolve_savepath(session_data)
+            if savepath is None or not savepath.get("graph") or not os.path.exists(savepath["graph"]):
+                return no_update
 
-        The exported .pkl file contains the complete NetworkX graph including
-        all node/edge attributes, pmid_title, pmid_abstract, and semantic
-        analysis results. It can be re-loaded in the Search Panel (Graph File
-        source) to restore the session without re-running the pipeline.
-        """
-        savepath = _resolve_savepath(session_data)
-        if savepath is None or not savepath.get("graph") or not os.path.exists(savepath["graph"]):
-            return None
-
-        return dcc.send_file(savepath["graph"], filename="netmedex_graph.pkl")
+            return dcc.send_file(savepath["graph"], filename="netmedex_graph.pkl")
+        except Exception as e:
+            logger.error("Failed to export graph pickle: %s", e, exc_info=True)
+            return no_update
 
     @app.callback(
         Output("export-ris", "data"),
@@ -146,62 +163,66 @@ def callbacks(app):
         from netmedex.pubtator_parser import PubTatorIO
         from netmedex.ris_exporter import convert_to_ris
 
-        savepath = _resolve_savepath(session_data)
-        if savepath is None or not savepath.get("graph"):
-            return
+        try:
+            savepath = _resolve_savepath(session_data)
+            if savepath is None or not savepath.get("graph"):
+                return no_update
 
-        G = load_graph(savepath["graph"])
-        pmid_metadata = G.graph.get("pmid_metadata", {})
-        pmid_title = G.graph.get("pmid_title", {})
-        bioc_meta = {}
+            G = load_graph(savepath["graph"])
+            pmid_metadata = G.graph.get("pmid_metadata", {})
+            pmid_title = G.graph.get("pmid_title", {})
+            bioc_meta = {}
 
-        # Enrich RIS fields from original BioC-JSON when graph metadata is incomplete.
-        biocjson_path = savepath.get("biocjson", "")
-        if biocjson_path and os.path.exists(biocjson_path):
-            collection = PubTatorIO.parse(biocjson_path)
-            for article in collection.articles:
-                bioc_meta[str(article.pmid)] = {
-                    "journal": article.journal,
-                    "date": article.date,
-                    "doi": article.doi,
-                    "volume": article.volume,
-                    "issue": article.issue,
-                    "pages": article.pages,
-                    "authors": (article.metadata or {}).get("authors"),
-                }
+            # Enrich RIS fields from original BioC-JSON when graph metadata is incomplete.
+            biocjson_path = savepath.get("biocjson", "")
+            if biocjson_path and os.path.exists(biocjson_path):
+                collection = PubTatorIO.parse(biocjson_path)
+                for article in collection.articles:
+                    bioc_meta[str(article.pmid)] = {
+                        "journal": article.journal,
+                        "date": article.date,
+                        "doi": article.doi,
+                        "volume": article.volume,
+                        "issue": article.issue,
+                        "pages": article.pages,
+                        "authors": (article.metadata or {}).get("authors"),
+                    }
 
-        articles = []
-        # Use pmid_title to ensure we only export PMIDs that have a title in the graph
-        for pmid, title in pmid_title.items():
-            meta = pmid_metadata.get(str(pmid), {})
-            fallback = bioc_meta.get(str(pmid), {})
-            authors = meta.get("authors") or fallback.get("authors")
-            citation_count = meta.get("citation_count")
-            articles.append(
-                PubTatorArticle(
-                    pmid=pmid,
-                    title=title,
-                    journal=meta.get("journal") or fallback.get("journal"),
-                    date=meta.get("date") or fallback.get("date"),
-                    doi=meta.get("doi") or fallback.get("doi"),
-                    volume=meta.get("volume") or fallback.get("volume"),
-                    issue=meta.get("issue") or fallback.get("issue"),
-                    pages=meta.get("pages") or fallback.get("pages"),
-                    abstract=None,
-                    annotations=[],
-                    relations=[],
-                    metadata={
-                        "authors": authors,
-                        "citation_count": citation_count,
-                    },
+            articles = []
+            # Use pmid_title to ensure we only export PMIDs that have a title in the graph
+            for pmid, title in pmid_title.items():
+                meta = pmid_metadata.get(str(pmid), {})
+                fallback = bioc_meta.get(str(pmid), {})
+                authors = meta.get("authors") or fallback.get("authors")
+                citation_count = meta.get("citation_count")
+                articles.append(
+                    PubTatorArticle(
+                        pmid=pmid,
+                        title=title,
+                        journal=meta.get("journal") or fallback.get("journal"),
+                        date=meta.get("date") or fallback.get("date"),
+                        doi=meta.get("doi") or fallback.get("doi"),
+                        volume=meta.get("volume") or fallback.get("volume"),
+                        issue=meta.get("issue") or fallback.get("issue"),
+                        pages=meta.get("pages") or fallback.get("pages"),
+                        abstract=None,
+                        annotations=[],
+                        relations=[],
+                        metadata={
+                            "authors": authors,
+                            "citation_count": citation_count,
+                        },
+                    )
                 )
-            )
 
-        if not articles:
-            return
+            if not articles:
+                return no_update
 
-        ris_content = convert_to_ris(articles)
-        with open(savepath["ris"], "w") as f:
-            f.write(ris_content)
+            ris_content = convert_to_ris(articles)
+            with open(savepath["ris"], "w") as f:
+                f.write(ris_content)
 
-        return dcc.send_file(savepath["ris"], filename="citations.ris")
+            return dcc.send_file(savepath["ris"], filename="citations.ris")
+        except Exception as e:
+            logger.error("Failed to export RIS: %s", e, exc_info=True)
+            return no_update

@@ -7,6 +7,7 @@ This module contains UI components for the chat panel, including
 message display, input box, and source citations.
 """
 
+import json
 import re
 import uuid
 
@@ -14,6 +15,7 @@ import dash_bootstrap_components as dbc
 from dash import dcc, html
 
 from webapp.utils import display
+from webapp.chat_language import chat_label, infer_display_language
 
 
 # "[some text]" with no "(url)" is a Markdown shortcut reference link: Dash's
@@ -38,10 +40,13 @@ def create_message_component(
     sources: list[str] | None = None,
     msg_id: str | None = None,
     suggestions: list[str] | None = None,
+    paths: list[dict] | None = None,
+    language: str | None = None,
 ):
     """
     Create a chat message component.
     """
+    language = language or infer_display_language(content)
     is_user = role == "user"
     base_message_class = "chat-message-user" if is_user else "chat-message-assistant"
     wrapper_class = (
@@ -85,7 +90,7 @@ def create_message_component(
     # doesn't treat them as reference links.  Match any [Human...] or [Animal...]
     # variant (including "unspecified", "In vitro", etc.) and CJK equivalents.
     _STUDY_TYPE_LABELS = re.compile(
-        r"\[((?:Human|Animal|人類|動物|ヒト|인간|동物)[^\]]{0,60})\]",
+        r"\[((?:Human|Animal|人類|動物|ヒト|인간|동물)[^\]]{0,60})\]",
         re.IGNORECASE,
     )
     content = _STUDY_TYPE_LABELS.sub(lambda m: f"**({m.group(1)})**", content)
@@ -129,7 +134,7 @@ def create_message_component(
         if suggestions is None:
             try:
                 from webapp.callbacks.chat_callbacks import parse_suggestions
-                suggestions, parsed_main = parse_suggestions(content)
+                suggestions, parsed_main = parse_suggestions(content, language=language)
                 if parsed_main:
                     main_content = parsed_main
             except Exception:
@@ -162,7 +167,7 @@ def create_message_component(
                         className="bi bi-files text-secondary p-2 js-copy-btn",
                         **{"data-copy-id": copy_id_index},
                         style={"fontSize": "1rem", "cursor": "pointer"},
-                        title="Copy Response",
+                        title=chat_label("copy", language),
                     ),
                 ],
                 style={
@@ -179,6 +184,157 @@ def create_message_component(
             className=f"{base_message_class}-content",
         )
         assistant_column = [bubble_content]
+
+        # Path Focus Buttons (synchronizing Chat with Cytoscape Network)
+        candidate_paths = list(paths or [])
+        if not candidate_paths and main_content:
+            # Fallback: extract explicit paths from main_content
+            path_pattern = re.compile(
+                r"(?:\*\*|\*|#|-)?\s*(?:Graph Path|圖譜路徑|Causal Path|因果路徑|Causal Chain|因果鏈|Path|路徑)[:：]\s*([^\n]+)",
+                re.IGNORECASE,
+            )
+            for m in path_pattern.finditer(main_content):
+                line = m.group(1).strip()
+                parts = re.split(r"\s*(?:→|->|—\[[^\]]*\]→|—[^-]*—>)\s*", line)
+                clean = [re.sub(r"[`\*_]", "", p).strip() for p in parts if p.strip()]
+                if len(clean) >= 2:
+                    candidate_paths.append({
+                        "names": clean,
+                        "path": clean,
+                        "hop_count": len(clean) - 1,
+                    })
+
+        valid_paths = []
+        seen_p = set()
+        for p in candidate_paths:
+            p_names = p.get("names") or p.get("path") or []
+            clean_names = [str(x).strip() for x in p_names if str(x).strip()]
+            if len(clean_names) < 2:
+                continue
+            chain_label = " → ".join(clean_names[:3])
+            if chain_label in seen_p:
+                continue
+            seen_p.add(chain_label)
+            valid_paths.append((p, clean_names, chain_label))
+            if len(valid_paths) >= 4:
+                break
+
+        if valid_paths:
+            path_btns = []
+            for i, (p, clean_names, chain_label) in enumerate(valid_paths):
+                display_label = " → ".join(
+                    (n[:18] + "…" if len(n) > 20 else n) for n in clean_names[:3]
+                )
+                path_dict = {**p, "path": p.get("path", clean_names), "names": clean_names}
+                path_dict_json = json.dumps(path_dict)
+                p_data_nodes = json.dumps(p.get("path", clean_names))
+                p_data_names = json.dumps(p.get("names", clean_names))
+                msg_tag = msg_id if msg_id else f"new-{uuid.uuid4().hex[:6]}"
+                btn_id = {
+                    "type": "path-focus-btn",
+                    "index": f"path__{msg_tag}__{i}__DATA__{path_dict_json}",
+                }
+                path_btns.append(
+                    html.Button(
+                        [
+                            html.I(className="bi bi-diagram-3 me-1 text-warning"),
+                            display_label,
+                            html.Small(
+                                chat_label("query" if p.get("source") == "query_context" else
+                                           "evidence" if p.get("source") == "citation_support" else
+                                           "network", language),
+                                className="d-block text-muted small",
+                            ),
+                        ],
+                        id=btn_id,
+                        className="btn btn-light btn-sm me-2 mb-2 px-3 py-1 path-focus-btn rounded-pill border shadow-sm",
+                        title=f"{chat_label('focus', language)}: {chain_label}",
+                        **{"aria-pressed": "false"},
+                        **{
+                            "data-path-nodes": p_data_nodes,
+                            "data-path-names": p_data_names,
+                            "data-path-json": path_dict_json,
+                        },
+                    )
+                )
+
+        entity_names = []
+        seen_entities = set()
+        for p, clean_names, _ in valid_paths:
+            for name in clean_names:
+                name_clean = name.strip()
+                if name_clean.lower() not in seen_entities and len(name_clean) >= 2:
+                    seen_entities.add(name_clean.lower())
+                    entity_names.append(name_clean)
+
+        for m in re.finditer(r"\*\*([A-Za-z0-9_\-\s]{2,25})\*\*", main_content):
+            cand = m.group(1).strip()
+            if cand.lower() not in seen_entities and cand.lower() not in (
+                "evidence source", "key finding", "direct quote", "causal path",
+                "graph path", "hypothesis", "hypothesis x", "human", "animal",
+                "in vitro", "overall causal confidence", "implication", "layer 1", "layer 2"
+            ):
+                seen_entities.add(cand.lower())
+                entity_names.append(cand)
+
+        entity_btns = []
+        msg_tag = msg_id if msg_id else f"new-{uuid.uuid4().hex[:6]}"
+        for ent in entity_names[:6]:
+            btn_id = {
+                "type": "entity-focus-btn",
+                "index": f"ent__{msg_tag}__{ent}",
+            }
+            entity_btns.append(
+                html.Button(
+                    [
+                        html.I(className="bi bi-geo-alt-fill me-1 text-primary"),
+                        ent,
+                    ],
+                    id=btn_id,
+                    className="btn btn-outline-secondary btn-sm me-1 mb-1 px-2 py-0 entity-focus-btn rounded-pill",
+                    title=f"Locate and focus on '{ent}' in the network view",
+                    **{"data-entity": ent},
+                    style={"fontSize": "0.78rem"},
+                )
+            )
+
+        if valid_paths or entity_btns:
+            path_sections = []
+            if valid_paths:
+                path_sections.append(
+                    html.Div(
+                        [
+                            html.Small(
+                                [html.I(className="bi bi-crosshair me-1 text-primary"), chat_label("focus", language)],
+                                className="text-primary fw-bold",
+                            ),
+                            html.Div(path_btns, className="d-flex flex-wrap gap-1 mt-1"),
+                        ]
+                    )
+                )
+            if entity_btns:
+                path_sections.append(
+                    html.Div(
+                        [
+                            html.Small(
+                                [html.I(className="bi bi-search me-1 text-secondary"), "Highlight Entity in Network:"],
+                                className="text-muted fw-bold d-block mt-2",
+                            ),
+                            html.Div(entity_btns, className="d-flex flex-wrap gap-1 mt-1 align-items-center"),
+                        ]
+                    )
+                )
+
+            assistant_column.append(
+                html.Div(
+                    [
+                        html.Div(
+                            path_sections,
+                            className="message-path-focus mt-2 pt-2 border-top",
+                        )
+                    ]
+                )
+            )
 
         if suggestions:
             suggestion_btns = [
@@ -342,7 +498,7 @@ selection_info = html.Div(
                                     [
                                         html.Span("Articles: ", className="text-muted small"),
                                         html.Span(
-                                            "All", id="chat-abstract-count", className="fw-bold"
+                                            "0", id="chat-abstract-count", className="fw-bold"
                                         ),
                                     ]
                                 ),
@@ -354,7 +510,7 @@ selection_info = html.Div(
                                 html.Div(
                                     [
                                         html.Span("Nodes: ", className="text-muted small"),
-                                        html.Span("All", id="chat-node-count", className="fw-bold"),
+                                        html.Span("0", id="chat-node-count", className="fw-bold"),
                                     ]
                                 ),
                             ],
@@ -365,7 +521,7 @@ selection_info = html.Div(
                                 html.Div(
                                     [
                                         html.Span("Edges: ", className="text-muted small"),
-                                        html.Span("All", id="chat-edge-count", className="fw-bold"),
+                                        html.Span("0", id="chat-edge-count", className="fw-bold"),
                                     ]
                                 ),
                             ],
@@ -378,7 +534,7 @@ selection_info = html.Div(
             className="mb-3",
         ),
         dbc.Button(
-            [html.I(className="bi bi-globe me-2"), "Scope: Full Network (Ready)"],
+            [html.I(className="bi bi-globe me-2"), "Scope: No Network Loaded"],
             id="analyze-selection-btn",
             color="secondary",
             outline=True,
@@ -408,6 +564,12 @@ selection_info = html.Div(
             className="mb-2",
         ),
         dbc.Button(
+            [html.I(className="bi bi-globe me-2"), "Reset to Full Network"],
+            id="chat-reset-scope-btn", color="info", outline=True, size="sm",
+            className="w-100 mb-2", style={"display": "none"},
+            title="Restore all network literature, even while nodes remain selected",
+        ),
+        dbc.Button(
             [html.I(className="bi bi-trash me-2"), "Clear Chat"],
             id="clear-chat-btn",
             color="secondary",
@@ -417,12 +579,13 @@ selection_info = html.Div(
             style=display.none,
         ),
         dbc.Button(
-            [html.I(className="bi bi-arrows-angle-expand me-2"), "Expand Chat"],
+            [html.I(className="bi bi-box-arrow-up-right me-2"), "Pop out to Floating Window"],
             id="expand-chat-btn",
             color="primary",
             outline=True,
             size="sm",
             className="w-100 mt-1",
+            title="Pop out Chat into a movable floating window (won't block the network graph)",
         ),
         dbc.Button(
             [html.I(className="bi bi-download me-2"), "Download History"],
@@ -438,26 +601,95 @@ selection_info = html.Div(
     className="param",
 )
 
-# Chat Modal (for expanded view)
-chat_modal = dbc.Modal(
+# Independent Floating Chat Window (Completely outside dbc.Modal; zero blocking backdrop)
+chat_modal = html.Div(
     [
-        dbc.ModalHeader(dbc.ModalTitle("Chat History"), close_button=True),
-        dbc.ModalBody(
+        # Window Header
+        html.Div(
+            dbc.Row(
+                [
+                    dbc.Col(
+                        html.Div(
+                            [
+                                html.I(
+                                    className="bi bi-grip-vertical me-2 drag-handle-icon",
+                                    title="Drag to move window",
+                                    style={"cursor": "grab", "fontSize": "1.15rem"},
+                                ),
+                                html.I(className="bi bi-chat-dots-fill text-primary me-2"),
+                                html.Span("NetMedEx Chat", className="fw-bold modal-title-text"),
+                                html.Span(
+                                    "Scope: Full Network",
+                                    id="floating-chat-scope-badge",
+                                    className="badge bg-secondary ms-2 small",
+                                    title="Current chat context scope",
+                                ),
+                            ],
+                            className="d-flex align-items-center",
+                        ),
+                        className="flex-grow-1",
+                    ),
+                    dbc.Col(
+                        html.Div(
+                            [
+                                dbc.Button(
+                                    html.I(className="bi bi-layout-sidebar-inset-reverse"),
+                                    id="floating-chat-dock-btn",
+                                    color="link",
+                                    className="floating-win-btn me-1",
+                                    title="Dock back to sidebar / 釘回側欄",
+                                ),
+                                dbc.Button(
+                                    html.I(className="bi bi-dash-lg", id="floating-chat-minimize-icon"),
+                                    id="floating-chat-minimize-btn",
+                                    color="link",
+                                    className="floating-win-btn me-1",
+                                    title="Minimize / 最小化 (保持網絡視野)",
+                                ),
+                                dbc.Button(
+                                    html.I(className="bi bi-arrows-fullscreen", id="floating-chat-maximize-icon"),
+                                    id="floating-chat-maximize-btn",
+                                    color="link",
+                                    className="floating-win-btn me-1",
+                                    title="Maximize / Restore Size / 最大化與還原",
+                                ),
+                                dbc.Button(
+                                    html.I(className="bi bi-x-lg"),
+                                    id="close-modal-btn",
+                                    color="link",
+                                    className="floating-win-btn close-btn",
+                                    title="Close Window / 關閉視窗",
+                                ),
+                            ],
+                            className="d-flex align-items-center ms-auto",
+                        ),
+                        width="auto",
+                    ),
+                ],
+                className="w-100 align-items-center g-0 pe-1",
+            ),
+            id="chat-modal-header",
+            className="floating-chat-header py-2 px-3",
+        ),
+        # Window Body
+        html.Div(
             id="modal-chat-content",
             style={
-                "minHeight": "400px",
+                "minHeight": "250px",
                 "display": "flex",
                 "flexDirection": "column",
                 "overflowY": "auto",
             },
+            className="floating-chat-body p-3",
         ),
-        dbc.ModalFooter(
+        # Window Footer
+        html.Div(
             dbc.Row(
                 [
                     dbc.Col(
                         dbc.Textarea(
                             id="modal-chat-input",
-                            placeholder="Ask a question...",
+                            placeholder="Ask a question about the network...",
                             rows=2,
                             style={"resize": "vertical", "overflowY": "auto"},
                         ),
@@ -483,24 +715,16 @@ chat_modal = dbc.Modal(
                         ),
                         width="auto",
                     ),
-                    dbc.Col(
-                        dbc.Button(
-                            "Close",
-                            id="close-modal-btn",
-                            color="secondary",
-                            outline=True,
-                        ),
-                        width="auto",
-                    ),
                 ],
                 className="w-100 align-items-center g-2",
-            )
+            ),
+            id="chat-modal-footer",
+            className="floating-chat-footer py-2 px-3",
         ),
     ],
     id="chat-modal",
-    size="xl",
-    is_open=False,
-    scrollable=True,
+    className="independent-floating-chat",
+    style={"display": "none"},
 )
 
 # Main chat panel
@@ -512,7 +736,6 @@ chat_panel = html.Div(
         chat_messages,
         html.Hr(),
         chat_input,
-        chat_modal,
         dcc.Store(id="chat-session-active", data=False),
         dcc.Store(id="chat-history-store", data=[]),
         dcc.Store(id="selected-edges-data", data=None),

@@ -139,16 +139,16 @@ def best_paths_to_anchors(G, source: str, anchors: set, max_hops: int):
 def build_path_elements(G, paths: dict, shown_ids: dict, shown_pairs: set):
     """Cytoscape elements for path nodes/edges not already on screen."""
     path_nodes = {n for p in paths.values() for n in p}
-    new_nodes = [n for n in path_nodes if n not in shown_ids]
+    new_nodes = [n for n in path_nodes if n not in shown_ids and str(n) not in shown_ids]
     H = G.subgraph(path_nodes | set(shown_ids)).copy()
     for n, data in H.nodes(data=True):
-        data["_id"] = shown_ids.get(n) or generate_stable_id(f"node_{n}")
+        data["_id"] = shown_ids.get(n) or shown_ids.get(str(n)) or generate_stable_id(f"node_{n}")
         if isinstance(data.get("name"), str):
             data["name"] = data["name"].lower()
 
     # Start new nodes between the core nodes they lead to; layout refines it.
     elements = []
-    for i, n in enumerate(sorted(new_nodes)):
+    for i, n in enumerate(sorted(new_nodes, key=str)):
         angle = 2 * math.pi * i / max(len(new_nodes), 1)
         H.nodes[n]["pos"] = (150 * math.cos(angle), 150 * math.sin(angle))
         elements.append(create_cytoscape_node((n, H.nodes[n]), size=30, degree=G.degree(n)))
@@ -156,7 +156,7 @@ def build_path_elements(G, paths: dict, shown_ids: dict, shown_pairs: set):
     added_pairs = set()
     for path in paths.values():
         for u, v in zip(path, path[1:]):  # noqa: B905 -- consecutive pairs; py3.9 has no strict=
-            pair = frozenset((u, v))
+            pair = frozenset((str(u), str(v)))
             if pair in shown_pairs or pair in added_pairs:
                 continue
             added_pairs.add(pair)
@@ -201,6 +201,7 @@ def callbacks(app):
         Output("cy", "layout", allow_duplicate=True),
         Output("connect-node-status", "children"),
         Output("expand-node-history", "data", allow_duplicate=True),
+        Output("graph-node-search", "value", allow_duplicate=True),
         Input("connect-node-btn", "n_clicks"),
         State("connect-node-select", "value"),
         State("connect-max-hops", "value"),
@@ -215,14 +216,14 @@ def callbacks(app):
                      repulsion, history):
         sources = [sources] if isinstance(sources, str) else (sources or [])
         if not sources:
-            return no_update, no_update, "Choose one or more entities first.", no_update
+            return no_update, no_update, "Choose one or more entities first.", no_update, no_update
         try:
             G = load_graph_cached(resolve_session_savepath(session_data)["graph"])
         except (SessionPathError, OSError) as e:
-            return no_update, no_update, f"Graph unavailable: {e}", no_update
+            return no_update, no_update, f"Graph unavailable: {e}", no_update, no_update
         anchors = get_anchor_nodes(G)
         if not anchors:
-            return no_update, no_update, "This graph declares no core nodes.", no_update
+            return no_update, no_update, "This graph declares no core nodes.", no_update, no_update
         name = lambda n: G.nodes[n].get("name", n)  # noqa: E731
         hops = int(max_hops or 3)
 
@@ -240,30 +241,19 @@ def callbacks(app):
                 f"• {name(src)}: reaches {len(paths)}/{len(anchors - {src})} core nodes{direct_str}"
             )
         if not all_paths:
-            return no_update, no_update, "\n".join(lines), no_update
+            return no_update, no_update, "\n".join(lines), no_update, no_update
 
         elements = elements or []
-        shown_ids = {el["data"]["raw_node_id"]: el["data"]["id"]
+        shown_ids = {str(el["data"]["raw_node_id"]): el["data"]["id"]
                      for el in elements if "raw_node_id" in el.get("data", {})}
         raw_by_id = {v: k for k, v in shown_ids.items()}
         shown_pairs = {
-            frozenset((raw_by_id.get(el["data"]["source"]), raw_by_id.get(el["data"]["target"])))
+            frozenset((str(raw_by_id.get(el["data"]["source"])), str(raw_by_id.get(el["data"]["target"]))))
             for el in elements if "source" in el.get("data", {})
         }
         new_elements, new_nodes = build_path_elements(G, all_paths, shown_ids, shown_pairs)
         new_nodes_count = len(new_nodes)
         new_edges_count = sum(1 for el in new_elements if "source" in el.get("data", {}))
-
-        # Focus / select target nodes that are already in the graph
-        already_in_view = [s for s in sources if s in shown_ids or str(s) in shown_ids]
-        target_cy_ids = {
-            shown_ids.get(s) or shown_ids.get(str(s))
-            for s in already_in_view
-        }
-        if target_cy_ids:
-            for el in elements:
-                if el.get("data", {}).get("id") in target_cy_ids:
-                    el["selected"] = True
 
         label = ", ".join(name(s) for s in sources[:3]) + ("…" if len(sources) > 3 else "")
         if new_elements:
@@ -274,6 +264,20 @@ def callbacks(app):
             }])[-MAX_EXPAND_HISTORY:]
 
         all_elements = elements + new_elements
+
+        # Focus / select target nodes that are in the graph (both existing and newly added)
+        already_in_view = [s for s in sources if s in shown_ids or str(s) in shown_ids]
+        target_cy_ids = {
+            shown_ids.get(s) or shown_ids.get(str(s))
+            for s in already_in_view
+        }
+        new_cy_ids = {el["data"]["id"] for el in new_elements if "source" not in el["data"]}
+        all_target_cy_ids = target_cy_ids | new_cy_ids
+        if all_target_cy_ids:
+            for el in all_elements:
+                if el.get("data", {}).get("id") in all_target_cy_ids:
+                    el["selected"] = True
+
         n_nodes = sum(1 for el in all_elements if "source" not in el.get("data", {}))
         layout = get_layout_config(layout_name or "fcose", repulsion, node_count=n_nodes)
         if layout.get("name") != "preset":
@@ -284,10 +288,11 @@ def callbacks(app):
         if new_nodes_count == 0 and new_edges_count == 0:
             if already_in_view:
                 already_names = ", ".join(f'"{name(s)}"' for s in already_in_view)
-                status = f"ℹ️ {already_names} is ALREADY in the current network view (selected & focused in graph):\n" + "\n".join(lines)
+                status = f"ℹ️ {already_names} is ALREADY in the current network view (focused & highlighted in graph):\n" + "\n".join(lines)
             else:
                 status = "ℹ️ All path nodes and connections already exist in the current network.\n" + "\n".join(lines)
         else:
             status = f"✓ Added {new_nodes_count} new node(s) and {new_edges_count} new edge(s) to network:\n" + "\n".join(lines)
 
-        return all_elements, layout, status, history
+        search_query = ", ".join(name(s) for s in sources)
+        return all_elements, layout, status, history, search_query

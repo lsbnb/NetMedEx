@@ -9,7 +9,7 @@ graph_layout = html.Div(
     [
         generate_param_title(
             "Graph Layout",
-            "Select a layout to arrange the nodes",
+            "Select layout algorithm. When nodes are highlighted (via Search, Path focus, or selection), reorganizes only the highlighted subnetwork. Otherwise, rearranges the full network.",
         ),
         dcc.Dropdown(
             id="graph-layout",
@@ -57,7 +57,32 @@ minimal_degree = html.Div(
     [
         generate_param_title(
             "Minimal Degree",
-            "Set the minimum node degree to filter the graph",
+            "Filter peripheral low-degree nodes to highlight the core network backbone and reduce clutter.\n"
+            "Filtered nodes are removed from the view (Search Nodes cannot find them); "
+            "set the degree back to 1 to show them again.",
+        ),
+        html.Div(
+            [
+                html.Button(
+                    "All (Degree ≥ 1)",
+                    id="btn-degree-all",
+                    className="btn btn-sm btn-outline-secondary py-0 px-2 me-1 mb-1",
+                    title="Show all nodes in the network (including degree 1 nodes)",
+                ),
+                html.Button(
+                    "Backbone (Degree ≥ 2)",
+                    id="btn-degree-backbone",
+                    className="btn btn-sm btn-outline-primary py-0 px-2 me-1 mb-1",
+                    title="Filter degree 1 nodes to reveal the primary backbone structure",
+                ),
+                html.Button(
+                    "Hubs (Degree ≥ 3)",
+                    id="btn-degree-hubs",
+                    className="btn btn-sm btn-outline-success py-0 px-2 mb-1",
+                    title="Keep only core hub nodes with degree 3 or higher",
+                ),
+            ],
+            className="d-flex flex-wrap gap-1 mb-2",
         ),
         dcc.Slider(
             id="node-degree",
@@ -65,7 +90,7 @@ minimal_degree = html.Div(
             max=20,
             step=1,
             value=1,
-            marks={1: "1", 5: "5", 10: "10", 15: "15", 20: "20"},
+            marks={1: "1 (All)", 2: "2 (Backbone)", 5: "5", 10: "10", 15: "15", 20: "20"},
             tooltip={"placement": "bottom", "always_visible": True},
         ),
     ],

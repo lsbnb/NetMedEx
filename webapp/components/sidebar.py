@@ -396,12 +396,29 @@ NODE_TYPE_OPTIONS = [
     {"label": "Gene", "value": "Gene"},
     {"label": "Disease", "value": "Disease"},
     {"label": "Chemical", "value": "Chemical"},
+    {"label": "Phenotype", "value": "Phenotype"},
+    {"label": "Pathway", "value": "Pathway"},
+    {"label": "BiologicalProcess", "value": "BiologicalProcess"},
+    {"label": "CellularComponent", "value": "CellularComponent"},
     {"label": "Species", "value": "Species"},
     {"label": "CellLine", "value": "CellLine"},
     {"label": "DNAMutation", "value": "DNAMutation"},
     {"label": "ProteinMutation", "value": "ProteinMutation"},
     {"label": "SNP", "value": "SNP"},
     {"label": "Community", "value": "Community"},
+]
+
+EDGE_TYPE_OPTIONS = [
+    {"label": "activates", "value": "activates"},
+    {"label": "promotes", "value": "promotes"},
+    {"label": "inhibits", "value": "inhibits"},
+    {"label": "suppresses", "value": "suppresses"},
+    {"label": "regulates", "value": "regulates"},
+    {"label": "treats", "value": "treats"},
+    {"label": "causes", "value": "causes"},
+    {"label": "associated with", "value": "associated_with"},
+    {"label": "interacts with", "value": "interacts_with"},
+    {"label": "co-mention", "value": "co_mention"},
 ]
 
 
@@ -558,50 +575,64 @@ graph_settings_panel = html.Div(
                             ],
                             className="d-flex align-items-center justify-content-center mb-3",
                         ),
-                        html.Div(
+                        dbc.Row(
                             [
                                 # Articles count
-                                html.Div(
-                                    [
-                                        html.Div("📄", style={"fontSize": "1.5rem"}),
-                                        html.Div(
-                                            [
-                                                html.H4("0", id="stat-articles", className="mb-0"),
-                                                html.Small("Articles", className="text-muted"),
-                                            ]
-                                        ),
-                                    ],
-                                    className="d-flex align-items-center gap-2 mb-2",
+                                dbc.Col(
+                                    html.Div(
+                                        [
+                                            html.Div(
+                                                [
+                                                    html.Span("📄", className="me-1", style={"fontSize": "1.2rem"}),
+                                                    html.H4("0", id="stat-articles", className="d-inline mb-0 fw-bold"),
+                                                ],
+                                                className="d-flex align-items-center justify-content-center",
+                                            ),
+                                            html.Small("Articles", className="text-muted d-block", style={"fontSize": "0.78rem"}),
+                                        ],
+                                        className="text-center",
+                                    ),
+                                    width=4,
                                 ),
                                 # Nodes count
-                                html.Div(
-                                    [
-                                        html.Div("🔵", style={"fontSize": "1.5rem"}),
-                                        html.Div(
-                                            [
-                                                html.H4("0", id="stat-nodes", className="mb-0"),
-                                                html.Small("Nodes", className="text-muted"),
-                                            ]
-                                        ),
-                                    ],
-                                    className="d-flex align-items-center gap-2 mb-2",
+                                dbc.Col(
+                                    html.Div(
+                                        [
+                                            html.Div(
+                                                [
+                                                    html.Span("🔵", className="me-1", style={"fontSize": "1.1rem"}),
+                                                    html.H4("0", id="stat-nodes", className="d-inline mb-0 fw-bold"),
+                                                ],
+                                                className="d-flex align-items-center justify-content-center",
+                                            ),
+                                            html.Small("Nodes", className="text-muted d-block", style={"fontSize": "0.78rem"}),
+                                        ],
+                                        className="text-center border-start border-end",
+                                    ),
+                                    width=4,
                                 ),
                                 # Edges count
-                                html.Div(
-                                    [
-                                        html.Div("🔗", style={"fontSize": "1.5rem"}),
-                                        html.Div(
-                                            [
-                                                html.H4("0", id="stat-edges", className="mb-0"),
-                                                html.Small("Edges", className="text-muted"),
-                                            ]
-                                        ),
-                                    ],
-                                    className="d-flex align-items-center gap-2",
+                                dbc.Col(
+                                    html.Div(
+                                        [
+                                            html.Div(
+                                                [
+                                                    html.Span("🔗", className="me-1", style={"fontSize": "1.1rem"}),
+                                                    html.H4("0", id="stat-edges", className="d-inline mb-0 fw-bold"),
+                                                ],
+                                                className="d-flex align-items-center justify-content-center",
+                                            ),
+                                            html.Small("Edges", className="text-muted d-block", style={"fontSize": "0.78rem"}),
+                                        ],
+                                        className="text-center",
+                                    ),
+                                    width=4,
                                 ),
-                            ]
+                            ],
+                            className="g-0 align-items-center justify-content-center",
                         ),
-                    ]
+                    ],
+                    className="p-3",
                 )
             ],
             className="shadow-sm mb-3",
@@ -611,67 +642,35 @@ graph_settings_panel = html.Div(
         html.Div(
             [
                 generate_param_title(
-                    "Network Display",
-                    "Community: Group nodes into communities for better visualization",
-                ),
-                dbc.Checklist(
-                    options=[
-                        {"label": "Show Communities", "value": "community"},
-                    ],
-                    switch=True,
-                    id="cy-params",
-                    value=[],
-                ),
-                html.Div(id="community-toggle-status", className="small text-muted mt-1"),
-            ],
-            className="param",
-        ),
-        graph_layout,
-        edge_weight_cutoff,
-        html.Div(
-            [
-                generate_param_title(
                     "Search Nodes",
-                    "🔍 Find nodes by name/ID (comma-separated).\n"
-                    "💡 Supports case-insensitive fuzzy match & synonyms.\n"
-                    "⚠️ Unmatched terms are skipped silently; paths are computed from found terms.\n"
-                    "\n"
-                    "🧬 @Type Syntax — Filter by biological type:\n"
-                    "  🟣 @Gene            Highlight all Gene nodes (No path/dimming)\n"
-                    '  🟠 @Gene:gut        Gene nodes with "gut" in name → Anchors\n'
-                    '  🛤️ gut, @Gene        Path: "gut" anchors + top-20 Gene anchors\n'
-                    '  🛤️ dementia, @Gene   If "gut" is absent, uses "dementia" + top-20 Genes\n'
-                    "\n"
-                    "🎨 Color Legend:\n"
-                    "  🟠 Orange border = Anchor nodes\n"
-                    "  🟢 Teal border = Path intermediate nodes\n"
-                    "  🟣 Purple border = Type-highlighted nodes\n"
-                    "\n"
-                    "📌 Supported Types:\n"
-                    "  Gene · Disease · Chemical · Species\n"
-                    "  CellLine · DNAMutation · ProteinMutation · SNP",
+                    "Search nodes by name, ID, or aliases (comma-separated for multi-query).\n"
+                    "Matches are automatically highlighted and recalled onto the canvas.\n\n"
+                    "Syntax examples:\n"
+                    "  @Gene           Highlight all Gene nodes\n"
+                    '  @Gene:gut       Gene nodes containing "gut"\n'
+                    '  gut, @Gene      Find paths between "gut" and top Gene nodes\n\n'
+                    "Visual indicator:\n"
+                    "  Orange outline = Search Anchor\n"
+                    "  Green outline = Intermediate Path node\n"
+                    "  Purple outline = @Type filtered node",
                 ),
                 dbc.Input(
                     id="graph-node-search",
                     type="text",
-                    placeholder="e.g. TP53, BRAF  or  gut, @Gene  or  @Gene:gut",
+                    placeholder="Enter node names, e.g. TP53, BRAF or gut, @Gene...",
+                ),
+                dbc.Button(
+                    [html.I(className="bi bi-diagram-3-fill me-1"), "Re-layout Subnetwork"],
+                    id="relayout-subnetwork-btn",
+                    color="outline-primary",
+                    size="sm",
+                    className="w-100 mt-2",
+                    title="Rearrange highlighted subnetwork nodes using the selected Graph Layout",
                 ),
             ],
             className="param",
         ),
         core_connect,
-        html.Div(
-            [
-                dbc.Button(
-                    "Reset Graph View",
-                    id="graph-reset-view-btn",
-                    color="secondary",
-                    outline=True,
-                    className="w-100",
-                ),
-            ],
-            className="param",
-        ),
         html.Div(
             dbc.Button(
                 [
@@ -688,6 +687,8 @@ graph_settings_panel = html.Div(
         ),
         dbc.Collapse(
             [
+                minimal_degree,
+                edge_weight_cutoff,
                 html.Div(
                     [
                         generate_param_title(
@@ -712,6 +713,106 @@ graph_settings_panel = html.Div(
                 html.Div(
                     [
                         generate_param_title(
+                            "Visible Relationship Types",
+                            "Filter visible graph edges by biological relationship type (Activation, Inhibition, Regulation, etc.).",
+                        ),
+                        html.Div(
+                            [
+                                html.Span(
+                                    "Category Toggles:",
+                                    className="small text-muted fw-bold d-block mb-1",
+                                ),
+                                html.Div(
+                                    [
+                                        html.Button(
+                                            [html.I(className="bi bi-arrow-up-circle me-1"), "Activation"],
+                                            id="btn-rel-cat-activation",
+                                            className="btn btn-sm rel-cat-btn cat-activation active me-1 mb-1 px-2 py-0",
+                                            title="Toggle Activation / Promotion category (activates, promotes, upregulates, induces...)",
+                                            **{"data-cat": "activation"},
+                                        ),
+                                        html.Button(
+                                            [html.I(className="bi bi-slash-circle me-1"), "Inhibition"],
+                                            id="btn-rel-cat-inhibition",
+                                            className="btn btn-sm rel-cat-btn cat-inhibition active me-1 mb-1 px-2 py-0",
+                                            title="Toggle Inhibition / Suppression category (inhibits, suppresses, downregulates, blocks...)",
+                                            **{"data-cat": "inhibition"},
+                                        ),
+                                        html.Button(
+                                            [html.I(className="bi bi-gear me-1"), "Regulation"],
+                                            id="btn-rel-cat-regulation",
+                                            className="btn btn-sm rel-cat-btn cat-regulation active me-1 mb-1 px-2 py-0",
+                                            title="Toggle Regulation / Modification category (regulates, modifies, targets, expresses...)",
+                                            **{"data-cat": "regulation"},
+                                        ),
+                                        html.Button(
+                                            [html.I(className="bi bi-heart-pulse me-1"), "Treatment"],
+                                            id="btn-rel-cat-treatment",
+                                            className="btn btn-sm rel-cat-btn cat-treatment active me-1 mb-1 px-2 py-0",
+                                            title="Toggle Treatment / Pathology category (treats, prevents, causes, triggers...)",
+                                            **{"data-cat": "treatment"},
+                                        ),
+                                        html.Button(
+                                            [html.I(className="bi bi-bezier2 me-1"), "Association"],
+                                            id="btn-rel-cat-interaction",
+                                            className="btn btn-sm rel-cat-btn cat-interaction active me-1 mb-1 px-2 py-0",
+                                            title="Toggle Association / Interaction category (associated_with, interacts_with, binds_to...)",
+                                            **{"data-cat": "interaction"},
+                                        ),
+                                        html.Button(
+                                            [html.I(className="bi bi-file-text me-1"), "Co-mention"],
+                                            id="btn-rel-cat-cooccurrence",
+                                            className="btn btn-sm rel-cat-btn cat-cooccurrence active me-1 mb-1 px-2 py-0",
+                                            title="Toggle Co-mention and other edges (co-mention, node, community)",
+                                            **{"data-cat": "cooccurrence"},
+                                        ),
+                                    ],
+                                    className="d-flex flex-wrap gap-1 mb-1",
+                                ),
+                                html.Div(
+                                    [
+                                        html.A(
+                                            "Select All",
+                                            id="rel-select-all-btn",
+                                            href="#",
+                                            className="small text-primary me-3 text-decoration-none fw-bold",
+                                        ),
+                                        html.A(
+                                            "Clear All",
+                                            id="rel-clear-all-btn",
+                                            href="#",
+                                            className="small text-muted text-decoration-none",
+                                        ),
+                                    ],
+                                    className="d-flex align-items-center mb-1",
+                                ),
+                            ],
+                            className="rel-type-toggles-wrapper mb-2",
+                        ),
+                        html.Details(
+                            [
+                                html.Summary(
+                                    "Fine-tune Specific Relation Types",
+                                    className="small text-muted fw-bold mb-1",
+                                    style={"cursor": "pointer"},
+                                ),
+                                dbc.Checklist(
+                                    id="graph-visible-edge-types",
+                                    options=EDGE_TYPE_OPTIONS,
+                                    value=[option["value"] for option in EDGE_TYPE_OPTIONS],
+                                    inline=True,
+                                    className="small mt-1 specific-edge-types-checklist",
+                                ),
+                            ],
+                            open=False,
+                            className="border rounded p-2 bg-light bg-opacity-25",
+                        ),
+                    ],
+                    className="param",
+                ),
+                html.Div(
+                    [
+                        generate_param_title(
                             "Visible Node Types",
                             "Choose which node types remain visible in the graph.",
                         ),
@@ -724,10 +825,51 @@ graph_settings_panel = html.Div(
                     ],
                     className="param",
                 ),
-                minimal_degree,
             ],
             id="display-filters-collapse",
-            is_open=False,
+            is_open=True,
+        ),
+        html.Div(
+            [
+                generate_param_title(
+                    "Network Display & Layout",
+                    "Community: Group nodes into communities for better visualization\n"
+                    "Edge Labels: Toggle text labels directly on relationships\n"
+                    "Node Repulsion: Push nodes apart to avoid overlap",
+                ),
+                dbc.Checklist(
+                    options=[
+                        {"label": "Show Communities", "value": "community"},
+                    ],
+                    switch=True,
+                    id="cy-params",
+                    value=[],
+                ),
+                dbc.Checklist(
+                    options=[
+                        {"label": "Show Edge Labels", "value": "show_edge_labels"},
+                    ],
+                    switch=True,
+                    id="edge-label-toggle",
+                    value=["show_edge_labels"],
+                    className="mt-1",
+                ),
+                html.Div(id="community-toggle-status", className="small text-muted mt-1"),
+            ],
+            className="param",
+        ),
+        graph_layout,
+        html.Div(
+            [
+                dbc.Button(
+                    "Reset Graph View",
+                    id="graph-reset-view-btn",
+                    color="secondary",
+                    outline=True,
+                    className="w-100",
+                ),
+            ],
+            className="param",
         ),
     ],
     id="graph-settings-panel",
