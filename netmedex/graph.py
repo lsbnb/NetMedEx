@@ -29,7 +29,12 @@ from netmedex.graph_schema import (
     graph_schema_status,
 )
 from netmedex.headers import HEADERS
-from netmedex.layout import force_directed_layout, positions_from_reference
+from netmedex.layout import (
+    LAYOUT_MAX_NODES,
+    force_directed_layout,
+    layout_scale,
+    positions_from_reference,
+)
 from netmedex.mechanism_event import build_mechanism_event
 from netmedex.mirna_ner import find_mirna_annotations
 from netmedex.npmi import normalized_pointwise_mutual_information
@@ -280,9 +285,14 @@ class PubTatorGraphBuilder:
             self._add_anchor_cooccurrence_fallback_edges(query)
 
         else:
-            # Standard sequential processing
-            for article in collection.articles:
+            # Standard sequential processing. On large searches this takes tens of
+            # seconds (~20 s for 1,100 articles), so report progress for the UI.
+            n_articles = len(collection.articles)
+            step = max(1, n_articles // 50)
+            for i, article in enumerate(collection.articles, 1):
                 self.add_article(article, use_mesh_vocabulary=use_mesh_vocabulary)
+                if self.progress_callback and (i % step == 0 or i == n_articles):
+                    self.progress_callback(i, n_articles, "extracting co-mentions", None)
 
     def add_article(
         self,
@@ -386,6 +396,7 @@ class PubTatorGraphBuilder:
         edge_weight_cutoff: int = 0,
         community: bool = True,
         max_edges: int = 0,
+        with_layout: bool = True,
     ):
         """Build the co-mention network with edge weights
 
@@ -434,7 +445,11 @@ class PubTatorGraphBuilder:
         # Remove isolated nodes and set layout AFTER community detection
         # (Community detection removes inter-community edges, which can create new isolates)
         self._remove_isolated_nodes(self.graph)
-        self._set_network_layout(self.graph)
+        # The web app lays out the filtered graph in rebuild_graph and passes
+        # with_layout=False: laying out the unfiltered graph here took 27 s of a
+        # 62 s build on a 3,281-node search and was never shown.
+        if with_layout:
+            self._set_network_layout(self.graph)
 
         self._log_graph_info()
         self._updated = False
@@ -763,6 +778,10 @@ class PubTatorGraphBuilder:
         """
         if reference_pos:
             pos = positions_from_reference(graph, reference_pos)
+        elif graph.number_of_nodes() > LAYOUT_MAX_NODES:
+            # O(n^2) force layout is too slow here (CLI exports of large graphs);
+            # keep the previous instant circular layout.
+            pos = nx.circular_layout(graph, scale=layout_scale(graph))
         else:
             pos = force_directed_layout(graph)
         nx.set_node_attributes(graph, pos, "pos")

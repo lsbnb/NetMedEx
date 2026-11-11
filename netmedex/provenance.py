@@ -126,6 +126,35 @@ def _yes_no(value) -> str:
     return "Yes" if value else "No"
 
 
+LLM_QUERY_USES = ("AI search", "query translation")
+
+
+def query_rows(record: dict) -> list[tuple[str, str]]:
+    """Rows for the user's question and the query sent to PubTator3, labelled by
+    where the query came from (LLM conversion, file header, LLM inference)."""
+    rows = []
+    question = record.get("user_query")
+    sent = record.get("pubtator_query")
+    from_header = record.get("query_origin") == "file header"
+    if question:
+        rows.append(("Original question" + (" (file header)" if from_header else ""), str(question)))
+    if sent:
+        converted_by_llm = any(u in str(record.get("llm_used_for") or "") for u in LLM_QUERY_USES)
+        if question and sent.strip() == str(question).strip():
+            rows.append(("Query sent to PubTator3", "(same as the original question)"))
+        elif converted_by_llm:
+            rows.append(("LLM-converted query", str(sent)))
+        else:
+            rows.append(("Query sent to PubTator3" + (" (file header)" if from_header else ""), str(sent)))
+    if record.get("inferred_query"):
+        basis = record.get("inferred_from_articles")
+        note = f" (inferred from {basis} articles; for reference only)" if basis else " (for reference only)"
+        rows.append(("LLM-inferred query", str(record["inferred_query"]) + note))
+    if record.get("top_entities"):
+        rows.append(("Main entities (no query recorded)", str(record["top_entities"])))
+    return rows
+
+
 def provenance_rows(record: dict) -> list[tuple[str, str]]:
     """Human-readable (label, value) rows, in reading order."""
     rows: list[tuple[str, str]] = []
@@ -134,14 +163,14 @@ def provenance_rows(record: dict) -> list[tuple[str, str]]:
         if value is not None and value != "":
             rows.append((label, str(value)))
 
+    # The question and the query actually used come first: they are what a
+    # reader needs to interpret or re-run the graph.
+    rows.extend(query_rows(record))
     source = record.get("source")
     add("Data source", SOURCE_LABELS.get(source, source))
     if record.get("pubtator_filename"):
         add("PubTator file", record["pubtator_filename"])
     add("Input type", INPUT_TYPE_LABELS.get(record.get("input_type"), record.get("input_type")))
-    add("Query", record.get("user_query"))
-    if record.get("pubtator_query") and record.get("pubtator_query") != record.get("user_query"):
-        add("PubTator3 query sent", record["pubtator_query"])
     if record.get("num_input_pmids") is not None:
         add("Input PMIDs", record["num_input_pmids"])
     if "ai_search" in record:
@@ -180,6 +209,7 @@ def provenance_rows(record: dict) -> list[tuple[str, str]]:
     ]
     if counts:
         add("Built with", ", ".join(counts))
+    add("Interface", record.get("interface"))
     add("NetMedEx version", record.get("netmedex_version"))
     add("Created (UTC)", record.get("created_at"))
     return rows
@@ -192,3 +222,24 @@ def provenance_text(record: dict) -> str:
         lines.append("(graph built before provenance recording; only partial settings are known)")
     lines += [f"{label}: {value}" for label, value in provenance_rows(record)]
     return "\n".join(lines)
+
+
+def top_entity_names(graph, n: int = 15) -> list[str]:
+    """Most-mentioned entity names (by article count), for describing a graph
+    whose query is unknown."""
+    scored = []
+    for node, data in graph.nodes(data=True):
+        if str(node).startswith("c") and str(node)[1:].isdigit():
+            continue  # community node
+        count = data.get("num_articles")
+        if count is None:
+            count = len(data.get("pmids") or [])
+        scored.append((-int(count or 0), str(data.get("name") or node)))
+    seen, names = set(), []
+    for _, name in sorted(scored):
+        if name.lower() not in seen:
+            seen.add(name.lower())
+            names.append(name)
+        if len(names) >= n:
+            break
+    return names

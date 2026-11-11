@@ -9,7 +9,7 @@ import networkx as nx
 
 from netmedex.edge_evidence import annotate_evidence_ranks, remove_weak_evidence_edges
 from netmedex.graph import PubTatorGraphBuilder, load_graph
-from netmedex.layout import force_directed_layout
+from netmedex.layout import LAYOUT_MAX_NODES, force_directed_layout
 
 _GRAPH_CACHE: OrderedDict[tuple, nx.Graph] = OrderedDict()
 _GRAPH_CACHE_LOCK = threading.Lock()
@@ -20,7 +20,7 @@ _LAYOUT_CACHE: OrderedDict[tuple, dict | None] = OrderedDict()
 _LAYOUT_CACHE_SIZE = 4
 # Above this many entity nodes the one-off reference layout would take too long;
 # such graphs are laid out after filtering instead (still seeded/deterministic).
-REFERENCE_LAYOUT_MAX_NODES = 1500
+REFERENCE_LAYOUT_MAX_NODES = LAYOUT_MAX_NODES
 
 
 def _file_key(graph_path: str) -> tuple:

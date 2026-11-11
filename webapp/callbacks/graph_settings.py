@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from dash import Input, Output, State, no_update
+from dash import Input, Output, State, html, no_update
 
 from webapp.utils import display
 
@@ -18,6 +18,18 @@ hidden_panel_style = {
     "overflow": "hidden",
 }
 visible_panel_style = {"display": "block"}
+
+
+def _selected_of_total(selected: int, total: int, noun: str):
+    """Compact "2/53" stat value: the selected count highlighted, the total after
+    it. Replaces "53 (2 selected)", which wrapped the stats bar onto 2-3 lines."""
+    return html.Span(
+        [
+            html.Span(str(selected), className="graph-stat-sel"),
+            html.Span(f"/{total}", className="graph-stat-of"),
+        ],
+        title=f"{selected} selected of {total} {noun}",
+    )
 
 
 def callbacks(app):
@@ -70,12 +82,12 @@ def callbacks(app):
             # Count selected nodes
             n_selected_nodes = len(selected_nodes) if selected_nodes else 0
             if n_selected_nodes > 0:
-                nodes_text = f"{total_nodes} ({n_selected_nodes} selected)"
+                nodes_text = _selected_of_total(n_selected_nodes, total_nodes, "nodes")
 
             # Count selected edges
             n_selected_edges = len(selected_edges) if selected_edges else 0
             if n_selected_edges > 0:
-                edges_text = f"{total_edges} ({n_selected_edges} selected)"
+                edges_text = _selected_of_total(n_selected_edges, total_edges, "edges")
 
             # Count selected articles (unique PMIDs from selected nodes + edges)
             pmids = set()
@@ -96,7 +108,7 @@ def callbacks(app):
 
             n_selected_articles = len(pmids)
             if n_selected_articles > 0:
-                articles_text = f"{total_articles} ({n_selected_articles} selected)"
+                articles_text = _selected_of_total(n_selected_articles, total_articles, "articles")
 
         return articles_text, nodes_text, edges_text
 

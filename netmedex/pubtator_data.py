@@ -7,7 +7,12 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from netmedex.headers import USE_MESH_VOCABULARY
+from netmedex.headers import (
+    PUBTATOR_QUERY_HEADER,
+    QUERY_HEADER,
+    USE_MESH_VOCABULARY,
+    make_kv_header,
+)
 from netmedex.stemmers import s_stemmer
 
 HEADER_SYMBOL = "##"
@@ -193,10 +198,18 @@ class PubTatorCollection:
         self,
         annotation_use_identifier_name: bool = True,
         relation_use_identifier: bool = True,
+        query: str | None = None,
+        pubtator_query: str | None = None,
     ) -> str:
+        """``query`` / ``pubtator_query`` (the user's question and the query sent
+        to PubTator3) are written as ``##QUERY:`` / ``##PUBTATOR-QUERY:`` headers."""
         headers = []
         if annotation_use_identifier_name:
             headers.append(USE_MESH_VOCABULARY)
+        if query:
+            headers.append(make_kv_header(QUERY_HEADER, query))
+        if pubtator_query:
+            headers.append(make_kv_header(PUBTATOR_QUERY_HEADER, pubtator_query))
 
         pubtator_str = ""
         if len(headers) > 0:

@@ -23,6 +23,8 @@ import networkx as nx
 import numpy as np
 
 LAYOUT_SEED = 42
+# Above this many nodes the dense O(n^2) layout is too slow to run per request.
+LAYOUT_MAX_NODES = 1500
 
 
 def layout_scale(graph: nx.Graph) -> int:

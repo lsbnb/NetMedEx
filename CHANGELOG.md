@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Original question and LLM query kept with every graph**:
+  - **Data Source panel:** now opens with the user's original question and the query that was used. The query is labelled by origin:
+    - "LLM-converted query" (AI search or translation);
+    - "Query sent to PubTator3", or "(same as the original question)";
+    - "(file header)";
+    - "LLM-inferred query".
+  - **PubTator files:** files saved by NetMedEx (web search and `netmedex search`) carry `##QUERY:` and `##PUBTATOR-QUERY:` headers (`netmedex/headers.py`). A network built from such a file later, by upload or `netmedex network`, records both.
+  - **Files without a recorded query:** the LLM infers one from the article titles and most frequent entities (`LLMClient.infer_search_query_from_articles`, one call). It is stored as "LLM-inferred query … (inferred from N articles; for reference only)"; without an LLM, the main entities are listed instead.
+  - **CLI:** `netmedex network` now writes the build provenance too (interface "CLI"). This is best-effort and never blocks saving the graph.
+  - **Saved graphs:** everything is stored in the `.pkl` and shown again when it is re-uploaded.
+  - **Verified end to end:** an inferred query from a header-less file, header queries with no LLM call, the same record after re-uploading the `.pkl`, and API search headers. The only LLM call was the single cloud inference request.
 - **Build provenance stored in the graph file and shown in the Graph tab**: previously a saved graph kept only `edge_method`, `weighting_method` and the raw query text, so it could not be reproduced. The search sort order, full text, max articles and the query actually sent to PubTator3 (after translation or AI search) were all missing.
   - **What is stored:** every build now writes `graph.graph["build_provenance"]` (`netmedex/provenance.py`), so the record travels with the `.pkl`:
     - data source and input type;
@@ -46,6 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Relation category buttons:** off = outlined with white text, on = solid fill (green, orange, red and blue darkened so white text passes).
   - **Other text and icons:** status text uses pale tints, and the ⓘ icons are rendered light.
   - **White surfaces:** chat messages, the context banner and the pop-out keep dark text.
+  - **Graph stats bar with a selection:** "53 (2 selected)" wrapped the bar onto three lines. It now reads "**2**/53 articles": the selected count in a navy pill, followed by the total, with a tooltip "2 selected of 53 articles". The bar stays on one line, and very large counts wrap whole chips to a second row instead of overflowing.
+  - **Advanced Settings:** this light panel sits inside the sidebar, so it inherited the dark-sidebar overrides: white info icons and white-on-beige status text (1.3:1). It now keeps dark text and icons, with darker success, danger and warning colours. Checked before and after Verify Connection.
   - **Tab icons:** the emoji (🔍 🕸️ 💬) are replaced by larger line icons: Bootstrap Icons search and chat, plus a custom network glyph for Graph (CSS mask, since Bootstrap Icons 1.10 has no network icon). The active Chat tab colour is darkened to `#0f766e`.
 
 - **Graph tab reorganised** into five collapsible sections in task order — *Find & Focus* (search, path pills, bridge/isolate switches, Re-layout / A→B→C Flow / Causal Only), *Filter* (relationship categories, node types, minimal degree, confidence, edge weight), *Layout & Display*, *Expand Network* and *Export*. Find & Focus and Filter start open; the open/closed state of each section is remembered per browser. The statistics card is now a one-line bar, and the sidebar is ~25% shorter with everything expanded. All component IDs are unchanged.
@@ -57,6 +70,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed & Hardened
 
+- **Progress bar stalled while the search was still running**: traced every 0.5 s in headless Chrome on a 1,000-article co-occurrence search, the card first sat at an empty 0 % for 6.6 s while the background job started, then at "Generating network... 0/1" for 62.7 s with no update. Of those 62.7 s:
+  - 27.3 s was the force layout of the unfiltered 3,281-node graph, which is never shown because `rebuild_graph` lays out the filtered view;
+  - 7.6 s wrote an 80 MB `output.html` that the Export button regenerates anyway;
+  - 20.5 s was co-mention extraction with no progress reporting.
+  Changes:
+  - `build(with_layout=False)` is used by the web pipeline. The CLI keeps the layout, falling back to the previous circular layout above 1,500 nodes.
+  - The pipeline no longer writes the build-time HTML.
+  - Co-mention extraction reports "Extracting entities and co-mentions: i/N" about every 2 %.
+  - "Building network" and "Saving graph" have their own status messages.
+  - Submit shows "Starting…" at once (Dash `running` outputs).
+  Result: that phase took 24 s instead of 62.7 s with no pause longer than 3 s, the whole run 147 s instead of 186 s, and the graph renders as before.
 - **Network layout was tangled and reshuffled on every filter change**: the backend layout never reached the browser. networkx returns positions as numpy arrays, and the Cytoscape exporter accepted only `list`/`tuple`, so every node fell back to a hash-based ring (139k edge crossings on the 443-node / 1050-edge test graph) and fCoSE, with 300 iterations, could not untangle it. The backend layout itself was also weak: an unseeded `spring_layout(k=1.5, iterations=50)` (127k crossings, different on every rebuild), or a plain circle above 1,500 edges. Now:
   - The exporter accepts any numeric sequence (`_xy`).
   - The new `netmedex/layout.py` provides a seeded Fruchterman–Reingold layout (vectorised NumPy, unweighted, 100/50/30 iterations by graph size). Connected components are laid out separately and packed under the largest. It replaces the circle fallback.

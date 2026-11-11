@@ -893,6 +893,42 @@ class LLMClient:
         self.last_translation_status = "ok"
         return keywords
 
+    def infer_search_query_from_articles(
+        self, titles: list[str], top_entities: list[str], max_titles: int = 40
+    ) -> str:
+        """Infer the literature query that most likely retrieved an uploaded set of
+        articles (PubTator file without a recorded query). Returns "" when no LLM
+        is configured or the reply is unusable; the caller labels the result as
+        inferred, for reference only."""
+        if not self.client and not self.anthropic_client:
+            return ""
+        titles = [str(t).strip() for t in titles if str(t).strip()][:max_titles]
+        if not titles and not top_entities:
+            return ""
+        prompt = (
+            "These biomedical articles were retrieved together by one PubMed/PubTator3 "
+            "literature search. Infer the search query that most likely produced this set.\n\n"
+            "Most frequent entities: " + ", ".join(top_entities[:15]) + "\n\n"
+            "Article titles:\n" + "\n".join(f"- {t}" for t in titles) + "\n\n"
+            "Reply with the query only, on one line: 2-6 English key concepts joined with "
+            'AND / OR, multi-word terms in double quotes (e.g. "hypoxia" AND "neuroinflammation"). '
+            "No explanation."
+        )
+        try:
+            reply = self.chat_completion_text(
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.0,
+                max_tokens=1500 if is_reasoning_model_name(self.model) else 120,
+            )
+        except Exception as exc:
+            logger.warning("Query inference from articles failed: %s", exc)
+            return ""
+        line = next((ln.strip() for ln in (reply or "").splitlines() if ln.strip()), "")
+        line = line.strip("`").removeprefix("Query:").removeprefix("query:").strip()
+        if not line or contains_cjk(line) or len(line) > 300:
+            return ""
+        return line
+
     def translate_query_to_boolean(self, natural_query: str) -> str:
         """
         Translates a natural language query into a PubTator3 boolean query key.

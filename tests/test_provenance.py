@@ -64,8 +64,8 @@ def test_rows_cover_the_settings_needed_to_reproduce_a_search():
     assert rows["Full text"] == "Yes"
     assert rows["Edge construction"] == "Semantic Analysis (LLM)"
     assert rows["Weighting"] == "NPMI"
-    assert rows["Query"] == "白藜蘆醇 microRNA"
-    assert rows["PubTator3 query sent"] == "resveratrol microRNA"
+    assert rows["Original question"] == "白藜蘆醇 microRNA"
+    assert rows["LLM-converted query"] == "resveratrol microRNA"
     assert rows["LLM"] == "gpt-4o-mini (openai), used for query translation, relation extraction"
     assert rows["Semantic threshold"] == "0.5"
 
@@ -85,7 +85,7 @@ def test_legacy_graph_falls_back_to_known_fields():
     assert rec["legacy"] is True
     text = provenance_text(rec)
     assert "only partial settings" in text
-    assert "Edge construction: Co-occurrence" in text and "Query: hypoxia" in text
+    assert "Edge construction: Co-occurrence" in text and "Original question: hypoxia" in text
 
 
 def test_exports_carry_the_provenance(tmp_path):
@@ -131,3 +131,61 @@ def test_weighting_is_not_guessed_when_weights_fit_neither():
         d["edge_weight"] = 99.0
     assert infer_weighting_method(g) is None
     assert "Weighting" not in dict(provenance_rows(get_provenance(g.graph, g)))
+
+
+def test_query_rows_label_where_the_query_came_from():
+    from netmedex.provenance import query_rows
+
+    same = dict(query_rows({"user_query": "hypoxia", "pubtator_query": "hypoxia"}))
+    assert same["Query sent to PubTator3"] == "(same as the original question)"
+    header = dict(
+        query_rows({"user_query": "q", "pubtator_query": '"q" AND x', "query_origin": "file header"})
+    )
+    assert header["Original question (file header)"] == "q"
+    assert header["Query sent to PubTator3 (file header)"] == '"q" AND x'
+    inferred = dict(query_rows({"inferred_query": '"hypoxia" AND "stroke"', "inferred_from_articles": 50}))
+    assert inferred["LLM-inferred query"].startswith('"hypoxia" AND "stroke" (inferred from 50 articles')
+    assert dict(query_rows({"top_entities": "hypoxia, stroke"}))["Main entities (no query recorded)"]
+
+
+def test_pubtator_file_carries_the_query_headers(tmp_path):
+    from netmedex.headers import (
+        PUBTATOR_QUERY_HEADER,
+        QUERY_HEADER,
+        parse_kv_headers,
+        read_file_headers,
+    )
+    from netmedex.pubtator_data import PubTatorCollection
+    from netmedex.pubtator_parser import PubTatorIO
+
+    path = tmp_path / "x.pubtator"
+    path.write_text(
+        PubTatorCollection(headers=[], articles=[]).to_pubtator_str(
+            query="白藜蘆醇 如何\n調控 microRNA", pubtator_query='"resveratrol" AND "microRNA"'
+        )
+        + "\n"
+    )
+    kv = parse_kv_headers(read_file_headers(path))
+    assert kv[QUERY_HEADER] == "白藜蘆醇 如何 調控 microRNA"
+    assert kv[PUBTATOR_QUERY_HEADER] == '"resveratrol" AND "microRNA"'
+    assert "USE-MESH-VOCABULARY" in PubTatorIO.parse(path).headers  # flag header still parsed
+
+
+def test_query_inference_uses_one_llm_call_and_cleans_the_reply():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from webapp.llm import LLMClient
+
+    llm = LLMClient()
+    llm.provider, llm.api_key, llm.model = "openai", "k", "gpt-4o-mini"
+    llm.client = MagicMock()
+    llm.client.chat.completions.create.return_value = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content='Query: "hypoxia" AND "stroke"\nbecause...'), finish_reason="stop")],
+        usage=SimpleNamespace(prompt_tokens=1, completion_tokens=1, total_tokens=2),
+    )
+    assert llm.infer_search_query_from_articles(["Hypoxia in stroke"], ["hypoxia", "stroke"]) == '"hypoxia" AND "stroke"'
+    assert llm.client.chat.completions.create.call_count == 1
+    llm.client = None
+    llm.anthropic_client = None
+    assert llm.infer_search_query_from_articles(["t"], ["e"]) == ""

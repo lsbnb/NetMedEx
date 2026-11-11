@@ -18,8 +18,14 @@ from netmedex.exceptions import (
     UnsuccessfulRequest,
 )
 from netmedex.graph import PubTatorGraphBuilder, safe_load_graph_pickle, save_graph
+from netmedex.headers import (
+    PUBTATOR_QUERY_HEADER,
+    QUERY_HEADER,
+    parse_kv_headers,
+    read_file_headers,
+)
 from netmedex.normalization import normalize_knowledge_graph
-from netmedex.provenance import record_provenance
+from netmedex.provenance import record_provenance, top_entity_names
 from netmedex.pubtator import PubTatorAPI
 from netmedex.pubtator_parser import PubTatorIO
 from netmedex.utils_threading import run_thread_with_error_notification
@@ -137,6 +143,12 @@ def callbacks(app):
         running=[
             (Output("submit-button", "disabled"), True, False),
             (Output("progress-card", "style"), display.block, display.none),
+            # Shown at once on Submit: the background job needs a few seconds to
+            # start, and the card used to sit at an empty 0% (or the previous
+            # run's last message) until its first progress report.
+            (Output("progress", "value"), 0, 0),
+            (Output("progress", "label"), "", ""),
+            (Output("progress-status", "children"), "Starting…", ""),
         ],
         progress=[
             Output("progress", "value"),
@@ -598,7 +610,15 @@ def callbacks(app):
                         queue=queue,
                     ).run()
                     with open(savepath["pubtator"], "w") as f:
-                        f.write(result.to_pubtator_str(annotation_use_identifier_name=use_mesh))
+                        f.write(
+                            result.to_pubtator_str(
+                                annotation_use_identifier_name=use_mesh,
+                                # Recorded as ##QUERY / ##PUBTATOR-QUERY headers so a
+                                # network built from this file later knows its query.
+                                query=data_input if input_type in ("query", "gene_list") else None,
+                                pubtator_query=query,
+                            )
+                        )
                     # Also save raw BioC-JSON (retains journal/date/authors for RIS export and download)
                     if result.raw_biocjson and savepath.get("biocjson"):
                         with open(savepath["biocjson"], "w", encoding="utf-8") as f:
@@ -846,24 +866,16 @@ def callbacks(app):
             else:
                 # For non-semantic methods, parse later
                 collection = None
-                # Provide a progress callback if fetching citations (for progress bar)
-                if fetch_citations:
-                    _total_articles_estimate = [0]  # Will be updated when we know count
-
-                    def progress_callback(current, total, status, error):
-                        if status == "fetching citation counts":
-                            set_progress(
-                                (
-                                    current,
-                                    total,
-                                    f"{current}/{total}",
-                                    f"📚 Fetching citation counts: {current}/{total}...",
-                                )
-                            )
-                        else:
-                            set_progress((current, total, f"{current}/{total}", status))
-                else:
-                    progress_callback = None
+                # Progress for citation fetching and for co-mention extraction,
+                # which takes tens of seconds on large searches.
+                def progress_callback(current, total, status, error):
+                    if status == "fetching citation counts":
+                        message = f"📚 Fetching citation counts: {current}/{total}..."
+                    elif status == "extracting co-mentions":
+                        message = f"Extracting entities and co-mentions: {current}/{total} articles"
+                    else:
+                        message = status
+                    set_progress((current, total, f"{current}/{total}", message))
 
             graph_builder = PubTatorGraphBuilder(
                 node_type=node_type,
@@ -937,12 +949,15 @@ def callbacks(app):
                 set_progress((1, 1, "", "Calculating citation-normalized weights..."))
                 pmid_weights = graph_builder.calculate_citation_weights()
 
+            set_progress((1, 1, "", "Building network (edge weights)..."))
             G = graph_builder.build(
                 pmid_weights=pmid_weights,
                 weighting_method=weighting_method,
                 edge_weight_cutoff=0,
                 community=False,
                 max_edges=0,
+                # Positions come from rebuild_graph on the filtered graph.
+                with_layout=False,
             )
 
             # ----------------------------------------------------------------
@@ -986,7 +1001,29 @@ def callbacks(app):
             G.graph["language"] = (
                 detected_language  # Persist so Chat restores the correct reply language
             )
+            # A PubTator file: take the query from its ##QUERY headers (files saved
+            # by NetMedEx); otherwise ask the LLM to infer one from the articles,
+            # recorded as an inferred query for reference only.
+            file_query = file_pubtator_query = inferred_query = None
+            file_top_entities = None
+            if source == "file":
+                kv = parse_kv_headers(read_file_headers(savepath["pubtator"]))
+                file_query = kv.get(QUERY_HEADER)
+                file_pubtator_query = kv.get(PUBTATOR_QUERY_HEADER)
+                if not file_query and not file_pubtator_query:
+                    entity_names = top_entity_names(G, 15)
+                    titles = list((G.graph.get("pmid_title") or {}).values())
+                    if llm_client.client or llm_client.anthropic_client:
+                        set_progress((1, 1, "", "🤖 Inferring a search query from the articles..."))
+                        inferred_query = llm_client.infer_search_query_from_articles(
+                            titles, entity_names
+                        ) or None
+                    if not inferred_query:
+                        file_top_entities = ", ".join(entity_names[:10]) or None
+
             llm_used_for = []
+            if inferred_query:
+                llm_used_for.append("query inference")
             if source == "api" and input_type == "query":
                 if ai_search_toggle:
                     llm_used_for.append("AI search")
@@ -1002,8 +1039,16 @@ def callbacks(app):
                 source=source,
                 pubtator_filename=pubtator_filename if source == "file" else None,
                 input_type=input_type if source == "api" else None,
-                user_query=data_input if source == "api" and input_type in ("query", "gene_list") else None,
-                pubtator_query=pubtator_query,
+                user_query=(
+                    data_input
+                    if source == "api" and input_type in ("query", "gene_list")
+                    else file_query
+                ),
+                pubtator_query=pubtator_query or file_pubtator_query,
+                query_origin="file header" if (file_query or file_pubtator_query) else None,
+                inferred_query=inferred_query,
+                inferred_from_articles=len(G.graph.get("pmid_title") or {}) if inferred_query else None,
+                top_entities=file_top_entities,
                 num_input_pmids=input_pmid_count,
                 ai_search=bool(ai_search_toggle) if source == "api" and input_type == "query" else None,
                 query_language=detected_language if source == "api" and input_type == "query" else None,
@@ -1030,7 +1075,10 @@ def callbacks(app):
                 num_edges=G.number_of_edges(),
             )
 
-            save_graph(G, savepath["html"], "html")
+            set_progress((1, 1, "", "Saving graph..."))
+            # No HTML here: the Export button regenerates output.html from the
+            # current view, and writing it for the unfiltered graph cost ~8 s
+            # (80 MB on a 1,100-article search).
             save_graph(G, savepath["graph"], "pickle")
 
             # Calculate statistics for display

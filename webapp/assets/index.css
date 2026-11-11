@@ -1555,3 +1555,30 @@ body.modal-open:has(.floating-chat-window) {
 /* The info icon SVG is dark olive (#464c40): render it light on the sidebar. */
 .sidebar .info-img { filter: brightness(0) invert(1); opacity: 0.85; }
 .sidebar .chat-messages-container .info-img { filter: none; opacity: 1; }
+
+/* Advanced Settings is a light (#e2dad6) panel inside .sidebar: undo the
+   dark-sidebar overrides above so its text and icons stay dark (>= 4.5:1). */
+#advanced-settings-collapse { color: var(--TEXT); }
+#advanced-settings-collapse .text-muted { color: #565e64 !important; }
+#advanced-settings-collapse .text-success { color: #0f5132 !important; }
+#advanced-settings-collapse .text-danger { color: #8f1d2a !important; font-weight: normal; }
+#advanced-settings-collapse .text-warning { color: #6b4a00 !important; }
+#advanced-settings-collapse .info-img { filter: none; opacity: 1; }
+
+/* Stats bar with a selection: "2/53 articles" on one line (was "53 (2 selected)",
+   which wrapped the bar onto three lines). */
+.graph-stat { white-space: nowrap; }
+.graph-stat-sel {
+    /* Navy pill: a colour tint cannot reach 4.5:1 on this bar, white on navy can. */
+    background: var(--SIDEBAR-BTN);
+    color: #ffffff;
+    border-radius: 6px;
+    padding: 0 5px;
+    margin-right: 2px;
+}
+.graph-stat-of { font-weight: 500; font-size: 0.85em; }
+/* Large counts (e.g. "12/3000 edges") wrap whole chips to a second row instead
+   of overflowing the bar. */
+.graph-stats-bar { flex-wrap: wrap; row-gap: 4px; column-gap: 6px; padding: 8px 10px; }
+.graph-stat-sel { padding: 0 4px; }
+.graph-stat-of { font-size: 0.8em; }
