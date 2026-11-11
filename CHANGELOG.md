@@ -5,6 +5,77 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.2] - 2026-11-11
+
+### Added
+
+- **Build provenance stored in the graph file and shown in the Graph tab**: previously a saved graph kept only `edge_method`, `weighting_method` and the raw query text, so it could not be reproduced. The search sort order, full text, max articles and the query actually sent to PubTator3 (after translation or AI search) were all missing.
+  - **What is stored:** every build now writes `graph.graph["build_provenance"]` (`netmedex/provenance.py`), so the record travels with the `.pkl`:
+    - data source and input type;
+    - user query and the PubTator3 query sent;
+    - AI search and query language;
+    - sort, max articles, full text, MeSH vocabulary and citation counts;
+    - node filter;
+    - edge construction method, semantic threshold, LLM model and what it was used for;
+    - relation verification and its model, SapBERT normalization, weighting method and network profile;
+    - article / node / edge counts, NetMedEx version and UTC timestamp.
+  - **No credentials:** API keys are never recorded.
+  - **Graph tab "Data Source" section:** shows the record, with "Copy as text" for a Methods section. Graphs built before this change show the fields they do carry, with a note to rebuild them to record the full settings.
+  - **Older graphs:** graphs saved before the weighting method was stored get it inferred from their stored edge weights. `infer_weighting_method` checks which formula reproduces ≥ 95 % of `edge_weight` values (on the 443-node test graph, 1050/1050 match Frequency and 0 match NPMI) and shows it as "(inferred from edge weights)". When neither or both fit, nothing is shown rather than a guess. Their recorded query language is shown as well.
+  - **Exports:** the HTML export starts with the record as a comment, and XGMML carries it as a network attribute.
+  - **Verified** end to end in headless Chrome: a PubTator3 search with Recency sort and co-occurrence edges, with no LLM calls.
+
+- **Triad Bridge Discovery for Directly Connected Pairs** (`webapp/callbacks/node_connect.py`, `webapp/assets/clientside_scripts_v10.js`, `netmedex/graph_rag.py`):
+  - `find_bridge_paths(G, u, v, max_hops, top_k)` uncovers intermediate bridge nodes (`u — B — v`) between directly connected 1-hop pairs using literature-weighted, hub-penalised common-neighbor triad enumeration (`N(u) ∩ N(v)`) with a direct-edge-masked Dijkstra fallback for 3+-hop paths.
+  - **Connect to Core Nodes** automatically pulls in top mediating bridges when a selected entity has a direct 1-hop link to a core node (at `Max hops >= 2`) or when 2+ entities are selected together.
+  - **Graph Node Search** (`apply_graph_visual_filters`) highlights top 2-hop common bridges (teal outline) and direct-edge-masked indirect paths alongside direct 1-hop edges when 2+ anchors are queried.
+  - **Graph RAG** (`_score_path_anchors`, `_select_gated_candidate_paths`) recognises closed 2-hop triads (`A → B → C`) between query-matched endpoints when both hops carry complete Tier-A evidence and at least one directional relation, and prevents 1-hop-only candidate pools from crowding out claim-safe 2-hop bridges.
+  - Every discovered `A → B → C` path is listed as a clickable pill (plus an `All (N) Paths` pill) under Search Nodes, Connect to Core Nodes and the edge panel's `Find Bridges`; clicking one spotlights that path on the canvas (endpoints cyan, bridge amber, path edges rose). Path highlighting now also works while the search box has text.
+  - One switch (`Uncover Triad Bridges (A—B—C) for Direct Pairs`) now controls bridge discovery for both Search Nodes and Connect to Core Nodes; the duplicate checkbox under Connect to Core Nodes was removed.
+- **Subnetwork focus tools** (`webapp/components/sidebar.py`, `webapp/assets/clientside_scripts_v10.js`):
+  - `Isolate Subnetwork` switch: hides (rather than dims) every node and edge outside the focused subnetwork -- search anchors and their neighbours, shortest/triad paths, or a clicked path pill -- and re-lays out what remains. With nothing focused it hides nothing.
+  - `A→B→C Flow` button and a `Hierarchical Flow (A → B → C)` Graph Layout option: a directed top-down breadthfirst layout rooted at the path's start node (or, failing that, nodes with no incoming edge inside the subnetwork).
+  - `⚡ Causal Only` button: keeps directional relations (activation, inhibition, regulation, treatment) and hides association, `interacts_with` and co-mention edges; a second click on the button restores all relation types.
+
+### Changed
+
+- **Sidebar readability (WCAG AA)**: all sidebar text was measured in headless Chrome and now reaches at least 4.5:1. Before, section titles were 2.9:1, section hints 2.2:1, panel text 3.3–3.8:1 and the off-state relation buttons 1.1–2.1:1. Changes:
+  - **Backgrounds:** same hue, slightly darker: Search/Chat `#508c9b` → `#427380`, Graph `#509B84` → `#3d7664`. Text is white.
+  - **Section headers:** white text on a deep-blue bar.
+  - **Secondary text:** hints and muted text are 90 % white.
+  - **Relation category buttons:** off = outlined with white text, on = solid fill (green, orange, red and blue darkened so white text passes).
+  - **Other text and icons:** status text uses pale tints, and the ⓘ icons are rendered light.
+  - **White surfaces:** chat messages, the context banner and the pop-out keep dark text.
+  - **Tab icons:** the emoji (🔍 🕸️ 💬) are replaced by larger line icons: Bootstrap Icons search and chat, plus a custom network glyph for Graph (CSS mask, since Bootstrap Icons 1.10 has no network icon). The active Chat tab colour is darkened to `#0f766e`.
+
+- **Graph tab reorganised** into five collapsible sections in task order — *Find & Focus* (search, path pills, bridge/isolate switches, Re-layout / A→B→C Flow / Causal Only), *Filter* (relationship categories, node types, minimal degree, confidence, edge weight), *Layout & Display*, *Expand Network* and *Export*. Find & Focus and Filter start open; the open/closed state of each section is remembered per browser. The statistics card is now a one-line bar, and the sidebar is ~25% shorter with everything expanded. All component IDs are unchanged.
+- Removed the duplicate `⚡ Causal Only` link beside the relation categories (the button in Find & Focus does the same and also toggles back); renamed *Select All / Clear All* to *Show all / Hide all* with readable contrast.
+- Search Nodes help now describes the outlines actually drawn (cyan = searched endpoint, amber = bridge, purple = @Type) instead of the old orange/green.
+- Minimal Degree slider marks no longer overlap (plain numbers; the All / Backbone / Hubs buttons carry the names).
+- **Search tab reorganised** with the same collapsible sections as the Graph tab: *Data Source & Query* (open), *Search Options* (sort, MeSH, full text, citations — hidden automatically for PubTator / .pkl file sources) and *Network Construction* (node filter, edge method, semantic threshold, weighting). Submit / Reset and the progress card sit in a block that stays visible at the bottom of the sidebar. The old *Search Options* / *Advanced Network Options* toggle buttons and their stores were replaced by the shared section component; open/closed state is remembered per browser.
+- **Chat tab reorganised**: a one-line stats bar (articles / nodes / edges, same style as the Graph tab), a collapsible *Scope* section (scope button, selection progress, Reset to Full Network), and a *Conversation* header with compact Clear / Pop out / Save buttons instead of three full-width buttons. In full-network scope the bar now shows the real totals (e.g. 145 articles · 443 nodes · 1050 edges) as soon as a graph is built or loaded, instead of "All" until the selection changed.
+
+### Fixed & Hardened
+
+- **Network layout was tangled and reshuffled on every filter change**: the backend layout never reached the browser. networkx returns positions as numpy arrays, and the Cytoscape exporter accepted only `list`/`tuple`, so every node fell back to a hash-based ring (139k edge crossings on the 443-node / 1050-edge test graph) and fCoSE, with 300 iterations, could not untangle it. The backend layout itself was also weak: an unseeded `spring_layout(k=1.5, iterations=50)` (127k crossings, different on every rebuild), or a plain circle above 1,500 edges. Now:
+  - The exporter accepts any numeric sequence (`_xy`).
+  - The new `netmedex/layout.py` provides a seeded Fruchterman–Reingold layout (vectorised NumPy, unweighted, 100/50/30 iterations by graph size). Connected components are laid out separately and packed under the largest. It replaces the circle fallback.
+  - `rebuild_graph` computes the layout once per graph file (`reference_layout`, cached) and filtered views reuse those positions.
+  - A browser `layoutstop` hook keeps small components next to the main network after fCoSE, so the viewport fit no longer shrinks the main graph.
+  - Measured in headless Chrome on the test graph:
+    - crossings 40,882 → 32,695 and node overlaps 132 → 62;
+    - after All → Hubs → All, the layout matches the original (pairwise-distance correlation 0.95, previously 0.48);
+    - the Hubs view keeps the full graph's arrangement (0.73, previously 0.47).
+  - The exported HTML now also gets the real layout.
+- **Edge Confidence Threshold had almost no effect → replaced by an Evidence Strength Filter**: LLM confidences cluster at 0.8–0.97 and the build already drops edges below the semantic threshold, so on real graphs (7,204 semantic edges) the old slider hid 0–1 % of edges up to 0.7 and then most of the graph by 0.9; it also could not distinguish an edge reported by 14 papers from a single sentence (90 % of edges are single-paper). Each semantic edge now gets an evidence-strength score (`netmedex/edge_evidence.py`: paper support 40 %, LLM confidence rescaled from 0.5–1.0 30 %, cross-paper agreement 15 %, relation specificity 15 %) and a rank within the graph; the slider sets the share of the weakest edges to hide (All / −25 % / −50 % / −75 % / −90 %). On the 443-node test graph: 1050 → 685 → 341 → 215 edges (443 → 355 → 226 → 166 nodes), whereas the old slider at 0.25 / 0.5 / 0.75 kept 100 % / 100 % / 93 % of edges. A live line under the slider shows "Showing N of M semantic edges · K supported by ≥2 papers", and the edge info panel shows the edge's score, rank and paper count. Ranks are computed once on the full graph in `rebuild_graph`, so the backend removal and the browser filter apply the same rule (previously the backend used the maximum confidence and the browser the mean, and the backend filter only ran when some other control triggered a rebuild). Co-occurrence edges are unaffected.
+- **Chinese / CJK searches returned fewer PubMed articles than the same search in English**: with AI Search off, a CJK query was translated into an English *question* ("How does resveratrol regulate neuroinflammation through microRNAs to achieve neuroprotection in Alzheimer's disease?"), whose question words narrow PubTator3's free-text match (270 articles, and 270–373 from run to run because the prompt "restructured" the query); an empty or partial translation sent raw CJK text, which matches nothing (0 articles). The search now uses a dedicated `translate_search_query_to_english()` that keeps English terms the user already typed ("Resveratrol（白藜蘆醇）" → "Resveratrol"), drops question words, and is followed by deterministic keyword segmentation (`keywordize_search_query`: filler-word removal, `X-mediated` → `X`, Greek letters kept). A failed, empty or still-CJK translation falls back to the English terms already in the query, and a final guard never sends CJK text to PubTator3. Result for the example: 403 articles with gpt-4o-mini and gpt-5.6-terra, identical to the English keyword search and stable across runs (also Icariin 796 = 796, H. pylori 33,214 = 33,214). The AI Search path already matched English (2,492) and now gets the same empty/partial-translation fallback.
+- **Truncated-empty LLM replies from local reasoning models**: `chat_completion_text` retried an empty `finish_reason=length` reply only for GPT-5/o-series models, and translation budgets (200 tokens) only recognised those families, so a local `gpt-oss` / DeepSeek-R1 / QwQ / Qwen3 model could spend the whole budget on hidden reasoning and return "". Any model now gets the larger-budget retry, and `is_reasoning_model_name()` recognises these open-weight reasoners.
+- **Causal Only hid every edge on co-mention graphs**: a network built without Semantic Analysis has no directional relation, so the preset unchecked every relation type and the canvas went blank with no explanation (2,972 → 0 edges on a 534-node co-mention graph). The preset now leaves such a graph unchanged and shows an inline notice suggesting a Semantic Analysis rebuild.
+- **Clicked path pill lost its highlight**: clicking a pill updates `twohop-highlight-paths`, which re-runs `apply_graph_visual_filters` and rebuilds the pill row, so the new pill came back unselected. The selected path is remembered and restored on rebuild (cleared again by a canvas tap or a second click).
+- **Causal Only did not apply around a search or path spotlight**: the search auto-reveal and the path spotlight re-showed every edge on the focused path, including the association edges the relation filter had just hidden (hypoxia, mir4435-2hg spotlight: the `associated_with` edge stayed). Edges hidden by a relation-type filter are now never rescued, toggling Causal Only clears a stale path spotlight so the paths are re-derived over the remaining edges, and `related_to`, `co_occurs_with` and `correlated_with` count as non-directional.
+- `Causal Only` sidebar button text was dark on the dark button background; it now uses the button's own text colour.
+- Verified in a real browser (headless Chrome) on a 47-node semantic graph and a 534-node co-mention graph: Causal Only (70 → 58 → 70 edges), Isolate Subnetwork (43 background nodes hidden, ghosts restored when off), A→B→C Flow and the Hierarchical Flow layout option (all directional edges top-down), path-pill selection and spotlight, no console errors.
+
 ## [1.10.1] - 2026-10-14
 
 ### Fixed & Hardened

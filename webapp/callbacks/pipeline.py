@@ -19,10 +19,18 @@ from netmedex.exceptions import (
 )
 from netmedex.graph import PubTatorGraphBuilder, safe_load_graph_pickle, save_graph
 from netmedex.normalization import normalize_knowledge_graph
+from netmedex.provenance import record_provenance
 from netmedex.pubtator import PubTatorAPI
 from netmedex.pubtator_parser import PubTatorIO
 from netmedex.utils_threading import run_thread_with_error_notification
-from webapp.llm import LLMClient, initialize_llm_client_from_settings, llm_client
+from webapp.llm import (
+    LLMClient,
+    contains_cjk,
+    initialize_llm_client_from_settings,
+    keywordize_search_query,
+    llm_client,
+    strip_cjk_glosses,
+)
 from webapp.upload_limits import (
     MAX_GRAPH_UPLOAD_BYTES,
     MAX_PMID_UPLOAD_BYTES,
@@ -218,6 +226,24 @@ def callbacks(app):
             savepath = get_data_savepath(session_id)
             session_token = make_session_token(session_id)
 
+            # Auto-detect if a Graph (.pkl) file was uploaded under "PubTator File" mode
+            if source == "file" and pubtator_file_data:
+                try:
+                    is_pkl_name = str(pubtator_filename or "").lower().endswith(".pkl")
+                    _, raw_probe = decode_upload_bytes(
+                        pubtator_file_data,
+                        max_bytes=MAX_GRAPH_UPLOAD_BYTES,
+                        label="Uploaded file",
+                    )
+                    if is_pkl_name or raw_probe[:1] == b"\x80":
+                        logger.info(
+                            "Auto-detected Graph (.pkl) upload in PubTator File slot; routing to graph_file restore."
+                        )
+                        source = "graph_file"
+                        graph_file_data = pubtator_file_data
+                except Exception:
+                    pass
+
             if source == "graph_file":
                 if not graph_file_data:
                     raise EmptyInput("No Graph file uploaded")
@@ -388,6 +414,10 @@ def callbacks(app):
             )
             logger.info(f"Detected query language: {detected_language}")
 
+            # Recorded in the graph's build provenance (netmedex/provenance.py).
+            pubtator_query = None
+            input_pmid_count = None
+
             if source == "api":
                 query = None
                 pmid_list = None
@@ -431,9 +461,14 @@ def callbacks(app):
                                             f"(Step 0a/2) Translating {detected_lang} query to English...",
                                         )
                                     )
-                                    eng_query = llm_client.translate_to_english(query)
-                                    if eng_query and eng_query.strip():
-                                        query = eng_query.strip()
+                                    eng_query = (llm_client.translate_to_english(query) or "").strip()
+                                    if not eng_query or contains_cjk(eng_query):
+                                        # Empty/partial translation (e.g. a reasoning model that
+                                        # ran out of tokens): fall back to the keyword translator,
+                                        # which never returns CJK text.
+                                        eng_query = llm_client.translate_search_query_to_english(query)
+                                    if eng_query:
+                                        query = eng_query
                                         logger.info(f"Pre-translated to English: {query}")
 
                                 translated_query = llm_client.translate_query_to_boolean(query)
@@ -479,13 +514,13 @@ def callbacks(app):
                                 )
                             )
                             try:
-                                translated_query = llm_client.translate_to_english(query)
-                                if (
-                                    translated_query
-                                    and translated_query.strip()
-                                    and translated_query.strip() != query
-                                ):
-                                    query = translated_query.strip()
+                                # Keyword translation, not a sentence: PubTator3 free-text
+                                # search needs (roughly) every word to match, so a translated
+                                # question ("How does X ... through Y to achieve Z?") returns
+                                # far fewer articles than the same concepts typed in English.
+                                translated_query = llm_client.translate_search_query_to_english(query)
+                                if translated_query and translated_query != query:
+                                    query = translated_query
                                     set_progress((0, 1, "", f"Translated: {query}"))
                             except Exception as e:
                                 logger.error(f"Error executing translation: {e}")
@@ -497,7 +532,18 @@ def callbacks(app):
                                         f"Translation Failed: {e}. Using original query.",
                                     )
                                 )
+                    if contains_cjk(query):
+                        # Last line of defence: PubTator3 returns 0 articles for CJK text.
+                        cleaned = keywordize_search_query(strip_cjk_glosses(query))
+                        if not cleaned:
+                            raise ValueError(
+                                f"Could not translate the {detected_lang} query to English. "
+                                "Check the LLM settings, or add the English terms to the query."
+                            )
+                        logger.warning("Removed untranslated CJK text from query: %r -> %r", query, cleaned)
+                        query = cleaned
                     logger.info("Final PubTator query: %s", query)
+                    pubtator_query = query
 
                 elif input_type == "gene_list":
                     if not data_input or not data_input.strip():
@@ -519,6 +565,7 @@ def callbacks(app):
                         
                     query = f"({' OR '.join(terms)}) AND @GENE"
                     logger.info("Final Gene list PubTator query: %s", query)
+                    pubtator_query = query
 
                 elif input_type == "pmids":
                     pmid_list = load_pmids(data_input, load_from="string")
@@ -532,6 +579,9 @@ def callbacks(app):
                     )
                     decoded_content = decoded_content.replace("\n", ",")
                     pmid_list = load_pmids(decoded_content, load_from="string")
+
+                if pmid_list:
+                    input_pmid_count = len(pmid_list)
 
                 queue = Queue()
                 threading.excepthook = custom_hook
@@ -742,6 +792,11 @@ def callbacks(app):
                 # Parse early to show accurate progress
                 collection = PubTatorIO.parse(savepath["pubtator"])
                 total_articles = len(collection.articles)
+                if total_articles == 0:
+                    raise NoArticles(
+                        "No valid PubTator articles found. If you uploaded a NetMedEx Graph (.pkl) file, "
+                        "please select 'Graph File (.pkl)' as the Source."
+                    )
 
                 # Define progress callback for semantic analysis
                 def progress_callback(current, total, status, error):
@@ -930,6 +985,49 @@ def callbacks(app):
             G.graph["input_type"] = input_type
             G.graph["language"] = (
                 detected_language  # Persist so Chat restores the correct reply language
+            )
+            llm_used_for = []
+            if source == "api" and input_type == "query":
+                if ai_search_toggle:
+                    llm_used_for.append("AI search")
+                elif detected_language != "English":
+                    llm_used_for.append("query translation")
+            if edge_method == "semantic":
+                llm_used_for.append("relation extraction")
+            if "enabled" in (normalization_toggle or []) and llm_client.client:
+                llm_used_for.append("normalization")
+            uses_llm = bool(llm_used_for)
+            record_provenance(
+                G,
+                source=source,
+                pubtator_filename=pubtator_filename if source == "file" else None,
+                input_type=input_type if source == "api" else None,
+                user_query=data_input if source == "api" and input_type in ("query", "gene_list") else None,
+                pubtator_query=pubtator_query,
+                num_input_pmids=input_pmid_count,
+                ai_search=bool(ai_search_toggle) if source == "api" and input_type == "query" else None,
+                query_language=detected_language if source == "api" and input_type == "query" else None,
+                sort_by=sort_by if source == "api" else None,
+                max_articles=max_articles if source == "api" else None,
+                full_text=full_text if source == "api" else None,
+                use_mesh=use_mesh,
+                fetch_citations=fetch_citations,
+                node_type=node_type,
+                edge_method=edge_method,
+                semantic_threshold=semantic_threshold if edge_method == "semantic" else None,
+                llm_provider=llm_provider if uses_llm else None,
+                llm_model=getattr(llm_client, "model", None) if uses_llm else None,
+                llm_used_for=", ".join(llm_used_for) or None,
+                relation_verification=verify_relations if edge_method == "semantic" else None,
+                verifier_model=getattr(verifier_llm_for_graph, "model", None)
+                if verify_relations and edge_method == "semantic"
+                else None,
+                normalization="enabled" in (normalization_toggle or []) and bool(llm_client.client),
+                weighting_method=weighting_method,
+                network_profile=network_profile_value or None,
+                num_articles=len(G.graph.get("pmid_title") or {}),
+                num_nodes=G.number_of_nodes(),
+                num_edges=G.number_of_edges(),
             )
 
             save_graph(G, savepath["html"], "html")

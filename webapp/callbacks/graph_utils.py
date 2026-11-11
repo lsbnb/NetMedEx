@@ -7,11 +7,26 @@ from typing import Literal
 
 import networkx as nx
 
+from netmedex.edge_evidence import annotate_evidence_ranks, remove_weak_evidence_edges
 from netmedex.graph import PubTatorGraphBuilder, load_graph
+from netmedex.layout import force_directed_layout
 
 _GRAPH_CACHE: OrderedDict[tuple, nx.Graph] = OrderedDict()
 _GRAPH_CACHE_LOCK = threading.Lock()
 _GRAPH_CACHE_SIZE = 2
+
+
+_LAYOUT_CACHE: OrderedDict[tuple, dict | None] = OrderedDict()
+_LAYOUT_CACHE_SIZE = 4
+# Above this many entity nodes the one-off reference layout would take too long;
+# such graphs are laid out after filtering instead (still seeded/deterministic).
+REFERENCE_LAYOUT_MAX_NODES = 1500
+
+
+def _file_key(graph_path: str) -> tuple:
+    real = os.path.realpath(graph_path)
+    st = os.stat(real)
+    return (real, st.st_mtime_ns, st.st_size)
 
 
 def load_graph_cached(graph_path: str) -> nx.Graph:
@@ -21,9 +36,8 @@ def load_graph_cached(graph_path: str) -> nx.Graph:
     takes ~9 s to unpickle) are otherwise re-read on every slider change and
     every node expansion. Callers that mutate must work on ``.copy()``.
     """
-    real = os.path.realpath(graph_path)
-    st = os.stat(real)
-    key = (real, st.st_mtime_ns, st.st_size)
+    key = _file_key(graph_path)
+    real = key[0]
     with _GRAPH_CACHE_LOCK:
         if key in _GRAPH_CACHE:
             _GRAPH_CACHE.move_to_end(key)
@@ -34,6 +48,52 @@ def load_graph_cached(graph_path: str) -> nx.Graph:
         while len(_GRAPH_CACHE) > _GRAPH_CACHE_SIZE:
             _GRAPH_CACHE.popitem(last=False)
     return graph
+
+
+def _is_community_node(node) -> bool:
+    return str(node).startswith("c") and str(node)[1:].isdigit()
+
+
+def reference_layout(graph_path: str) -> dict | None:
+    """Seeded layout of the whole session graph, computed once per graph file.
+
+    Filtered views (degree, edge weight, evidence strength, communities) take
+    their positions from it, so changing a filter hides or shows nodes without
+    reshuffling the rest of the network. Returns None for graphs too large to
+    lay out up front.
+    """
+    key = _file_key(graph_path)
+    with _GRAPH_CACHE_LOCK:
+        if key in _LAYOUT_CACHE:
+            _LAYOUT_CACHE.move_to_end(key)
+            return _LAYOUT_CACHE[key]
+    base = load_graph_cached(graph_path)
+    entity = nx.Graph()
+    entity.add_nodes_from(n for n in base.nodes if not _is_community_node(n))
+    entity.add_edges_from(
+        (u, v)
+        for u, v, d in base.edges(data=True)
+        if d.get("type") != "community" and u in entity and v in entity and u != v
+    )
+    entity.remove_nodes_from(list(nx.isolates(entity)))
+    if 0 < entity.number_of_nodes() <= REFERENCE_LAYOUT_MAX_NODES:
+        pos = force_directed_layout(entity)
+    else:
+        pos = None
+    with _GRAPH_CACHE_LOCK:
+        _LAYOUT_CACHE[key] = pos
+        while len(_LAYOUT_CACHE) > _LAYOUT_CACHE_SIZE:
+            _LAYOUT_CACHE.popitem(last=False)
+    return pos
+
+
+def _safe_reference_layout(graph_path: str | None) -> dict | None:
+    if not graph_path:
+        return None
+    try:
+        return reference_layout(graph_path)
+    except OSError:
+        return None
 
 
 def get_anchor_nodes(graph: nx.Graph) -> set:
@@ -87,9 +147,14 @@ def rebuild_graph(
     # Recalculate edge weights and widths based on current method
     PubTatorGraphBuilder.recalculate_edge_weights(graph, weighting_method)
 
-    # Filter semantic edges by confidence threshold if specified
-    if confidence_threshold > 0.0:
-        PubTatorGraphBuilder._remove_edges_by_confidence(graph, confidence_threshold)
+    # Evidence-strength ranks are computed on the full graph, before any other
+    # filter, so a slider position ("hide the weakest X %") keeps the same meaning
+    # whatever the degree / weight filters do. The browser hides the same edges
+    # (evidence_rank < X) without a rebuild; removing them here as well keeps the
+    # degree filter consistent with what is shown.
+    annotate_evidence_ranks(graph)
+    if confidence_threshold and confidence_threshold > 0.0:
+        remove_weak_evidence_edges(graph, confidence_threshold)
 
     # Anchor Protection: exempt nodes/edges matching the original build query
     # (e.g. a category term like "microRNA" expands to every miR-* node) from
@@ -109,7 +174,9 @@ def rebuild_graph(
         for node in graph.nodes:
             graph.nodes[node]["parent"] = None
         if with_layout:
-            PubTatorGraphBuilder._set_network_layout(graph)
+            PubTatorGraphBuilder._set_network_layout(
+                graph, reference_pos=_safe_reference_layout(graph_path)
+            )
         PubTatorGraphBuilder.normalize_graph_ids(graph)
         return graph
 
@@ -182,7 +249,9 @@ def rebuild_graph(
     # and compute layout on the final set of visible nodes.
     PubTatorGraphBuilder._remove_isolated_nodes(graph)
     if with_layout:
-        PubTatorGraphBuilder._set_network_layout(graph)
+        PubTatorGraphBuilder._set_network_layout(
+            graph, reference_pos=_safe_reference_layout(graph_path)
+        )
 
     # Enforce stable IDs based on the FINAL state of the graph
     PubTatorGraphBuilder.normalize_graph_ids(graph)

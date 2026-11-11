@@ -14,9 +14,9 @@ import uuid
 import dash_bootstrap_components as dbc
 from dash import dcc, html
 
-from webapp.utils import display
 from webapp.chat_language import chat_label, infer_display_language
-
+from webapp.components.utils import collapsible_section, stat_chip
+from webapp.utils import display
 
 # "[some text]" with no "(url)" is a Markdown shortcut reference link: Dash's
 # Markdown renders it as a link with no target, and clicking it reloads the page
@@ -463,76 +463,34 @@ chat_input = html.Div(
     className="chat-input-area",
 )
 
-# Selection info panel
-selection_info = html.Div(
+# ---- Chat tab: stats bar + collapsible Scope section (same look as Graph tab) --
+chat_stats_bar = html.Div(
     [
-        html.Div(
-            [
-                html.Div(
-                    [
-                        html.H6("🎯 Chat Scope & Selection", className="mb-0"),
-                        html.Span(
-                            [
-                                html.I(
-                                    className="bi bi-info-circle ms-2 text-muted",
-                                    id="selection-summary-info",
-                                    style={"cursor": "pointer", "fontSize": "0.9rem"},
-                                ),
-                                dbc.Tooltip(
-                                    "By default, Chat is ready to answer questions across the entire indexed network. "
-                                    "If you select nodes/edges in the graph, click 'Focus Chat on Selection' to narrow "
-                                    "the literature scope to that specific sub-network.",
-                                    target="selection-summary-info",
-                                    placement="right",
-                                ),
-                            ]
-                        ),
-                    ],
-                    className="d-flex align-items-center mb-3",
-                ),
-                dbc.Row(
-                    [
-                        dbc.Col(
-                            [
-                                html.Div(
-                                    [
-                                        html.Span("Articles: ", className="text-muted small"),
-                                        html.Span(
-                                            "0", id="chat-abstract-count", className="fw-bold"
-                                        ),
-                                    ]
-                                ),
-                            ],
-                            width=4,
-                        ),
-                        dbc.Col(
-                            [
-                                html.Div(
-                                    [
-                                        html.Span("Nodes: ", className="text-muted small"),
-                                        html.Span("0", id="chat-node-count", className="fw-bold"),
-                                    ]
-                                ),
-                            ],
-                            width=4,
-                        ),
-                        dbc.Col(
-                            [
-                                html.Div(
-                                    [
-                                        html.Span("Edges: ", className="text-muted small"),
-                                        html.Span("0", id="chat-edge-count", className="fw-bold"),
-                                    ]
-                                ),
-                            ],
-                            width=4,
-                        ),
-                    ]
-                ),
-            ],
-            id="chat-selection-summary",
-            className="mb-3",
+        stat_chip("bi-file-earmark-text", "chat-abstract-count", "articles"),
+        stat_chip("bi-circle-fill", "chat-node-count", "nodes"),
+        stat_chip("bi-share", "chat-edge-count", "edges"),
+        html.I(
+            className="bi bi-info-circle graph-stat-info",
+            id="selection-summary-info",
         ),
+        dbc.Tooltip(
+            "Literature currently in the Chat scope. By default Chat answers across the whole "
+            "indexed network; select nodes/edges in the graph and click the Scope button to "
+            "narrow it to that sub-network.",
+            target="selection-summary-info",
+            placement="bottom",
+        ),
+    ],
+    id="chat-selection-summary",
+    className="graph-stats-bar",
+)
+
+scope_section = collapsible_section(
+    "chat-section-scope",
+    "bi-bullseye",
+    "Scope",
+    "full network or selected sub-network",
+    [
         dbc.Button(
             [html.I(className="bi bi-globe me-2"), "Scope: No Network Loaded"],
             id="analyze-selection-btn",
@@ -555,7 +513,7 @@ selection_info = html.Div(
                 html.Div(
                     "🔬 Analyzing selection...",
                     id="chat-analyze-status-text",
-                    className="text-muted small text-center mt-1",
+                    className="small text-center mt-1",
                     style={"fontSize": "0.75rem"},
                 ),
             ],
@@ -565,41 +523,57 @@ selection_info = html.Div(
         ),
         dbc.Button(
             [html.I(className="bi bi-globe me-2"), "Reset to Full Network"],
-            id="chat-reset-scope-btn", color="info", outline=True, size="sm",
-            className="w-100 mb-2", style={"display": "none"},
-            title="Restore all network literature, even while nodes remain selected",
-        ),
-        dbc.Button(
-            [html.I(className="bi bi-trash me-2"), "Clear Chat"],
-            id="clear-chat-btn",
-            color="secondary",
-            outline=True,
-            size="sm",
-            className="w-100",
-            style=display.none,
-        ),
-        dbc.Button(
-            [html.I(className="bi bi-box-arrow-up-right me-2"), "Pop out to Floating Window"],
-            id="expand-chat-btn",
-            color="primary",
-            outline=True,
-            size="sm",
-            className="w-100 mt-1",
-            title="Pop out Chat into a movable floating window (won't block the network graph)",
-        ),
-        dbc.Button(
-            [html.I(className="bi bi-download me-2"), "Download History"],
-            id="download-chat-btn",
+            id="chat-reset-scope-btn",
             color="info",
             outline=True,
             size="sm",
-            className="w-100 mt-1",
+            className="w-100",
+            style={"display": "none"},
+            title="Restore all network literature, even while nodes remain selected",
         ),
-        dcc.Download(id="download-chat-history"),
-        html.Div(id="chat-status", className="mt-2 small"),
     ],
-    className="param",
+    is_open=True,
 )
+
+# Conversation header: title + compact action buttons (were three full-width buttons).
+chat_toolbar = html.Div(
+    [
+        html.Span(
+            [html.I(className="bi bi-chat-dots me-2"), "Conversation"],
+            className="chat-toolbar-title",
+        ),
+        html.Div(
+            [
+                dbc.Button(
+                    [html.I(className="bi bi-trash me-1"), "Clear"],
+                    id="clear-chat-btn",
+                    size="sm",
+                    className="chat-tool-btn",
+                    style=display.none,
+                    title="Clear the conversation",
+                ),
+                dbc.Button(
+                    [html.I(className="bi bi-box-arrow-up-right me-1"), "Pop out"],
+                    id="expand-chat-btn",
+                    size="sm",
+                    className="chat-tool-btn",
+                    title="Pop out Chat into a movable floating window (won't block the network graph)",
+                ),
+                dbc.Button(
+                    [html.I(className="bi bi-download me-1"), "Save"],
+                    id="download-chat-btn",
+                    size="sm",
+                    className="chat-tool-btn",
+                    title="Download the chat history",
+                ),
+                dcc.Download(id="download-chat-history"),
+            ],
+            className="chat-toolbar-actions",
+        ),
+    ],
+    className="chat-toolbar",
+)
+
 
 # Independent Floating Chat Window (Completely outside dbc.Modal; zero blocking backdrop)
 chat_modal = html.Div(
@@ -730,11 +704,12 @@ chat_modal = html.Div(
 # Main chat panel
 chat_panel = html.Div(
     [
-        selection_info,
+        chat_stats_bar,
+        scope_section,
+        html.Div(id="chat-status", className="chat-status small"),
+        chat_toolbar,
         html.Div(id="chat-context-banner", className="chat-context-banner", style=display.none),
-        html.Hr(),
         chat_messages,
-        html.Hr(),
         chat_input,
         dcc.Store(id="chat-session-active", data=False),
         dcc.Store(id="chat-history-store", data=[]),

@@ -17,6 +17,7 @@ function netmedexFocusCollection(cy, targets, padding) {
   });
 }
 function netmedexClearPathFocus() {
+  window._netmedexActivePathJson = null;
   document.querySelectorAll(".path-focus-btn").forEach((button) => {
     button.classList.remove("active");
     button.setAttribute("aria-pressed", "false");
@@ -33,6 +34,54 @@ function netmedexBindPathReset() {
   }
   return cy;
 }
+
+// Keep small disconnected components next to the main network. fCoSE started
+// from server positions (randomize: false) expands the largest component but
+// leaves the small ones where they were, so they end up in a far corner and the
+// viewport fit shrinks the main network. After a whole-graph force layout the
+// smaller components are packed in rows just under the largest one.
+function netmedexPackComponents(cy) {
+  if (!cy || cy.nodes(":parent").length) return false;
+  const comps = cy.elements().components()
+    .filter(function (c) { return c.nodes().length > 0; })
+    .sort(function (a, b) { return b.nodes().length - a.nodes().length; });
+  if (comps.length < 2) return false;
+  const main = comps[0].boundingBox();
+  const gap = 60;
+  const rowWidth = Math.max(main.w, 400);
+  let x = main.x1, y = main.y2 + gap * 1.5, rowHeight = 0;
+  cy.batch(function () {
+    for (let i = 1; i < comps.length; i++) {
+      const comp = comps[i];
+      const bb = comp.boundingBox();
+      if (x > main.x1 && x + bb.w > main.x1 + rowWidth) {
+        x = main.x1; y += rowHeight + gap; rowHeight = 0;
+      }
+      const dx = x - bb.x1, dy = y - bb.y1;
+      comp.nodes().positions(function (n) {
+        return { x: n.position("x") + dx, y: n.position("y") + dy };
+      });
+      x += bb.w + gap;
+      rowHeight = Math.max(rowHeight, bb.h);
+    }
+  });
+  return true;
+}
+function netmedexBindComponentPacking() {
+  const cy = netmedexChatGraph();
+  if (!cy || cy._netmedexPackBound) return;
+  cy._netmedexPackBound = true;
+  cy.on("layoutstop", function (evt) {
+    const opts = (evt.layout && evt.layout.options) || {};
+    if (opts.name !== "fcose" && opts.name !== "cose") return;
+    // Subnetwork re-layouts run on a subset; leave the rest of the graph alone.
+    if (opts.eles && opts.eles.nodes().length < cy.nodes().length) return;
+    try {
+      if (netmedexPackComponents(cy) && opts.fit !== false) cy.fit(undefined, opts.padding || 60);
+    } catch (e) {}
+  });
+}
+setInterval(netmedexBindComponentPacking, 500);
 
 window.dash_clientside = window.dash_clientside || {}
 
@@ -192,6 +241,23 @@ window.dash_clientside.clientside = {
       elements.push({ props: { children: `${edge_type} 1: ${node_1}` }, type: "P", namespace: "dash_html_components" })
       elements.push({ props: { children: `${edge_type} 2: ${node_2}` }, type: "P", namespace: "dash_html_components" })
       elements.push({ props: { children: `Relation: ${relation}` }, type: "P", namespace: "dash_html_components" })
+
+      // Evidence strength (netmedex/edge_evidence.py): score + rank within this graph
+      if (typeof tap_edge.evidence_score === "number") {
+        const rank = typeof tap_edge.evidence_rank === "number" ? tap_edge.evidence_rank : null
+        const topPct = rank === null ? null : Math.max(1, Math.round((1 - rank) * 100))
+        const papers = tap_edge.evidence_support || 0
+        elements.push({
+          props: {
+            children: `Evidence strength: ${tap_edge.evidence_score.toFixed(2)}` +
+              (topPct === null ? "" : ` (top ${topPct}% of this graph)`) +
+              ` · ${papers} paper${papers === 1 ? "" : "s"} report the primary relation`,
+            style: { fontWeight: "bold" }
+          },
+          type: "P",
+          namespace: "dash_html_components"
+        })
+      }
 
       // Display semantic relationship information if available
       if (tap_edge.relations && Object.keys(tap_edge.relations).length > 0) {
@@ -473,6 +539,8 @@ window.dash_clientside.clientside = {
     twohopPaths,
     visibleEdgeTypes,
     edgeLabelToggle,
+    bridgeModeToggle,
+    isolateSubnetworkToggle,
     current_stylesheet
   ) {
     // Backward-compatibility support for variable call signatures
@@ -480,10 +548,24 @@ window.dash_clientside.clientside = {
       current_stylesheet = arguments[5];
       visibleEdgeTypes = ["semantic", "node", "community"];
       edgeLabelToggle = ["show_edge_labels"];
+      bridgeModeToggle = true;
+      isolateSubnetworkToggle = false;
     } else if (arguments.length === 7) {
       current_stylesheet = arguments[6];
       edgeLabelToggle = ["show_edge_labels"];
+      bridgeModeToggle = true;
+      isolateSubnetworkToggle = false;
+    } else if (arguments.length === 8) {
+      current_stylesheet = arguments[7];
+      bridgeModeToggle = true;
+      isolateSubnetworkToggle = false;
+    } else if (arguments.length === 9) {
+      current_stylesheet = arguments[8];
+      isolateSubnetworkToggle = false;
     }
+    const enableTriadBridges = bridgeModeToggle !== false;
+    const isolateSubnetwork = Boolean(isolateSubnetworkToggle);
+    const activeRootIds = [];
 
     const CHUNK_SIZE = 200;
     const isDynamic = (rule) => {
@@ -558,9 +640,13 @@ window.dash_clientside.clientside = {
       }
     };
 
-    // Always reset opacity before applying interactive highlights.
-    addRule("node", { opacity: 1, "text-opacity": 1 });
-    addRule("edge", { opacity: 1 });
+    // Always reset display & opacity before applying interactive highlights.
+    addRule("node", { display: "element", opacity: 1, "text-opacity": 1 });
+    addRule("edge", { display: "element", opacity: 1 });
+    let searchSubnetworkNodes = null;
+    let searchSubnetworkEdges = null;
+    let focusedPathNodes = null;
+    let focusedPathEdges = null;
 
     // Edge label display toggle state
     const showEdgeLabels = Array.isArray(edgeLabelToggle)
@@ -575,6 +661,9 @@ window.dash_clientside.clientside = {
 
     const hideEdgeIds = new Set();
     const hideNodeIds = new Set();
+    // Edges the user filtered out by relation type (e.g. Causal Only). Search
+    // anchors and path spotlights rescue other hidden edges, never these.
+    const relationHiddenEdgeIds = new Set();
 
     if (hasCommunityNodes) {
       addRule("edge", {
@@ -586,14 +675,20 @@ window.dash_clientside.clientside = {
       });
     }
 
-    // 1) Confidence threshold: hide only low-confidence semantic edges.
+    // 1) Evidence-strength filter: the slider value is the fraction of the
+    //    weakest semantic edges to hide. evidence_rank (0 = weakest, computed
+    //    server-side over the full graph by netmedex/edge_evidence.py) combines
+    //    paper support, LLM confidence, cross-paper agreement and relation
+    //    specificity. Older elements without a rank fall back to confidence.
     const numericThreshold = Number(threshold) || 0;
     if (numericThreshold > 0 && !justExitedCommunityMode) {
       for (const edge of edgeElements) {
         const data = edge.data || {};
-        if (data.edge_type !== "semantic") continue;
-        const conf = data.relation_confidence;
-        if (typeof conf === "number" && conf < numericThreshold && data.id) {
+        if (data.edge_type !== "semantic" || !data.id) continue;
+        const rank = data.evidence_rank;
+        if (typeof rank === "number") {
+          if (rank < numericThreshold) hideEdgeIds.add(data.id);
+        } else if (typeof data.relation_confidence === "number" && data.relation_confidence < numericThreshold) {
           hideEdgeIds.add(data.id);
         }
       }
@@ -677,6 +772,7 @@ window.dash_clientside.clientside = {
           (et === "community" && normalizedEdgeTypeFilter.has("community"));
         if (!isRelationMatch && !isLegacyMatch) {
           hideEdgeIds.add(data.id);
+          relationHiddenEdgeIds.add(data.id);
         }
       }
     }
@@ -851,7 +947,7 @@ window.dash_clientside.clientside = {
       const data = edge.data || {};
       if (!data.id) continue;
       if (anchorNodeIds.has(data.source) || anchorNodeIds.has(data.target) || typeHighlightIds.has(data.source) || typeHighlightIds.has(data.target)) {
-        if (!hideNodeIds.has(data.source) && !hideNodeIds.has(data.target)) {
+        if (!hideNodeIds.has(data.source) && !hideNodeIds.has(data.target) && !relationHiddenEdgeIds.has(data.id)) {
           hideEdgeIds.delete(data.id);
         }
       }
@@ -883,9 +979,14 @@ window.dash_clientside.clientside = {
       if (anchorNodeIds.size >= 2) {
         // Build weighted adjacency list; cost = 1 / weight so high-NPMI edges are preferred
         const adj = new Map();
+        const nodeTypeById = new Map();
         for (const node of nodeElements) {
-          const id = (node.data || {}).id;
-          if (id && !hideNodeIds.has(id)) adj.set(id, []);
+          const d = node.data || {};
+          const id = d.id;
+          if (id && !hideNodeIds.has(id)) {
+            adj.set(id, []);
+            nodeTypeById.set(id, String(d.node_type || "").toLowerCase());
+          }
         }
         for (const edge of edgeElements) {
           const d = edge.data || {};
@@ -897,8 +998,15 @@ window.dash_clientside.clientside = {
           }
         }
 
-        // Dijkstra between every pair of anchor nodes
-        const dijkstra = (src, tgt) => {
+        const labelById = new Map();
+        for (const node of nodeElements) {
+          const d = node.data || {};
+          if (d.id) labelById.set(d.id, d.label || d.name || d.id);
+        }
+        const discoveredTriadPaths = [];
+
+        // Dijkstra between every pair of anchor nodes (with optional direct-edge masking)
+        const dijkstra = (src, tgt, ignoreDirectEdge = false) => {
           const dist = new Map([[src, 0]]);
           const prev = new Map([[src, null]]);
           const pq = [[0, src]]; // [dist, nodeId]
@@ -912,6 +1020,12 @@ window.dash_clientside.clientside = {
             if (u === tgt) break;
             if (d > (dist.get(u) ?? Infinity)) continue;
             for (const { id: v, edgeId, cost } of (adj.get(u) || [])) {
+              if (ignoreDirectEdge && ((u === src && v === tgt) || (u === tgt && v === src))) {
+                continue;
+              }
+              if (v !== src && v !== tgt && nodeTypeById.get(v) === "species") {
+                continue;
+              }
               const nd = d + cost;
               if (nd < (dist.get(v) ?? Infinity)) {
                 dist.set(v, nd);
@@ -921,54 +1035,195 @@ window.dash_clientside.clientside = {
             }
           }
           if (!dist.has(tgt)) return false;
+          const pathNodes = [];
+          const pathEdges = [];
           let cur = tgt;
           while (prev.has(cur) && prev.get(cur) !== null) {
             allPathNodes.add(cur);
+            pathNodes.push(cur);
             const { prev: p, edgeId } = prev.get(cur);
-            if (edgeId) allPathEdges.add(edgeId);
+            if (edgeId) {
+              allPathEdges.add(edgeId);
+              pathEdges.push(edgeId);
+            }
             cur = p;
           }
+          pathNodes.push(src);
+          pathNodes.reverse();
+          pathEdges.reverse();
+          if (pathNodes.length >= 3) {
+            discoveredTriadPaths.push({
+              path: pathNodes,
+              names: pathNodes.map((nid) => labelById.get(nid) || nid),
+              edge_ids: pathEdges,
+              hop_count: pathNodes.length - 1,
+            });
+          }
           return true;
+        };
+
+        // Triad Bridge Finder: even when src and tgt are directly connected (1-hop),
+        // also surface top common 2-hop intermediate bridges (src -- B -- tgt), or
+        // a direct-edge-masked indirect path if no 2-hop common neighbor exists.
+        const MAX_PAIR_BRIDGES = 3;
+        const addTriadBridges = (src, tgt) => {
+          const srcNeighbors = new Map();
+          let hasDirect = false;
+          for (const entry of (adj.get(src) || [])) {
+            if (entry.id === tgt) hasDirect = true;
+            else srcNeighbors.set(entry.id, entry);
+          }
+          const candidates = [];
+          for (const tgtEntry of (adj.get(tgt) || [])) {
+            const b = tgtEntry.id;
+            if (b === src || b === tgt || !srcNeighbors.has(b)) continue;
+            if (nodeTypeById.get(b) === "species") continue;
+            const srcEntry = srcNeighbors.get(b);
+            const deg = (adj.get(b) || []).length;
+            const hubPenalty = 0.15 * Math.log1p(deg);
+            const score = srcEntry.cost + tgtEntry.cost + hubPenalty;
+            candidates.push({ b, edge1: srcEntry.edgeId, edge2: tgtEntry.edgeId, score });
+          }
+          if (candidates.length > 0) {
+            candidates.sort((a, c) => a.score - c.score);
+            for (const cand of candidates.slice(0, MAX_PAIR_BRIDGES)) {
+              allPathNodes.add(cand.b);
+              if (cand.edge1) allPathEdges.add(cand.edge1);
+              if (cand.edge2) allPathEdges.add(cand.edge2);
+              const triadNodes = [src, cand.b, tgt];
+              discoveredTriadPaths.push({
+                path: triadNodes,
+                names: triadNodes.map((nid) => labelById.get(nid) || nid),
+                edge_ids: [cand.edge1, cand.edge2].filter(Boolean),
+                hop_count: 2,
+              });
+            }
+            return true;
+          }
+          if (hasDirect) {
+            return dijkstra(src, tgt, true);
+          }
+          return false;
         };
 
         const anchorList = Array.from(anchorNodeIds);
         for (let i = 0; i < anchorList.length; i++) {
           for (let j = i + 1; j < anchorList.length; j++) {
-            if (dijkstra(anchorList[i], anchorList[j])) pathMode = true;
+            const foundShortest = dijkstra(anchorList[i], anchorList[j], false);
+            const foundBridges = enableTriadBridges ? addTriadBridges(anchorList[i], anchorList[j]) : false;
+            if (foundShortest || foundBridges) pathMode = true;
+          }
+        }
+
+        // Render interactive clickable A → B → C path pills in #search-bridge-status
+        const bridgeStatusEl = document.getElementById("search-bridge-status");
+        if (bridgeStatusEl) {
+          bridgeStatusEl.replaceChildren();
+          if (discoveredTriadPaths.length > 0) {
+            const seenLabels = new Set();
+            const uniqueTriadPaths = [];
+            for (const p of discoveredTriadPaths) {
+              const key = p.names.join(" -> ");
+              if (!seenLabels.has(key)) {
+                seenLabels.add(key);
+                uniqueTriadPaths.push(p);
+              }
+            }
+            const headerSpan = document.createElement("div");
+            headerSpan.className = "mb-1 fw-bold";
+            headerSpan.textContent = `🔗 Triad Paths (${uniqueTriadPaths.length}) — click to spotlight on canvas:`;
+            bridgeStatusEl.appendChild(headerSpan);
+
+            const pillWrap = document.createElement("div");
+            pillWrap.className = "d-flex flex-wrap gap-1";
+
+            if (uniqueTriadPaths.length > 1) {
+              const allBtn = document.createElement("button");
+              allBtn.type = "button";
+              allBtn.className = "btn btn-sm btn-outline-primary path-focus-btn py-0 px-2";
+              allBtn.style.fontSize = "0.72rem";
+              allBtn.style.borderRadius = "999px";
+              allBtn.dataset.pathJson = JSON.stringify(uniqueTriadPaths);
+              allBtn.textContent = `All (${uniqueTriadPaths.length}) Paths`;
+              pillWrap.appendChild(allBtn);
+            }
+
+            for (const p of uniqueTriadPaths) {
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "btn btn-sm btn-outline-warning text-dark path-focus-btn py-0 px-2";
+              btn.style.fontSize = "0.72rem";
+              btn.style.borderRadius = "999px";
+              btn.dataset.pathJson = JSON.stringify(p);
+              btn.textContent = p.names.join(" → ");
+              pillWrap.appendChild(btn);
+            }
+            const activeJson = window._netmedexActivePathJson;
+            pillWrap.querySelectorAll(".path-focus-btn").forEach((btn) => {
+              const on = Boolean(activeJson) && btn.dataset.pathJson === activeJson;
+              btn.classList.toggle("active", on);
+              btn.setAttribute("aria-pressed", on ? "true" : "false");
+            });
+            bridgeStatusEl.appendChild(pillWrap);
+          } else if (pathMode && anchorNodeIds.size >= 2) {
+            bridgeStatusEl.textContent = "ℹ️ Direct link only in current view (click edge → 'Find Bridges' to search full graph).";
           }
         }
       }
 
-      addRule("node", { opacity: 0.2, "text-opacity": 0.2 });
-      addRule("edge", { opacity: 0.1 });
+      addRule("node", { opacity: 0.15, "text-opacity": 0.12 });
+      addRule("edge", { opacity: 0.06 });
 
       if (pathMode) {
-        // Path mode: show only nodes/edges on shortest paths
-        addChunkedIdRules(Array.from(allPathNodes), "node", { opacity: 1, "text-opacity": 1 });
-        // Anchor nodes: orange border
-        addChunkedIdRules(Array.from(anchorNodeIds), "node", {
-          "border-width": 3,
-          "border-color": "#ff6b00",
-          "border-opacity": 1,
+        searchSubnetworkNodes = new Set(allPathNodes);
+        searchSubnetworkEdges = new Set(allPathEdges);
+        const firstAnchor = Array.from(anchorNodeIds)[0];
+        if (firstAnchor && !activeRootIds.includes(firstAnchor)) activeRootIds.push(firstAnchor);
+        // Path mode: show only nodes/edges on shortest & triad bridge paths
+        addChunkedIdRules(Array.from(allPathNodes), "node", {
+          opacity: 1,
+          "text-opacity": 1,
+          "font-weight": "bold",
+          "z-index": 9990,
         });
-        // Intermediate path nodes: teal border
+        // Anchor nodes: glowing cyan/orange border
+        addChunkedIdRules(Array.from(anchorNodeIds), "node", {
+          "border-width": 6,
+          "border-color": "#06b6d4",
+          "border-opacity": 1,
+          "overlay-color": "#06b6d4",
+          "overlay-opacity": 0.35,
+          "overlay-padding": 8,
+        });
+        // Intermediate bridge nodes: glowing amber border + halo so A→B→C stands out immediately
         const intermediates = Array.from(allPathNodes).filter((n) => !anchorNodeIds.has(n));
         if (intermediates.length > 0) {
           addChunkedIdRules(intermediates, "node", {
-            "border-width": 2,
-            "border-color": "#20b2aa",
+            "border-width": 6,
+            "border-color": "#f59e0b",
             "border-opacity": 1,
+            "overlay-color": "#f59e0b",
+            "overlay-opacity": 0.4,
+            "overlay-padding": 10,
           });
         }
-        // Path edges: orange, thicker
+        // Path edges: high-contrast rose/orange, thicker
         addChunkedIdRules(Array.from(allPathEdges), "edge", {
           opacity: 1,
-          "line-color": "#ff8c00",
-          "target-arrow-color": "#ff8c00",
-          "source-arrow-color": "#ff8c00",
-          width: 3,
+          "line-color": "#e11d48",
+          "target-arrow-color": "#e11d48",
+          "source-arrow-color": "#e11d48",
+          width: 5,
+          "z-index": 9989,
         });
       } else {
+        searchSubnetworkNodes = new Set(neighborNodeIds);
+        searchSubnetworkEdges = new Set(focusEdgeIds);
+        for (const aid of anchorNodeIds) {
+          if (!activeRootIds.includes(aid)) activeRootIds.push(aid);
+        }
+        const bridgeStatusEl = document.getElementById("search-bridge-status");
+        if (bridgeStatusEl) bridgeStatusEl.replaceChildren();
         // Fallback: neighbour mode (single anchor, or no path found between anchors)
         addChunkedIdRules(Array.from(neighborNodeIds), "node", { opacity: 1, "text-opacity": 1 });
         addChunkedIdRules(Array.from(anchorNodeIds), "node", {
@@ -979,13 +1234,14 @@ window.dash_clientside.clientside = {
         addChunkedIdRules(Array.from(focusEdgeIds), "edge", { opacity: 0.95 });
       }
 
-      // Smoothly animate & focus Cytoscape view on searched or connected anchor nodes
+      // Smoothly animate & focus Cytoscape view on searched or connected anchor + bridge nodes
       if (anchorNodeIds.size > 0 && regularTerms.length > 0) {
         setTimeout(function() {
           try {
             const cyEl = document.getElementById('cy');
             if (cyEl && netmedexChatGraph()) {
-              const selector = Array.from(anchorNodeIds).map(function(nid) {
+              const focusIds = pathMode && allPathNodes.size > 0 ? Array.from(allPathNodes) : Array.from(anchorNodeIds);
+              const selector = focusIds.map(function(nid) {
                 return 'node[id = "' + String(nid).replace(/"/g, '\\"') + '"]';
               }).join(', ');
               if (selector) {
@@ -998,6 +1254,9 @@ window.dash_clientside.clientside = {
           } catch (err) {}
         }, 120);
       }
+    } else {
+      const bridgeStatusEl = document.getElementById("search-bridge-status");
+      if (bridgeStatusEl) bridgeStatusEl.replaceChildren();
     }
 
     // 3b) @Type pure-highlight mode (no dimming — just purple border on type-matched nodes)
@@ -1025,13 +1284,16 @@ window.dash_clientside.clientside = {
     if (pathData.length === 0) {
       document.querySelectorAll(".path-focus-btn.active").forEach((b) => { b.classList.remove("active"); b.setAttribute("aria-pressed", "false"); });
     }
-    if (pathData.length > 0 && anchorNodeIds.size === 0) {
-      // Build label / name / id → Cytoscape node ID map from the current elements
+    if (pathData.length > 0) {
+      // Build label / name / id → Cytoscape node ID map from ALL current elements
+      // (so even nodes filtered by slider/type are rescued and shown when part of an explicit path)
       const labelToId = new Map();
+      const allCyNodeIds = new Set();
       for (const node of nodeElements) {
         const d = node.data || {};
         const nid = d.id;
-        if (!nid || hideNodeIds.has(nid)) continue;
+        if (!nid) continue;
+        allCyNodeIds.add(String(nid));
         if (d.label) labelToId.set(String(d.label).toLowerCase().trim(), nid);
         if (d.name) labelToId.set(String(d.name).toLowerCase().trim(), nid);
         labelToId.set(String(nid).toLowerCase().trim(), nid);
@@ -1042,28 +1304,57 @@ window.dash_clientside.clientside = {
       const pathEdgePairs = new Set();
       const explicitEdgeIds = new Set();
 
-      for (const p of pathData) {
-        const names = (p.names || []).map(n => String(n).toLowerCase().trim());
-        const cyIds = names.map(n => labelToId.get(n)).filter(Boolean);
+      for (const rawItem of pathData) {
+        // Support both structured {path: [...], names: [...], edge_ids: [...]} and raw array ["A", "B", "C"]
+        const p = Array.isArray(rawItem) ? { path: rawItem, names: rawItem } : (rawItem || {});
+        const rawPath = Array.isArray(p.path) ? p.path : [];
+        const rawNames = Array.isArray(p.names) ? p.names : [];
+        const stepCount = Math.max(rawPath.length, rawNames.length);
+        const cyIds = [];
 
-        // Also check if p has explicit path IDs
-        if (Array.isArray(p.path)) {
-          for (const rawId of p.path) {
-            const mapped = labelToId.get(String(rawId).toLowerCase().trim()) || (hideNodeIds.has(rawId) ? null : rawId);
-            if (mapped && !cyIds.includes(mapped)) cyIds.push(mapped);
+        for (let k = 0; k < stepCount; k++) {
+          let resolved = null;
+          if (k < rawPath.length && rawPath[k] != null) {
+            const pid = String(rawPath[k]).trim();
+            if (allCyNodeIds.has(pid)) {
+              resolved = pid;
+            } else {
+              resolved = labelToId.get(pid.toLowerCase()) || null;
+            }
+          }
+          if (!resolved && k < rawNames.length && rawNames[k] != null) {
+            const nm = String(rawNames[k]).toLowerCase().trim();
+            resolved = labelToId.get(nm) || null;
+          }
+          if (resolved && (cyIds.length === 0 || cyIds[cyIds.length - 1] !== resolved)) {
+            cyIds.push(resolved);
           }
         }
 
         if (cyIds.length === 0) continue;
 
-        for (const id of cyIds) pathNodeIds.add(id);
-
-        if (p.edge_id) explicitEdgeIds.add(p.edge_id);
-        if (Array.isArray(p.edge_ids)) {
-          for (const eid of p.edge_ids) explicitEdgeIds.add(eid);
+        if (cyIds[0] && !activeRootIds.includes(cyIds[0])) {
+          activeRootIds.push(cyIds[0]);
         }
 
-        // Bridge nodes: all middle positions (for 3+ nodes in chain)
+        for (const id of cyIds) {
+          pathNodeIds.add(id);
+          hideNodeIds.delete(id);
+        }
+
+        if (p.edge_id && !relationHiddenEdgeIds.has(p.edge_id)) {
+          explicitEdgeIds.add(p.edge_id);
+          hideEdgeIds.delete(p.edge_id);
+        }
+        if (Array.isArray(p.edge_ids)) {
+          for (const eid of p.edge_ids) {
+            if (relationHiddenEdgeIds.has(eid)) continue;
+            explicitEdgeIds.add(eid);
+            hideEdgeIds.delete(eid);
+          }
+        }
+
+        // Bridge nodes: all middle positions (for 3+ nodes in chain A -> B -> C)
         if (cyIds.length >= 3) {
           for (let i = 1; i < cyIds.length - 1; i++) {
             bridgeNodeIds.add(cyIds[i]);
@@ -1084,8 +1375,9 @@ window.dash_clientside.clientside = {
         addRule("node", { opacity: 0.06, "text-opacity": 0.04 });
         addRule("edge", { opacity: 0.015 });
 
-        // Restore full opacity and prominent typography for all path nodes
+        // Restore full opacity, visibility, and prominent typography for all path nodes
         addChunkedIdRules(Array.from(pathNodeIds), "node", {
+          display: "element",
           opacity: 1,
           "text-opacity": 1,
           "font-size": 16,
@@ -1135,10 +1427,10 @@ window.dash_clientside.clientside = {
         const twohopCooccurEdgeIds = [];
         for (const edge of edgeElements) {
           const data = edge.data || {};
-          if (!data.id || hideEdgeIds.has(data.id)) continue;
+          if (!data.id) continue;
           const pairKey = `${data.source}|${data.target}`;
           const isMatched = pathEdgePairs.has(pairKey) || explicitEdgeIds.has(data.id);
-          if (!isMatched) continue;
+          if (!isMatched || relationHiddenEdgeIds.has(data.id)) continue;
           if (data.edge_type === "semantic") {
             twohopSemanticEdgeIds.push(data.id);
           } else {
@@ -1146,6 +1438,7 @@ window.dash_clientside.clientside = {
           }
         }
         const pathEdgeBase = {
+          display: "element",
           "line-color": "#e11d48",
           "target-arrow-color": "#e11d48",
           "source-arrow-color": "#e11d48",
@@ -1171,6 +1464,8 @@ window.dash_clientside.clientside = {
             ...pathEdgeBase, "line-style": "dashed", "line-dash-pattern": [10, 5],
           });
         }
+        focusedPathNodes = new Set(pathNodeIds);
+        focusedPathEdges = new Set([...twohopSemanticEdgeIds, ...twohopCooccurEdgeIds]);
 
         // Smoothly animate & focus Cytoscape view on the highlighted topology
         if (pathNodeIds.size > 0) {
@@ -1194,11 +1489,89 @@ window.dash_clientside.clientside = {
       }
     }
 
+    // 5) Subnetwork Isolation (Hide Unfocused Background) & Active Subnetwork State
+    window._netmedexActiveSubnetworkRoots = activeRootIds;
+    const activeFocusedNodes = (focusedPathNodes && focusedPathNodes.size > 0)
+      ? focusedPathNodes
+      : ((searchSubnetworkNodes && searchSubnetworkNodes.size > 0)
+          ? searchSubnetworkNodes
+          : (typeHighlightIds.size > 0 ? typeHighlightIds : null));
+    const activeFocusedEdges = (focusedPathEdges && focusedPathEdges.size > 0)
+      ? focusedPathEdges
+      : ((searchSubnetworkEdges && searchSubnetworkEdges.size > 0) ? searchSubnetworkEdges : null);
+
+    window._netmedexFocusedNodeIds = activeFocusedNodes ? Array.from(activeFocusedNodes) : [];
+    window._netmedexFocusedEdgeIds = activeFocusedEdges ? Array.from(activeFocusedEdges) : [];
+
+    if (isolateSubnetwork && activeFocusedNodes && activeFocusedNodes.size > 0) {
+      const isolateHideNodes = [];
+      const isolateHideEdges = [];
+      const visibleParentIds = new Set();
+
+      for (const node of nodeElements) {
+        const d = node.data || {};
+        if (!d.id || d.is_community) continue;
+        if (activeFocusedNodes.has(d.id)) {
+          if (d.parent) visibleParentIds.add(d.parent);
+        } else {
+          isolateHideNodes.push(d.id);
+        }
+      }
+      for (const node of nodeElements) {
+        const d = node.data || {};
+        if (d.id && d.is_community && !visibleParentIds.has(d.id)) {
+          isolateHideNodes.push(d.id);
+        }
+      }
+      for (const edge of edgeElements) {
+        const d = edge.data || {};
+        if (!d.id) continue;
+        const keepEdge = activeFocusedEdges
+          ? activeFocusedEdges.has(d.id)
+          : (activeFocusedNodes.has(d.source) && activeFocusedNodes.has(d.target));
+        if (!keepEdge) {
+          isolateHideEdges.push(d.id);
+        }
+      }
+      addChunkedIdRules(isolateHideNodes, "node", { display: "none" });
+      addChunkedIdRules(isolateHideEdges, "edge", { display: "none" });
+
+      if (!window._netmedexWasIsolated) {
+        window._netmedexWasIsolated = true;
+        setTimeout(function() {
+          try {
+            if (typeof netmedexRelayoutSubnetwork === "function") {
+              netmedexRelayoutSubnetwork();
+            }
+          } catch (e) {}
+        }, 140);
+      }
+    } else {
+      window._netmedexWasIsolated = false;
+    }
+
     return new_stylesheet.map(rule => {
       const { _netmedex_dynamic, ...cleanRule } = rule;
       return cleanRule;
     });
   },
+  evidence_filter_status: function (threshold, elements) {
+    // Live "showing N of M" line under the evidence-strength slider.
+    const edges = (elements || []).filter((el) => el && el.data && el.data.source && el.data.edge_type === "semantic");
+    if (!edges.length) return "No semantic (LLM-extracted) edges in this graph.";
+    const t = Number(threshold) || 0;
+    const kept = edges.filter((el) => {
+      const r = el.data.evidence_rank;
+      return typeof r === "number" ? r >= t : true;
+    });
+    const multi = kept.filter((el) => (el.data.evidence_support || 0) >= 2).length;
+    const pct = Math.round(t * 100);
+    const head = t > 0
+      ? `Showing ${kept.length} of ${edges.length} semantic edges (weakest ${pct}% hidden)`
+      : `Showing all ${edges.length} semantic edges`;
+    return `${head} · ${multi} supported by ≥2 papers`;
+  },
+
   filter_edges_by_confidence: function (threshold, elements, current_stylesheet) {
     return window.dash_clientside.clientside.apply_graph_visual_filters(
       threshold,
@@ -1409,11 +1782,19 @@ document.addEventListener("click", function (event) {
     netmedexClearPathFocus();
     return;
   }
-  let path;
+  let parsed;
   try {
-    path = JSON.parse(button.dataset.pathJson || "{}");
+    parsed = JSON.parse(button.dataset.pathJson || "{}");
   } catch (error) { return; }
-  if (!Array.isArray(path.path) && !Array.isArray(path.names)) return;
+  const pathsArray = Array.isArray(parsed) ? parsed : [parsed];
+  const validPaths = pathsArray.filter(
+    (p) => p && (Array.isArray(p.path) || Array.isArray(p.names))
+  );
+  if (validPaths.length === 0) return;
+
+  // Remembered so the pills rebuilt by apply_graph_visual_filters (which runs
+  // again as soon as twohop-highlight-paths changes) keep this one active.
+  window._netmedexActivePathJson = button.dataset.pathJson;
   document.querySelectorAll(".path-focus-btn").forEach((other) => {
     const same = other.dataset.pathJson === button.dataset.pathJson;
     other.classList.toggle("active", same);
@@ -1421,24 +1802,39 @@ document.addEventListener("click", function (event) {
   });
   const dash = window.dash_clientside;
   if (dash && typeof dash.set_props === "function") {
-    dash.set_props("twohop-highlight-paths", {data: [path]});
+    dash.set_props("twohop-highlight-paths", { data: validPaths });
     // In floating window mode, do NOT close the window so the user can see both chat and the focused path simultaneously!
   }
   const focus = function () {
     const cy = netmedexBindPathReset();
     if (!cy) return;
     cy.resize();
-    const ids = new Set((path.path || []).map(String));
-    const names = new Set((path.names || []).map(n => String(n).toLowerCase().trim()));
+    const ids = new Set();
+    const names = new Set();
+    for (const p of validPaths) {
+      for (const id of (p.path || [])) ids.add(String(id));
+      for (const n of (p.names || [])) names.add(String(n).toLowerCase().trim());
+    }
     // Collection filtering safely supports quotes and punctuation in node IDs.
-    const targets = cy.nodes().filter(node => {
+    const targets = cy.nodes().filter((node) => {
       const d = node.data();
-      return ids.has(String(node.id())) || [d.name, d.label, d.id].some(
-        value => value != null && names.has(String(value).toLowerCase().trim()));
+      return (
+        ids.has(String(node.id())) ||
+        [d.name, d.label, d.id].some(
+          (value) => value != null && names.has(String(value).toLowerCase().trim())
+        )
+      );
     });
     netmedexFocusCollection(cy, targets, 70);
   };
   setTimeout(focus, 50);
+});
+
+// Clear explicit path spotlight when the user manually types into #graph-node-search
+document.addEventListener("input", function (event) {
+  if (event.target && event.target.id === "graph-node-search") {
+    netmedexClearPathFocus();
+  }
 });
 
 // Entity Focus Button in Chat — Directly jump to, unhide, and highlight entity on canvas
@@ -1763,6 +2159,18 @@ document.addEventListener("click", function (event) {
 })();
 
 // --- RELATIONSHIP CATEGORY TOGGLE & FINE-TUNE HANDLERS ---
+// Inline notice next to a Causal Only button ("" removes it).
+function netmedexShowCausalNotice(anchorBtn, message) {
+  document.querySelectorAll(".causal-only-notice").forEach((el) => el.remove());
+  if (!message || !anchorBtn) return;
+  const note = document.createElement("div");
+  note.className = "causal-only-notice small text-muted mt-1";
+  note.setAttribute("role", "status");
+  note.textContent = "⚠ " + message;
+  (anchorBtn.parentElement || anchorBtn).insertAdjacentElement("afterend", note);
+  setTimeout(() => note.remove(), 8000);
+}
+
 (function initRelCategoryHandlers() {
   const REL_CATEGORIES = {
     activation: ["activates", "promotes", "upregulates", "induces", "stimulates", "enhances", "increases", "triggers", "accelerates"],
@@ -1809,6 +2217,70 @@ document.addEventListener("click", function (event) {
         });
       }
       document.querySelectorAll(".rel-cat-btn").forEach((btn) => btn.classList.add("active"));
+      const quickCausalBtn = document.getElementById("quick-causal-edges-btn");
+      if (quickCausalBtn) quickCausalBtn.classList.remove("active", "btn-warning");
+      window._netmedexCausalOnlyActive = false;
+      return;
+    }
+
+    // 2b) Causal Only preset click (#rel-causal-only-btn or #quick-causal-edges-btn)
+    const causalOnlyBtn = e.target.closest("#rel-causal-only-btn, #quick-causal-edges-btn");
+    if (causalOnlyBtn) {
+      e.preventDefault();
+      const nonCausalSet = new Set([
+        ...(REL_CATEGORIES.interaction || []),
+        // interacts_with is listed under "regulation" for the category toggles,
+        // but it carries no direction, so the causal preset drops it too.
+        "interacts_with", "related_to", "co_occurs_with", "correlated_with",
+        "co_mention", "co-mention", "cooccurrence", "node", "community"
+      ].map((r) => r.toLowerCase().replace(/[\s-]+/g, "_")));
+
+      const container = document.getElementById("graph-visible-edge-types");
+      const quickCausalBtn = document.getElementById("quick-causal-edges-btn");
+      const turnOffCausalOnly = Boolean(window._netmedexCausalOnlyActive) && causalOnlyBtn.id === "quick-causal-edges-btn";
+
+      // A co-mention graph (built without Semantic Analysis) has no directional
+      // relation at all: applying the preset would hide every edge with no
+      // explanation. Leave the view as it is and say why instead.
+      if (!turnOffCausalOnly && container) {
+        const hasCausal = Array.from(container.querySelectorAll('input[type="checkbox"]')).some((cb) =>
+          !nonCausalSet.has(String(cb.value).toLowerCase().trim().replace(/[\s-]+/g, "_")));
+        if (!hasCausal) {
+          netmedexShowCausalNotice(causalOnlyBtn,
+            "This network has no directional (causal) relations — all edges are co-mentions or associations. " +
+            "Rebuild it with Semantic Analysis to filter by mechanism.");
+          return;
+        }
+      }
+      netmedexShowCausalNotice(causalOnlyBtn, "");
+      // A spotlighted path may run over edges this toggle hides (or restores);
+      // drop it so the search re-derives its paths over the new edge set.
+      netmedexClearPathFocus();
+
+      if (container) {
+        const checkboxes = container.querySelectorAll('input[type="checkbox"]');
+        checkboxes.forEach((cb) => {
+          const val = String(cb.value).toLowerCase().trim().replace(/[\s-]+/g, "_");
+          const shouldCheck = turnOffCausalOnly ? true : !nonCausalSet.has(val);
+          if (cb.checked !== shouldCheck) {
+            cb.click();
+          }
+        });
+      }
+      window._netmedexCausalOnlyActive = !turnOffCausalOnly;
+      if (quickCausalBtn) {
+        quickCausalBtn.classList.toggle("active", !turnOffCausalOnly);
+        quickCausalBtn.classList.toggle("btn-warning", !turnOffCausalOnly);
+        quickCausalBtn.classList.toggle("btn-outline-warning", turnOffCausalOnly);
+      }
+      document.querySelectorAll(".rel-cat-btn").forEach((btn) => {
+        const cat = btn.getAttribute("data-cat");
+        if (turnOffCausalOnly) {
+          btn.classList.add("active");
+        } else {
+          btn.classList.toggle("active", cat !== "interaction" && cat !== "cooccurrence");
+        }
+      });
       return;
     }
 
@@ -1824,6 +2296,9 @@ document.addEventListener("click", function (event) {
         });
       }
       document.querySelectorAll(".rel-cat-btn").forEach((btn) => btn.classList.remove("active"));
+      const quickCausalBtn = document.getElementById("quick-causal-edges-btn");
+      if (quickCausalBtn) quickCausalBtn.classList.remove("active", "btn-warning");
+      window._netmedexCausalOnlyActive = false;
       return;
     }
   });
@@ -2077,9 +2552,17 @@ function netmedexGetHighlightedElements() {
     targetNodes = selectedNodes;
   } else if (highOpacityNodes.length > 0 && highOpacityNodes.length < totalVisibleNodes.length) {
     targetNodes = highOpacityNodes;
+  } else if (Array.isArray(window._netmedexFocusedNodeIds) && window._netmedexFocusedNodeIds.length > 0) {
+    const focusedSet = new Set(window._netmedexFocusedNodeIds.map(String));
+    const focusedNodes = totalVisibleNodes.filter(function(node) {
+      return focusedSet.has(String(node.id()));
+    });
+    if (focusedNodes.length > 0) {
+      targetNodes = focusedNodes;
+    }
   }
 
-  if (!targetNodes || targetNodes.length === 0 || targetNodes.length === totalVisibleNodes.length) {
+  if (!targetNodes || targetNodes.length === 0) {
     return null;
   }
 
@@ -2182,6 +2665,40 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
       minNodeSpacing: 50,
       avoidOverlap: true,
     };
+  } else if (name === "hierarchical") {
+    // Infer upstream root nodes (A in A -> B -> C) for top-down biological cascade
+    const candidateRootIds = Array.isArray(window._netmedexActiveSubnetworkRoots)
+      ? window._netmedexActiveSubnetworkRoots.map(String)
+      : [];
+    let rootNodes = targetNodes.filter(function(n) {
+      return candidateRootIds.includes(String(n.id()));
+    });
+    if (!rootNodes || rootNodes.length === 0) {
+      // Fallback: nodes in targetNodes with zero incoming edges within targetElements
+      const inDegreeZero = targetNodes.filter(function(n) {
+        const inc = n.incomers("edge").filter(function(e) {
+          return targetElements.contains(e);
+        });
+        return inc.length === 0;
+      });
+      if (inDegreeZero && inDegreeZero.length > 0 && inDegreeZero.length < targetNodes.length) {
+        rootNodes = inDegreeZero;
+      } else {
+        rootNodes = targetNodes.eq(0);
+      }
+    }
+    layoutOptions = {
+      name: "breadthfirst",
+      animate: true,
+      animationDuration: 650,
+      fit: true,
+      padding: 70,
+      directed: true,
+      circle: false,
+      avoidOverlap: true,
+      spacingFactor: 1.35,
+      roots: rootNodes,
+    };
   } else if (name === "breadthfirst") {
     layoutOptions = {
       name: "breadthfirst",
@@ -2275,12 +2792,19 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
 
 window.netmedexRelayoutSubnetwork = netmedexRelayoutSubnetwork;
 
-// Bind click on Re-layout Subnetwork button
+// Bind click on Re-layout Subnetwork and Hierarchical Flow (A->B->C) buttons
 document.addEventListener("click", function(e) {
-  const btn = e.target.closest("#relayout-subnetwork-btn");
-  if (btn) {
+  const relayoutBtn = e.target.closest("#relayout-subnetwork-btn");
+  if (relayoutBtn) {
     e.preventDefault();
     netmedexRelayoutSubnetwork();
+    return;
+  }
+  const hierBtn = e.target.closest("#hierarchical-subnetwork-btn");
+  if (hierBtn) {
+    e.preventDefault();
+    netmedexRelayoutSubnetwork("hierarchical");
+    return;
   }
 });
 
@@ -2293,3 +2817,37 @@ document.addEventListener("keydown", function(e) {
   }
 });
 
+
+// Graph tab sections (<details class="graph-section">): remember which ones the
+// user opened or closed, per browser. Storage may be unavailable (private
+// windows, blocked site data) -- the sections then just use their defaults.
+(function netmedexInitGraphSections() {
+  const KEY = "netmedex.graphSections";
+  const read = () => {
+    try { return JSON.parse(window.localStorage.getItem(KEY) || "{}") || {}; } catch (e) { return {}; }
+  };
+  const write = (state) => {
+    try { window.localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+  };
+  const restore = () => {
+    const state = read();
+    document.querySelectorAll("details.graph-section[id]").forEach((el) => {
+      if (el.dataset.netmedexRestored) return;
+      el.dataset.netmedexRestored = "1";
+      if (Object.prototype.hasOwnProperty.call(state, el.id)) el.open = Boolean(state[el.id]);
+    });
+  };
+  document.addEventListener("toggle", (event) => {
+    const el = event.target;
+    if (!el || !el.classList || !el.classList.contains("graph-section") || !el.id) return;
+    if (!el.dataset.netmedexRestored) return;
+    const state = read();
+    state[el.id] = el.open;
+    write(state);
+  }, true);
+  // Dash renders the layout after this script runs; restore once it appears.
+  const observer = new MutationObserver(() => {
+    if (document.querySelector("details.graph-section[id]")) restore();
+  });
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+})();

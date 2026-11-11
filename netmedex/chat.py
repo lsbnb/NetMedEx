@@ -21,10 +21,10 @@ logger = logging.getLogger(__name__)
 
 
 def _is_reasoning_model(model: str) -> bool:
-    """GPT-5 family and o-series models, whose reasoning tokens share the
+    """GPT-5+ family and o-series models, whose reasoning tokens share the
     output limit (same families webapp.llm sends max_completion_tokens for)."""
     m = str(model or "").lower()
-    return m.startswith("gpt-5") or bool(re.match(r"o[134](?:\b|-)", m))
+    return bool(re.match(r"gpt-[5-9]", m)) or bool(re.match(r"o[134](?:\b|-)", m))
 
 
 @dataclass

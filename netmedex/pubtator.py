@@ -79,6 +79,93 @@ def _pubtator_timeout() -> aiohttp.ClientTimeout:
     )
 
 
+def _split_top_level_and(query: str) -> list[str]:
+    """Split a boolean query on top-level AND operators (outside parentheses and quotes)."""
+    import re
+
+    clauses: list[str] = []
+    depth = 0
+    in_quotes = False
+    i = 0
+    start = 0
+    n = len(query)
+    while i < n:
+        ch = query[i]
+        if ch == '"':
+            in_quotes = not in_quotes
+        elif not in_quotes:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth = max(0, depth - 1)
+            elif depth == 0 and re.match(r"\s+AND\s+", query[i:], flags=re.IGNORECASE):
+                m = re.match(r"\s+AND\s+", query[i:], flags=re.IGNORECASE)
+                assert m is not None
+                clause = query[start:i].strip()
+                if clause:
+                    clauses.append(clause)
+                i += m.end()
+                start = i
+                continue
+        i += 1
+    tail = query[start:].strip()
+    if tail:
+        clauses.append(tail)
+    return clauses
+
+
+def _relax_zero_hit_query(query: str) -> list[str]:
+    """Generate progressively broader boolean queries when an initial query returns 0 articles."""
+    import re
+
+    candidates: list[str] = []
+
+    def _add(q: str) -> None:
+        q = q.strip()
+        if q and q != query and q not in candidates:
+            candidates.append(q)
+
+    # 1. Decompose quoted modifier-qualified phrases like "sorafenib-resistant hepatocellular carcinoma"
+    decomposed = re.sub(
+        r'"([A-Za-z0-9]{3,})(?:-|\s+)(?:resistant|insensitive|refractory|tolerant|induced|associated|related|mediated|dependent|driven)\s+([^"]+)"',
+        r'("\1" AND "\2")',
+        query,
+        flags=re.IGNORECASE,
+    )
+    _add(decomposed)
+
+    base = decomposed if decomposed != query else query
+    clauses = _split_top_level_and(base)
+    if len(clauses) >= 2:
+        def _is_tag_or_family_clause(c: str) -> bool:
+            c_up = c.upper()
+            if c_up in {"@GENE", "@CHEMICAL", "@DISEASE", "@SPECIES", "@VARIANT", "@CELLLINE"}:
+                return True
+            if "@GENE" in c_up or "@CHEMICAL" in c_up or "MIRNA" in c_up or "MICRORNA" in c_up or "LNCRNA" in c_up:
+                return True
+            return False
+
+        entity_clauses = [c for c in clauses if not _is_tag_or_family_clause(c)]
+        other_clauses = [c for c in clauses if _is_tag_or_family_clause(c)]
+
+        # 2. If multiple distinct entity/disease clauses are AND-ed together, group them with OR
+        if len(entity_clauses) >= 2:
+            or_entities = f"({' OR '.join(entity_clauses)})"
+            if other_clauses:
+                _add(f"{or_entities} AND {' AND '.join(other_clauses)}")
+            _add(or_entities)
+
+        # 3. Drop standalone @TAG clauses
+        non_bare_tag = [
+            c for c in clauses
+            if c.strip().upper() not in {"@GENE", "@CHEMICAL", "@DISEASE", "@SPECIES", "@VARIANT", "@CELLLINE"}
+        ]
+        if 1 <= len(non_bare_tag) < len(clauses):
+            _add(" AND ".join(non_bare_tag))
+
+    return candidates
+
+
 def _dedupe_pmids(pmids: Sequence[str | int]) -> list[str]:
     seen = set()
     deduped = []
@@ -270,8 +357,21 @@ class PubTatorAPI:
     async def _handle_query_search(self, query: str, session: ClientSession):
         res_json = await send_search_query(query, self.sort, session=session)
 
-        collected_article_ids: list[str] = []
         total_articles = int(res_json["count"])
+        if total_articles == 0:
+            for relaxed_query in _relax_zero_hit_query(query):
+                logger.info(f"Initial query returned 0 articles; trying relaxed query: {relaxed_query}")
+                res_json = await send_search_query(relaxed_query, self.sort, session=session)
+                total_articles = int(res_json["count"])
+                if total_articles > 0:
+                    logger.info(
+                        f"Relaxed query matched {total_articles} articles: '{query}' -> '{relaxed_query}'"
+                    )
+                    query = relaxed_query
+                    self.query = relaxed_query
+                    break
+
+        collected_article_ids: list[str] = []
         page_size = int(res_json["page_size"])
         collected_article_ids.extend(get_article_ids(res_json))
 

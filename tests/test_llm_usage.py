@@ -100,5 +100,44 @@ def test_reasoning_effort_env_applies_to_gpt5_only(monkeypatch):
     monkeypatch.setenv("NETMEDEX_REASONING_EFFORT", "low")
     client_for("gpt-5.6-terra").chat_completion_text([{"role": "user", "content": "q"}])
     assert sent[-1]["reasoning_effort"] == "low"
+    assert "max_completion_tokens" in sent[-1]
+    assert "max_tokens" not in sent[-1]
+    client_for("gpt-6.1-sol").chat_completion_text([{"role": "user", "content": "q"}])
+    assert sent[-1]["reasoning_effort"] == "low"
+    assert "max_completion_tokens" in sent[-1]
+    assert "max_tokens" not in sent[-1]
+    assert sent[-1]["temperature"] == 1.0
     client_for("gpt-4o").chat_completion_text([{"role": "user", "content": "q"}])
     assert "reasoning_effort" not in sent[-1]
+
+
+def test_modifier_qualified_phrase_decomposed_and_zero_hit_relaxation():
+    from netmedex.pubtator import _relax_zero_hit_query
+
+    llm = LLMClient()
+    llm.provider = "openai"
+    llm.api_key = "test-key"
+    llm.client = MagicMock()
+    llm.client.chat.completions.create.return_value = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                message=SimpleNamespace(
+                    content='"Acute Liver Failure" AND ("sorafenib-resistant hepatocellular carcinoma" OR "SR-HCC") AND (@GENE OR "miRNA" OR "microRNA") AND @CHEMICAL'
+                ),
+                finish_reason="stop",
+            )
+        ],
+        usage=None,
+    )
+
+    cleaned = llm.translate_query_to_boolean(
+        "miRNA and compounds related to the treatment of acute liver failure (ALF) and sorafenib-resistant hepatocellular carcinoma (SR-HCC)"
+    )
+    assert '"sorafenib-resistant hepatocellular carcinoma"' not in cleaned
+    assert '("sorafenib" AND "hepatocellular carcinoma")' in cleaned
+
+    relaxed = _relax_zero_hit_query(
+        '"Acute Liver Failure" AND ("sorafenib-resistant hepatocellular carcinoma" OR "SR-HCC") AND (@GENE OR "miRNA" OR "microRNA") AND @CHEMICAL'
+    )
+    assert any('("sorafenib" AND "hepatocellular carcinoma")' in r for r in relaxed)
+    assert any('"Acute Liver Failure" OR ' in r for r in relaxed)

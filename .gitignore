@@ -260,3 +260,7 @@ data/pediatric_10k/pubtator.json
 tests/*
 !tests/test_chat_interaction_final.py
 !tests/test_review_fixes.py
+!tests/test_cjk_search_query.py
+!tests/test_edge_evidence.py
+!tests/test_network_layout.py
+!tests/test_provenance.py

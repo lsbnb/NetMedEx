@@ -854,6 +854,17 @@ Title: {title}
             if provider not in ("google", "anthropic"):
                 raise ValueError("LLM client not initialized")
 
+        # GPT-5 / o-series reasoning tokens count against max_tokens. A long abstract
+        # could spend the whole 3,000-token first-pass budget on reasoning, and OpenAI
+        # then rejects the JSON-mode call (400 "max_tokens or model output limit was
+        # reached"): every pass failed and the article lost all its relations. Only
+        # generated tokens are billed, so a larger cap costs nothing on normal calls.
+        # (Batch mode replaces this method and keeps its own request keys.)
+        from netmedex.chat import _is_reasoning_model
+
+        if provider == "openai" and _is_reasoning_model(getattr(client, "model", "")):
+            max_tokens *= 4
+
         system_instruction = SEMANTIC_SYSTEM_PROMPT
         # Per-call LLM timeout & retries: dynamically resolved via get_network_profile_params()
         net_params = get_network_profile_params()

@@ -18,11 +18,62 @@ def create_legend_box(icon, text):
     )
 
 
+edge_bridge_controls = html.Div(
+    [
+        html.Div(
+            [
+                dbc.Button(
+                    "Find Bridges (A—B—C)",
+                    id="find-edge-bridges-btn",
+                    size="sm",
+                    color="primary",
+                    title="Uncover intermediate bridge nodes (A — B — C) between this directly connected pair from the full graph",
+                ),
+                dbc.Select(
+                    id="edge-bridge-top-k",
+                    options=[{"label": f"Top {n}", "value": n} for n in (3, 5, 10)],
+                    value=5,
+                    size="sm",
+                    style={"width": "85px"},
+                ),
+                dbc.Select(
+                    id="edge-bridge-max-hops",
+                    options=[
+                        {"label": "2-hop", "value": 2},
+                        {"label": "3-hop", "value": 3},
+                    ],
+                    value=2,
+                    size="sm",
+                    style={"width": "80px"},
+                ),
+                dbc.Button(
+                    "Undo",
+                    id="edge-bridge-undo-btn",
+                    size="sm",
+                    color="secondary",
+                    outline=True,
+                    title="Remove the bridge nodes added by the last expansion",
+                ),
+            ],
+            className="d-flex gap-2 align-items-center flex-wrap",
+        ),
+        html.Div(
+            id="edge-bridge-status",
+            className="small text-muted mt-1",
+            style={"whiteSpace": "pre-line"},
+        ),
+    ],
+    id="edge-bridge-controls",
+    className="mb-2 pb-2 border-bottom",
+)
+
+
 edge_info = html.Div(
     [
         html.H5("Edge Info", className="text-center"),
         dbc.Button([icon_download(), "CSV"], id="export-edge-btn", className="export-btn"),
         dcc.Download(id="export-edge-csv"),
+        edge_bridge_controls,
         html.Div(id="edge-info"),
     ],
     id="edge-info-container",

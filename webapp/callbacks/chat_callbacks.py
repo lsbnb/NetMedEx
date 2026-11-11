@@ -870,6 +870,9 @@ def callbacks(app):
             Input("cy", "selectedEdgeData"),
             Input("chat-scope-state", "data"),
             Input("chat-send-btn", "disabled"),
+            # Fires when a graph is built/loaded/reset, so the stats bar shows the
+            # full-network totals without waiting for a selection change.
+            Input("total-stats", "data"),
         ],
         [
             State("current-session-path", "data"),
@@ -877,7 +880,15 @@ def callbacks(app):
         ],
         prevent_initial_call=True,
     )
-    def update_selection_count(selected_nodes, selected_edges, scope_state, is_sending, session_data, elements=None):
+    def update_selection_count(
+        selected_nodes,
+        selected_edges,
+        scope_state,
+        is_sending,
+        total_stats=None,
+        session_data=None,
+        elements=None,
+    ):
         """
         Update selection count based on graph selection.
         Dynamically adapts the scope button and floating chat badge:
@@ -889,7 +900,10 @@ def callbacks(app):
             return no_update, no_update, no_update, True, no_update, no_update, no_update, no_update, no_update
 
         # Guard: If elements list is explicitly empty (canvas has no network loaded), stats are 0
-        if elements is not None and not elements:
+        totals = total_stats if isinstance(total_stats, dict) else {}
+        # total-stats is written before the canvas receives its elements, so a
+        # non-zero node total also counts as "network loaded".
+        if elements is not None and not elements and not totals.get("nodes"):
             btn_children = [html.I(className="bi bi-globe me-2"), "Scope: No Network Loaded"]
             badge_children = [html.I(className="bi bi-globe me-1"), "No Network"]
             return "0", "0", "0", True, btn_children, "secondary", True, badge_children, "badge bg-secondary ms-2 small"
@@ -906,7 +920,7 @@ def callbacks(app):
             if scope_state == "subnetwork":
                 btn_children = [html.I(className="bi bi-arrow-counterclockwise me-2"), "Reset to Full Network"]
                 badge_children = [html.I(className="bi bi-diagram-3-fill me-1"), "Sub-network"]
-                return "Sub-network", "Sub-network", "Sub-network", False, btn_children, "info", True, badge_children, "badge bg-info ms-2 small"
+                return "—", "—", "—", False, btn_children, "info", True, badge_children, "badge bg-info ms-2 small"
             else:
                 total_articles = 0
                 if session_data:
@@ -914,10 +928,13 @@ def callbacks(app):
                         total_articles = _graph_abstract_count(_resolve_savepath(session_data)["graph"])
                     except Exception:
                         pass
-                article_label = f"All ({total_articles})" if total_articles > 0 else "All"
+                total_articles = total_articles or int(totals.get("articles") or 0)
+                node_label = str(totals["nodes"]) if totals.get("nodes") else "All"
+                edge_label = str(totals["edges"]) if totals.get("edges") else "All"
+                article_label = str(total_articles) if total_articles > 0 else "All"
                 btn_children = [html.I(className="bi bi-globe me-2"), "Scope: Full Network (Ready)"]
                 badge_children = [html.I(className="bi bi-globe me-1"), "Full Network"]
-                return "All", "All", article_label, True, btn_children, "secondary", True, badge_children, "badge bg-secondary ms-2 small"
+                return node_label, edge_label, article_label, True, btn_children, "secondary", True, badge_children, "badge bg-secondary ms-2 small"
 
         node_count = len(real_selected_nodes)
         edge_count = len(selected_edges) if selected_edges else 0

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 
 import requests
 from openai import OpenAI
@@ -14,6 +15,105 @@ except ImportError:
     HAS_ANTHROPIC = False
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Non-English (CJK) search-query helpers
+# ---------------------------------------------------------------------------
+# CJK ideographs, kana, hangul and full-width CJK punctuation.
+_CJK_CHARS = re.compile(
+    r"[　-〿぀-ヿ㐀-䶿一-鿿가-힯豈-﫿＀-￯]"
+)
+# A parenthetical gloss that contains CJK text, e.g. "（白藜蘆醇）" or "(神經發炎)".
+_CJK_GLOSS = re.compile(r"[（(][^（()）]*" + _CJK_CHARS.pattern + r"[^（()）]*[）)]")
+
+# Question / connective words that turn a translated question into a narrower
+# free-text PubTator3 search ("How does X regulate Y through Z to achieve W?").
+# Content words (diseases, processes such as "neuroprotection") are kept.
+_SEARCH_FILLER_WORDS = frozenset(
+    """
+    a an the and or not is are was were be been being am do does did done can could should would
+    will shall may might must what whats which who whom whose why how where when whether
+    of in on at by from to into onto through via with without within for about between among
+    against across during under over upon as than then so such that this these those it its
+    their there here also both either neither each any all some more most very just only
+    achieve achieves achieving achieved reach reaching attain attaining
+    regulate regulates regulated regulating regulation modulate modulates modulating modulation
+    mediate mediates mediated mediating influence influences influencing affect affects affecting
+    role roles effect effects mechanism mechanisms relationship relationships relation relations
+    involved involve involves involving associated association contribute contributes contributing
+    exert exerts exerting lead leads leading result results resulting provide provides providing
+    explain describe discuss please tell show give list find
+    """.split()
+)
+
+
+_MODIFIER_SUFFIX = re.compile(
+    r"-(?:mediated|induced|dependent|related|associated|based|driven|regulated|derived)$",
+    re.IGNORECASE,
+)
+
+
+def contains_cjk(text: str | None) -> bool:
+    return bool(text) and bool(_CJK_CHARS.search(text))
+
+
+def strip_cjk_glosses(text: str) -> str:
+    """Drop CJK parenthetical glosses and any remaining CJK characters.
+
+    "Resveratrol（白藜蘆醇）如何透過 microRNA" -> "Resveratrol microRNA"
+    """
+    text = _CJK_GLOSS.sub(" ", text or "")
+    text = _CJK_CHARS.sub(" ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def keywordize_search_query(text: str) -> str:
+    """Turn a translated English question into a plain keyword search.
+
+    PubTator3's free-text search requires (roughly) every word to match, so the
+    question scaffolding of a translated CJK query ("How does ... through ... to
+    achieve ...?") silently shrinks the result set compared with the keyword
+    query an English-speaking user would type. Queries that already use boolean
+    operators, quotes or @TYPE tags are returned unchanged.
+    """
+    q = strip_cjk_glosses(text)
+    if not q:
+        return ""
+    if re.search(r'\b(AND|OR|NOT)\b|"|@[A-Za-z]', q):
+        return q
+    word = r"A-Za-z0-9\u0370-\u03ff"  # Latin + Greek (TNF-α, IFN-γ)
+    tokens = re.findall(rf"[{word}][{word}'\-\+\.]*[{word}+]|[{word}]", q)
+    kept: list[str] = []
+    seen: set[str] = set()
+    for tok in tokens:
+        # "Resveratrol-mediated" -> "Resveratrol": the modifier is filler, and the
+        # hyphenated compound rarely occurs verbatim in abstracts.
+        tok = _MODIFIER_SUFFIX.sub("", tok)
+        low = tok.lower()
+        if low in _SEARCH_FILLER_WORDS:
+            continue
+        if low in seen:
+            continue
+        seen.add(low)
+        kept.append(tok)
+    return " ".join(kept) if kept else q
+
+
+def is_reasoning_model_name(model: str | None) -> bool:
+    """Models whose hidden reasoning tokens share the output-token budget.
+
+    Covers OpenAI GPT-5+/o-series plus common open-weight reasoning models that
+    are served through OpenAI-compatible local endpoints (gpt-oss, DeepSeek-R1,
+    QwQ, Qwen3, *-thinking / *-reasoner variants).
+    """
+    m = str(model or "").lower()
+    if re.match(r"gpt-[5-9]", m) or re.match(r"o[134](?:\b|-)", m):
+        return True
+    return any(
+        key in m
+        for key in ("gpt-oss", "deepseek-r1", "-r1", "qwq", "qwen3", "thinking", "reasoner", "magistral")
+    )
 
 
 def sanitize_error_message(message: str) -> str:
@@ -554,11 +654,13 @@ class LLMClient:
         actual_temp = temperature
 
         model_lower = str(self.model).lower()
-        # Reasoning and GPT-5 family models use max_completion_tokens and may
+        # Reasoning and GPT-5+ family models use max_completion_tokens and may
         # restrict sampling parameters to their defaults.
         # gpt-4o, gpt-4o-mini, and most others support standard temperature (0-2).
-        is_reasoning_model = any(m in model_lower for m in ["o1", "o3"])
-        is_gpt5_model = model_lower.startswith("gpt-5")
+        is_reasoning_model = bool(re.match(r"o[134](?:\b|-)", model_lower)) or any(
+            m in model_lower for m in ["o1", "o3", "o4"]
+        )
+        is_gpt5_model = bool(re.match(r"gpt-[5-9]", model_lower))
         is_mini_nano = any(m in model_lower for m in ["nano", "mini"])
 
         if is_reasoning_model or is_gpt5_model:
@@ -585,7 +687,7 @@ class LLMClient:
         if response_format:
             kwargs["response_format"] = response_format
 
-        # GPT-5-family models reason before answering and the reasoning tokens
+        # GPT-5+-family models reason before answering and the reasoning tokens
         # count against the same output limit. NETMEDEX_REASONING_EFFORT (none /
         # minimal / low / medium / high) sets the effort for every call -- chat,
         # semantic extraction, translation; unset keeps the provider default.
@@ -605,6 +707,34 @@ class LLMClient:
             getattr(choice, "finish_reason", "") or ""
         )
         content = choice.message.content
+        # Any model (incl. local gpt-oss / R1-style reasoners that are not detected
+        # above) that hits the limit before emitting visible text gets one retry
+        # with a larger budget instead of silently returning "".
+        if (
+            not str(content or "").strip()
+            and self.last_completion_finish_reason == "length"
+        ):
+            retry_tokens = max(max_tokens * 4, 2048)
+            logger.warning(
+                "Reasoning model %s exhausted %s=%d on reasoning tokens; retrying with %d",
+                self.model,
+                limit_param,
+                max_tokens,
+                retry_tokens,
+            )
+            kwargs[limit_param] = retry_tokens
+            response = self.client.chat.completions.create(**kwargs)
+            usage = getattr(response, "usage", None)
+            self._record_completion_usage({
+                "input_tokens": int(getattr(usage, "prompt_tokens", 0) or 0),
+                "output_tokens": int(getattr(usage, "completion_tokens", 0) or 0),
+                "total_tokens": int(getattr(usage, "total_tokens", 0) or 0),
+            })
+            choice = response.choices[0]
+            self.last_completion_finish_reason = str(
+                getattr(choice, "finish_reason", "") or ""
+            )
+            content = choice.message.content
         if content is None:
             return ""
         return str(content).strip()
@@ -682,6 +812,7 @@ class LLMClient:
         )
 
         try:
+            is_reasoning = is_reasoning_model_name(self.model)
             translated = self.chat_completion_text(
                 messages=[
                     {
@@ -690,7 +821,7 @@ class LLMClient:
                     },
                 ],
                 temperature=0.0,
-                max_tokens=200,
+                max_tokens=1500 if is_reasoning else 200,
             )
             self.last_translation_status = "ok"
             return translated
@@ -698,6 +829,69 @@ class LLMClient:
             self.last_translation_status = "error"
             logger.error(f"LLM Error during query translation to English: {sanitize_error_message(str(e))}")
             return text
+
+    def translate_search_query_to_english(self, text: str) -> str:
+        """Translate a non-English (e.g. CJK) literature-search query into English keywords.
+
+        Unlike translate_to_english() (a faithful sentence translation used by
+        Chat), this targets PubTator3 free-text search, where every extra word
+        narrows the result set. It therefore
+          * keeps English terms the user already typed verbatim
+            ("Resveratrol（白藜蘆醇）" -> "Resveratrol"),
+          * drops question words and connectives, and
+          * never returns CJK text: a failed, empty or still-CJK translation falls
+            back to the English terms already present in the query.
+        Returns "" only when the query has no usable English content at all.
+        """
+        fallback = keywordize_search_query(strip_cjk_glosses(text))
+        if not contains_cjk(text):
+            return keywordize_search_query(text) or text
+        if not self.client and not self.anthropic_client:
+            self.last_translation_status = "unavailable"
+            return fallback
+
+        prompt = (
+            "Translate this biomedical literature-search request into English search keywords "
+            "for PubMed/PubTator3.\n"
+            "Rules:\n"
+            "1. Keep every English term the user already wrote exactly as written "
+            "(e.g. 'Resveratrol（白藜蘆醇）' -> 'Resveratrol'); drop the bracketed translation.\n"
+            "2. Translate the remaining concepts into standard English biomedical terms "
+            "(disease, chemical, gene, process names). Do not add synonyms or new concepts.\n"
+            "3. Drop question words and connectives (how, does, through, via, to achieve, role of).\n"
+            "4. Output ONE line of space-separated keywords: no boolean operators, no quotes, "
+            "no explanation.\n"
+            "Example: 淫羊藿苷 (Icariin) 如何透過 miR-21 調控成骨細胞分化？ -> "
+            "Icariin miR-21 osteoblast differentiation\n\n"
+            f"Query: {text}"
+        )
+        try:
+            translated = self.chat_completion_text(
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.0,
+                max_tokens=1500 if is_reasoning_model_name(self.model) else 200,
+            )
+        except Exception as e:
+            self.last_translation_status = "error"
+            logger.error(
+                "LLM Error during search-query translation: %s", sanitize_error_message(str(e))
+            )
+            return fallback
+
+        keywords = keywordize_search_query(translated or "")
+        if not keywords or contains_cjk(translated or ""):
+            # Empty/truncated output (e.g. a reasoning model that spent its budget)
+            # or a partial translation: never send CJK text to PubTator3.
+            self.last_translation_status = "error"
+            logger.warning(
+                "Search-query translation unusable (%r); using English terms from the query: %r",
+                translated,
+                fallback,
+            )
+            # Partial translation: keep what was translated plus the user's own English terms.
+            return keywordize_search_query(f"{keywords} {fallback}") or fallback
+        self.last_translation_status = "ok"
+        return keywords
 
     def translate_query_to_boolean(self, natural_query: str) -> str:
         """
@@ -723,7 +917,8 @@ class LLMClient:
             "A query with too many AND conditions returns zero results. Prefer a focused query over an exhaustive one. "
             "OR EXPANSION RULE: When adding a secondary concept, use OR to include common synonyms rather than a single exact phrase. "
             'For example, instead of AND "inflammatory regulation", write AND ("inflammation" OR "anti-inflammatory" OR "immune response"). '
-            'PHRASE QUOTING AVOIDANCE RULE: Do NOT wrap multi-word biological processes, functions, or mechanisms (e.g. "osteoblast differentiation", "cell division", "gene regulation") in quotes, as this over-constrains PubTator3 query matching and results in zero matches. Never include preposition or connective words like "via", "through", "by", "with", "against", "and" inside quoted search phrases (e.g., NEVER write "osteogenesis via mir21"; write ("osteogenesis" AND "mir21") or ("osteoblast" AND "miR-21")). Instead, simplify them to the core entity nouns connected by AND or expanded with OR. '
+            'PHRASE QUOTING AVOIDANCE RULE: Do NOT wrap multi-word biological processes, functions, mechanisms, or modifier-qualified / drug-resistant disease phrases (e.g. "osteoblast differentiation", "cell division", "gene regulation", "sorafenib-resistant hepatocellular carcinoma", "cisplatin-resistant lung cancer") in quotes, as this over-constrains PubTator3 query matching and results in zero matches. Split drug/modifier + disease phrases into separate quoted terms (e.g., NEVER write "sorafenib-resistant hepatocellular carcinoma"; write ("sorafenib" AND "hepatocellular carcinoma")). Never include preposition or connective words like "via", "through", "by", "with", "against", "and" inside quoted search phrases (e.g., NEVER write "osteogenesis via mir21"; write ("osteogenesis" AND "mir21") or ("osteoblast" AND "miR-21")). Instead, simplify them to the core entity nouns connected by AND or expanded with OR. '
+            'MULTI-DISEASE RULE: When the query asks about two or more distinct diseases or clinical conditions (e.g. "acute liver failure (ALF) and sorafenib-resistant hepatocellular carcinoma (SR-HCC)"), combine the distinct diseases with OR rather than AND — e.g. ("Acute Liver Failure" OR ("sorafenib" AND "hepatocellular carcinoma")) — because individual PubMed articles rarely study two distinct diseases in the same abstract. '
             "RARE ENTITY RULE: If the query contains a highly specific entity (e.g., a rare microorganism species, uncommon gene), "
             "that entity name alone is often sufficient — adding secondary AND constraints may discard most relevant papers. "
             "In that case, return just the specific entity name without any AND conditions. "
@@ -799,6 +994,15 @@ class LLMClient:
                 and boolean_query.count('"') == 2
             ):
                 boolean_query = boolean_query[1:-1]
+
+            # Decompose over-constrained modifier-qualified quoted phrases such as
+            # "sorafenib-resistant hepatocellular carcinoma" -> ("sorafenib" AND "hepatocellular carcinoma")
+            boolean_query = re.sub(
+                r'"([A-Za-z0-9]{3,})(?:-|\s+)(?:resistant|insensitive|refractory|tolerant|induced|associated|related|mediated|dependent|driven)\s+([^"]+)"',
+                r'("\1" AND "\2")',
+                boolean_query,
+                flags=re.IGNORECASE,
+            )
             return boolean_query.strip()
 
         def _is_valid_boolean_query(text: str) -> bool:
@@ -924,6 +1128,7 @@ class LLMClient:
 
         try:
             logger.debug("Translating natural language query to boolean syntax.")
+            is_reasoning = is_reasoning_model_name(self.model)
             raw_query = self.chat_completion_text(
                 messages=[
                     {
@@ -932,7 +1137,7 @@ class LLMClient:
                     },
                 ],
                 temperature=0.0,
-                max_tokens=200,
+                max_tokens=1500 if is_reasoning else 200,
             )
             logger.debug("Received boolean query candidate from provider.")
 
@@ -953,7 +1158,7 @@ class LLMClient:
                         {"role": "user", "content": f"Query: {natural_query}"},
                     ],
                     temperature=0.0,
-                    max_tokens=80,
+                    max_tokens=1500 if is_reasoning else 80,
                 )
                 logger.info(f"Strict retry boolean query response: '{retry_raw}'")
                 boolean_query = _clean_boolean_query(retry_raw)

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 HTML_TEMPLATE = """<!DOCTYPE html>
-<html lang="en">
+{provenance_comment}<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">

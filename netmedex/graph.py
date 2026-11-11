@@ -29,6 +29,7 @@ from netmedex.graph_schema import (
     graph_schema_status,
 )
 from netmedex.headers import HEADERS
+from netmedex.layout import force_directed_layout, positions_from_reference
 from netmedex.mechanism_event import build_mechanism_event
 from netmedex.mirna_ner import find_mirna_annotations
 from netmedex.npmi import normalized_pointwise_mutual_information
@@ -754,21 +755,16 @@ class PubTatorGraphBuilder:
             logger.warning(f"[Error] Find {num_selfloops} selfloops")
 
     @staticmethod
-    def _set_network_layout(graph: nx.Graph):
-        n_nodes = graph.number_of_nodes()
-        has_communities = graph.graph.get("num_communities", 0) > 0
-        scale = 1500 if (has_communities or n_nodes > 100) else 800
-        k = 1.5 if (has_communities or n_nodes > 100) else 0.8
-        if graph.number_of_edges() > 1500:
-            pos = nx.circular_layout(graph, scale=scale)
+    def _set_network_layout(graph: nx.Graph, reference_pos: dict | None = None):
+        """Store seeded initial positions in the ``pos`` node attribute.
+
+        With ``reference_pos`` (a layout of a larger graph containing this one),
+        positions are reused so filtered views keep the same picture.
+        """
+        if reference_pos:
+            pos = positions_from_reference(graph, reference_pos)
         else:
-            try:
-                pos = nx.spring_layout(
-                    graph, weight="edge_weight", scale=scale, k=k, iterations=50
-                )
-            except Exception as exc:
-                logger.warning("spring_layout failed (%s), falling back to circular_layout", exc)
-                pos = nx.circular_layout(graph, scale=scale)
+            pos = force_directed_layout(graph)
         nx.set_node_attributes(graph, pos, "pos")
 
     @staticmethod

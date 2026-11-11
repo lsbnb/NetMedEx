@@ -2,9 +2,10 @@
 
 :root {
     --SIDEBAR-BTN: #134b70;
-    --SIDEBAR-TEXT: #eeeeee;
+    --SIDEBAR-TEXT: #ffffff;
     --MAIN-BACKGROUND: #eeeeee;
-    --SIDEBAR-BACKGROUND: #508c9b;
+    /* #508c9b with #eee text was 3.3:1; same hue, darker, white text = 5.3:1 (WCAG AA) */
+    --SIDEBAR-BACKGROUND: #427380;
     --TEXT: #1f0737;
     --SETTINGS-BACKGROUND: #e2dad6;
     --GRAY-TEXT: #585858;
@@ -188,7 +189,8 @@ a:hover {
 }
 
 .sidebar.graph-mode {
-    background-color: #509B84;
+    /* #509B84 with white text was 3.3:1; same hue, darker = 5.3:1 (WCAG AA) */
+    background-color: #3d7664;
 }
 
 #sidebar-panel-toggle .nav-link {
@@ -975,33 +977,9 @@ a:hover {
     line-height: 1.5;
 }
 
-/* Collapsible section header buttons */
-.sidebar .collapse-section-btn {
-    background-color: rgba(0, 0, 0, 0.18) !important;
-    border: none !important;
-    color: var(--SIDEBAR-TEXT) !important;
-    font-size: 0.82rem !important;
-    font-weight: 600 !important;
-    letter-spacing: 0.02em;
-    padding: 5px 10px !important;
-    width: 100%;
-    text-align: left !important;
-    border-radius: 4px !important;
-    transition: background-color 0.15s ease;
-}
-
-.sidebar .collapse-section-btn:hover {
-    background-color: rgba(0, 0, 0, 0.28) !important;
-}
-
-.collapse-chevron {
-    display: inline-block;
-    transition: transform 0.25s ease;
-}
-
 /* Chat tab — teal accent when active */
 #sidebar-panel-toggle .chat-tab .nav-link.active {
-    color: #0d9488 !important;
+    color: #0f766e !important;  /* #0d9488 on white was 3.7:1 */
 }
 
 /* AI Search inline toggle — subtle left border accent */
@@ -1026,7 +1004,7 @@ a:hover {
     border-color: rgba(40, 167, 69, 0.4) !important;
 }
 .rel-cat-btn.cat-activation.active {
-    background-color: #28a745 !important;
+    background-color: #1f7a35 !important;
     color: #ffffff !important;
 }
 
@@ -1036,7 +1014,7 @@ a:hover {
     border-color: rgba(220, 53, 69, 0.4) !important;
 }
 .rel-cat-btn.cat-inhibition.active {
-    background-color: #dc3545 !important;
+    background-color: #c82333 !important;
     color: #ffffff !important;
 }
 
@@ -1046,7 +1024,7 @@ a:hover {
     border-color: rgba(13, 110, 253, 0.4) !important;
 }
 .rel-cat-btn.cat-regulation.active {
-    background-color: #0d6efd !important;
+    background-color: #0a58ca !important;
     color: #ffffff !important;
 }
 
@@ -1066,7 +1044,7 @@ a:hover {
     border-color: rgba(253, 126, 20, 0.4) !important;
 }
 .rel-cat-btn.cat-interaction.active {
-    background-color: #fd7e14 !important;
+    background-color: #b85000 !important;
     color: #ffffff !important;
 }
 
@@ -1355,3 +1333,225 @@ body.modal-open:has(.floating-chat-window) {
     max-height: 100% !important;
 }
 
+
+/* ---- Graph tab: compact stats bar + collapsible sections ---------------- */
+.graph-stats-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    margin-bottom: 12px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.12);
+    font-size: 0.85rem;
+}
+.graph-stat { display: flex; align-items: baseline; gap: 4px; }
+.graph-stat .fw-bold { font-size: 1.05rem; }
+.graph-stat-label { opacity: 0.92; }
+.graph-stat-info { cursor: pointer; opacity: 0.85; }
+
+.graph-section {
+    margin-bottom: 10px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.08);
+}
+.graph-section-summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    cursor: pointer;
+    list-style: none;
+    border-radius: 8px;
+    /* Deep blue over the teal sidebar with white text: >= 4.5:1 (WCAG AA). The
+       previous dark text on rgba(0,0,0,.18) measured 2.9:1 (title) / 2.2:1 (hint). */
+    background: rgba(19, 75, 112, 0.7);
+    color: #ffffff;
+    user-select: none;
+}
+.graph-section-summary::-webkit-details-marker { display: none; }
+.graph-section-summary:hover { background: rgba(19, 75, 112, 0.88); }
+.graph-section-summary:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.graph-section-icon { font-size: 1rem; }
+.graph-section-title { font-weight: 700; font-size: 0.95rem; }
+.graph-section-hint {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.75rem;
+    color: rgba(255, 255, 255, 0.86);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.graph-section-chevron { transition: transform 0.2s ease; transform: rotate(-90deg); }
+.graph-section[open] > .graph-section-summary .graph-section-chevron { transform: none; }
+.graph-section[open] > .graph-section-summary { border-radius: 8px 8px 0 0; }
+.graph-section-body { padding: 12px; }
+.graph-section-body .param { padding-bottom: 14px; }
+.graph-section-body .param-title h5 { font-size: 0.95rem; font-weight: 600; }
+.graph-section-body .export-container { text-align: left; }
+.graph-switch-group {
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.08);
+}
+.graph-subhead {
+    margin: 10px 0 4px 0;
+    font-size: 0.75rem;
+    font-weight: 600;
+    opacity: 0.8;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+.graph-section-body > .param:last-child { padding-bottom: 0; }
+.sidebar .rel-link { color: var(--SIDEBAR-TEXT); text-decoration: underline; text-underline-offset: 2px; opacity: 0.9; }
+.sidebar .rel-link:hover { opacity: 1; }
+
+/* ---- Search tab: run block (Submit / Reset + progress) ------------------- */
+.search-run-block {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    margin: 4px -20px 0 -20px;
+    padding: 12px 20px 6px 20px;
+    background: var(--SIDEBAR-BACKGROUND);
+    box-shadow: 0 -6px 10px -8px rgba(0, 0, 0, 0.35);
+}
+
+/* ---- Chat tab: conversation toolbar ------------------------------------- */
+.chat-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 4px 0 8px 0;
+}
+.chat-toolbar-title { font-weight: 700; font-size: 0.95rem; color: var(--SIDEBAR-TEXT); }
+.chat-toolbar-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.sidebar .chat-tool-btn {
+    background: rgba(0, 0, 0, 0.18) !important;
+    border: 1px solid rgba(255, 255, 255, 0.25) !important;
+    color: var(--SIDEBAR-TEXT) !important;
+    font-size: 0.78rem !important;
+    padding: 2px 10px !important;
+    border-radius: 999px !important;
+}
+.sidebar .chat-tool-btn:hover { background: rgba(0, 0, 0, 0.32) !important; }
+.chat-status:empty { display: none; }
+.chat-status { margin: -2px 0 8px 0; }
+#chat-analyze-status-text { color: var(--SIDEBAR-TEXT); opacity: 0.85; }
+/* Query / Gene List / PMID headings are rendered by input_type_update.py as bare <h5>. */
+.graph-section-body #input-type h5 { font-size: 0.95rem; font-weight: 600; margin-bottom: 0.35rem; }
+
+/* Graph tab: Data Source (build provenance) */
+.graph-provenance-list {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    column-gap: 10px;
+    row-gap: 3px;
+    margin: 0;
+    font-size: 0.82rem;
+}
+.graph-provenance-list dt {
+    font-weight: 600;
+    opacity: 0.85;
+}
+.graph-provenance-list dd {
+    margin: 0;
+    word-break: break-word;
+}
+.graph-provenance-body {
+    font-size: 0.82rem;
+}
+.graph-provenance-note {
+    font-size: 0.78rem;
+    font-style: italic;
+    opacity: 0.85;
+    margin-bottom: 6px;
+}
+.graph-provenance-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    font-size: 0.8rem;
+}
+.graph-provenance-copy {
+    cursor: pointer;
+}
+
+
+/* ---- Sidebar readability (WCAG AA, >= 4.5:1) ---------------------------- */
+/* Tab icons: Bootstrap Icons via ::before (dbc.Tab labels are plain strings). */
+#sidebar-panel-toggle .tab-icon::before {
+    font-family: "bootstrap-icons" !important;
+    font-size: 1.2rem;
+    line-height: 1;
+    vertical-align: -0.2em;
+    margin-right: 6px;
+    font-weight: normal !important;
+}
+#sidebar-panel-toggle .tab-icon-search::before { content: "\f52a"; }
+/* Graph tab: a network (nodes + links) icon; Bootstrap Icons 1.10 has no
+   network glyph (bi-diagram-3 is a hierarchy). Drawn as a mask so it takes
+   the tab text colour. */
+#sidebar-panel-toggle .tab-icon-graph::before {
+    content: "";
+    display: inline-block;
+    width: 1.2rem;
+    height: 1.2rem;
+    background-color: currentColor;
+    -webkit-mask: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg stroke='black' stroke-width='1.1' fill='none' stroke-linecap='round'%3E%3Cpath d='M2.6 5.6 7.4 2.4M7.4 2.4l5.9 2.7M7.4 2.4l1.5 6.8M2.6 5.6l6.3 3.6M13.3 5.1l-4.4 4.1M8.9 9.2 3.4 13.3M8.9 9.2l4.3 4.2M13.3 5.1l-.1 8.3'/%3E%3C/g%3E%3Cg fill='black'%3E%3Ccircle cx='8.9' cy='9.2' r='2.3'/%3E%3Ccircle cx='7.4' cy='2.4' r='1.6'/%3E%3Ccircle cx='2.6' cy='5.6' r='1.5'/%3E%3Ccircle cx='13.3' cy='5.1' r='1.7'/%3E%3Ccircle cx='3.4' cy='13.3' r='1.5'/%3E%3Ccircle cx='13.2' cy='13.4' r='1.4'/%3E%3C/g%3E%3C/svg%3E") no-repeat center / contain;
+    mask: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg stroke='black' stroke-width='1.1' fill='none' stroke-linecap='round'%3E%3Cpath d='M2.6 5.6 7.4 2.4M7.4 2.4l5.9 2.7M7.4 2.4l1.5 6.8M2.6 5.6l6.3 3.6M13.3 5.1l-4.4 4.1M8.9 9.2 3.4 13.3M8.9 9.2l4.3 4.2M13.3 5.1l-.1 8.3'/%3E%3C/g%3E%3Cg fill='black'%3E%3Ccircle cx='8.9' cy='9.2' r='2.3'/%3E%3Ccircle cx='7.4' cy='2.4' r='1.6'/%3E%3Ccircle cx='2.6' cy='5.6' r='1.5'/%3E%3Ccircle cx='13.3' cy='5.1' r='1.7'/%3E%3Ccircle cx='3.4' cy='13.3' r='1.5'/%3E%3Ccircle cx='13.2' cy='13.4' r='1.4'/%3E%3C/g%3E%3C/svg%3E") no-repeat center / contain;
+}
+#sidebar-panel-toggle .tab-icon-chat::before { content: "\f24a"; }
+
+/* Panel text: Bootstrap's default #212529 inherited onto the dark sidebar was
+   2.2-3.4:1; secondary text is white at 82 %. */
+#search-panel,
+#graph-settings-panel,
+#chat-panel-container {
+    color: var(--SIDEBAR-TEXT);
+}
+.sidebar .text-muted,
+.sidebar .graph-subhead {
+    color: rgba(255, 255, 255, 0.9) !important;
+    opacity: 1 !important;
+}
+/* White surfaces inside the panels keep dark text. */
+.sidebar .chat-messages-container,
+.sidebar .chat-context-banner,
+#modal-chat-content {
+    color: var(--TEXT);
+}
+.sidebar .chat-messages-container .text-muted,
+.sidebar .chat-context-banner .text-muted,
+#modal-chat-content .text-muted {
+    color: #5c636a !important;
+}
+.relation-types-box { background: rgba(0, 0, 0, 0.14); }
+.sidebar .text-warning { color: #ffe082 !important; }
+.graph-stats-bar { background: rgba(255, 255, 255, 0.06); color: var(--SIDEBAR-TEXT); }
+.graph-stat-label { opacity: 1; }
+.specific-edge-types-checklist .form-check { background: rgba(0, 0, 0, 0.1); }
+
+/* Relation category buttons, off state: the tinted fill with coloured text was
+   1.1-2.1:1 on the dark sidebar. Off = outlined, white text; on = solid fill. */
+.rel-cat-btn:not(.active) {
+    background-color: rgba(255, 255, 255, 0.06) !important;
+    color: rgba(255, 255, 255, 0.92) !important;
+    border-width: 1.5px !important;
+}
+/* Status text on the dark sidebar: saturated green/red fall to 1.5-2:1, so the
+   sidebar uses pale tints (>= 4.5:1); white surfaces keep Bootstrap's colours. */
+.sidebar .upload-ready,
+.sidebar .text-success { color: #d1fadf !important; }
+.sidebar .text-danger { color: #ffebed !important; font-weight: 600; }
+.sidebar .chat-messages-container .text-success,
+.sidebar .chat-context-banner .text-success { color: #146c43 !important; }
+.sidebar .chat-messages-container .text-danger,
+.sidebar .chat-context-banner .text-danger { color: #b02a37 !important; font-weight: normal; }
+/* The info icon SVG is dark olive (#464c40): render it light on the sidebar. */
+.sidebar .info-img { filter: brightness(0) invert(1); opacity: 0.85; }
+.sidebar .chat-messages-container .info-img { filter: none; opacity: 1; }

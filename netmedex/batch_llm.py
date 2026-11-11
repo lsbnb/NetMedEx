@@ -25,6 +25,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import threading
 import time
 from contextlib import contextmanager
@@ -69,7 +70,7 @@ class BatchRun:
                 "messages": [{"role": "system", "content": system},
                              {"role": "user", "content": prompt}],
                 "max_completion_tokens": max_tokens}
-        if self.model.lower().startswith("gpt-5"):
+        if re.match(r"gpt-[5-9]", self.model.lower()):
             effort = os.getenv("NETMEDEX_REASONING_EFFORT", "").strip().lower()
             if effort:
                 body["reasoning_effort"] = effort

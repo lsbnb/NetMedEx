@@ -67,3 +67,40 @@ def icon_chat():
         height=20,
         style={"margin-right": "5px"},
     )
+
+
+def collapsible_section(section_id, icon, title, hint, children, is_open=False, **kwargs):
+    """One collapsible sidebar block (Search, Graph and Chat tabs share it).
+
+    Open/closed state is remembered per browser by clientside_scripts_v10.js
+    (netmedexInitGraphSections), keyed on the element id."""
+    return html.Details(
+        [
+            html.Summary(
+                [
+                    html.I(className=f"bi {icon} graph-section-icon"),
+                    html.Span(title, className="graph-section-title"),
+                    html.Span(hint, className="graph-section-hint"),
+                    html.I(className="bi bi-chevron-down graph-section-chevron"),
+                ],
+                className="graph-section-summary",
+            ),
+            html.Div(children, className="graph-section-body"),
+        ],
+        id=section_id,
+        open=is_open,
+        className="graph-section",
+        **kwargs,
+    )
+
+
+def stat_chip(icon, stat_id, label, initial="0"):
+    """Compact "icon value label" counter used by the sidebar stats bars."""
+    return html.Div(
+        [
+            html.I(className=f"bi {icon} me-1"),
+            html.Span(initial, id=stat_id, className="fw-bold"),
+            html.Span(label, className="graph-stat-label"),
+        ],
+        className="graph-stat",
+    )

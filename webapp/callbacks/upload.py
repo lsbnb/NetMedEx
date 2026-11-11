@@ -82,7 +82,8 @@ def callbacks(app):
             return [
                 html.H6(
                     f"✅ File ready: {filename}",
-                    style={"marginBottom": "5px", "marginTop": "5px", "color": "#28a745"},
+                    style={"marginBottom": "5px", "marginTop": "5px"},
+                    className="upload-ready",
                 ),
                 html.Small(
                     "Click Submit to restore the graph session.",

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import time
 from collections import defaultdict
@@ -49,9 +50,20 @@ def save_as_html(G: nx.Graph, savepath: str, layout="preset"):
         cytoscape_js = create_cytoscape_js(G, style="cyjs")
         f.write(
             HTML_TEMPLATE.format(
-                cytoscape_js=json.dumps(cytoscape_js), layout=layout, **js_contents
+                cytoscape_js=json.dumps(cytoscape_js),
+                layout=layout,
+                provenance_comment=_provenance_comment(G),
+                **js_contents,
             )
         )
+
+
+def _provenance_comment(G: nx.Graph) -> str:
+    """Build settings as an HTML comment at the top of the exported file."""
+    from netmedex.provenance import get_provenance, provenance_text
+
+    text = provenance_text(get_provenance(G.graph, G))
+    return "<!--\n" + text.replace("--", "- -") + "\n-->\n"
 
 
 def save_as_json(G: nx.Graph, savepath: str):
@@ -163,6 +175,21 @@ def create_cytoscape_js(G: nx.Graph, style: Literal["dash", "cyjs"] = "cyjs"):
     return {"elements": {"nodes": nodes_json, "edges": edges_json}}
 
 
+def _xy(pos) -> tuple[float, float] | None:
+    """Node position as plain floats. networkx layouts return numpy arrays, which
+    an ``isinstance(pos, (list, tuple))`` check silently rejected -- every node then
+    fell back to a hash-based ring and the browser layout started from scratch."""
+    if pos is None:
+        return None
+    try:
+        x, y = float(pos[0]), float(pos[1])
+    except (TypeError, ValueError, IndexError, KeyError):
+        return None
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return None
+    return (x, y)
+
+
 def create_cytoscape_node(node, size=25, degree=0):
     def convert_shape(shape):
         return SHAPE_JS_MAP.get(shape, shape).lower()
@@ -205,13 +232,8 @@ def create_cytoscape_node(node, size=25, degree=0):
     # Compound (parent/community) nodes in Cytoscape.js MUST NOT have an explicit position property;
     # Cytoscape.js dynamically bounds parent nodes based on the layout of their member nodes.
     if not is_community_node:
-        pos = node_attr.get("pos")
-        if (
-            pos is not None
-            and isinstance(pos, (list, tuple))
-            and len(pos) >= 2
-            and not (pos[0] == 0 and pos[1] == 0)
-        ):
+        pos = _xy(node_attr.get("pos"))
+        if pos is not None and pos != (0.0, 0.0):
             node_info["position"] = {
                 "x": round(pos[0], 3),
                 "y": round(pos[1], 3),
@@ -325,6 +347,11 @@ def create_cytoscape_edge(edge, G, with_id=True):
         "primary_relation": primary_relation,
         "relation_display": relation_display,
         "relation_confidence": round(confidence, 2) if confidence > 0 else None,
+        # Set by netmedex.edge_evidence.annotate_evidence_ranks (rebuild_graph);
+        # drives the Graph tab's evidence-strength filter.
+        "evidence_score": edge_attr.get("evidence_score"),
+        "evidence_rank": edge_attr.get("evidence_rank"),
+        "evidence_support": edge_attr.get("evidence_support"),
         "source_name": source_name,
         "target_name": target_name,
         "source_raw_id": source_raw_id,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dash_bootstrap_components as dbc
 from dash import dcc, html
 
 from webapp.components.utils import generate_param_title
@@ -16,6 +17,7 @@ graph_layout = html.Div(
             options=[
                 {"label": "Preset", "value": "preset"},
                 {"label": "fCose", "value": "fcose"},
+                {"label": "Hierarchical Flow (A → B → C)", "value": "hierarchical"},
                 {"label": "Cose", "value": "cose"},
                 {"label": "Circle", "value": "circle"},
                 {"label": "Grid", "value": "grid"},
@@ -90,7 +92,7 @@ minimal_degree = html.Div(
             max=20,
             step=1,
             value=1,
-            marks={1: "1 (All)", 2: "2 (Backbone)", 5: "5", 10: "10", 15: "15", 20: "20"},
+            marks={1: "1", 2: "2", 3: "3", 5: "5", 10: "10", 15: "15", 20: "20"},
             tooltip={"placement": "bottom", "always_visible": True},
         ),
     ],

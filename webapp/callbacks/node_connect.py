@@ -10,12 +10,13 @@ the paths shown are the informative ones.
 """
 from __future__ import annotations
 
+import json
 import math
 import threading
 import time
 
 import networkx as nx
-from dash import Input, Output, State, no_update
+from dash import Input, Output, State, html, no_update
 
 from netmedex.cytoscape_js import create_cytoscape_edge, create_cytoscape_node
 from netmedex.utils import generate_stable_id
@@ -27,6 +28,7 @@ HUB_PENALTY = 0.25  # per intermediate node, times ln(1 + degree)
 NEVER_INTERMEDIATE_TYPES = {"Species"}  # "patient", "mice", "human": not a mechanism
 MAX_SEARCH_OPTIONS = 30
 MAX_EXPAND_HISTORY = 20
+MAX_BRIDGE_PATHS_PER_PAIR = 3
 
 _search_index: dict[int, list[tuple[str, str, str, str, int]]] = {}
 
@@ -136,6 +138,62 @@ def best_paths_to_anchors(G, source: str, anchors: set, max_hops: int):
     return found
 
 
+def find_bridge_paths(
+    G,
+    u,
+    v,
+    max_hops: int = 2,
+    top_k: int = MAX_BRIDGE_PATHS_PER_PAIR,
+) -> list[list]:
+    """Find intermediate bridge paths between ``u`` and ``v`` even when directly connected.
+
+    Standard Dijkstra/BFS short-circuits across a 1-hop direct edge ``(u, v)``.
+    To uncover mediating mechanisms (``u -- B -- v``):
+    1. Enumerate 2-hop common neighbors ``B in N(u) & N(v)`` (excluding generic
+       ``NEVER_INTERMEDIATE_TYPES``) and rank by ``_edge_cost(G, u)`` so bridges
+       backed by more papers and lower hub degree come first.
+    2. If no 2-hop common neighbor exists and ``max_hops >= 3``, run Dijkstra
+       with the direct edge ``(u, v)`` masked out to recover the best 3+-hop
+       indirect bridge path within ``max_hops``.
+    """
+    if max_hops < 2 or u == v or u not in G or v not in G:
+        return []
+
+    edge_cost = _edge_cost(G, u)
+    common_neighbors = (set(G.neighbors(u)) & set(G.neighbors(v))) - {u, v}
+    scored_two_hop: list[tuple[float, str, list]] = []
+
+    for b in common_neighbors:
+        if G.nodes[b].get("type") in NEVER_INTERMEDIATE_TYPES:
+            continue
+        c1 = edge_cost(u, b, G.edges[u, b])
+        c2 = edge_cost(b, v, G.edges[b, v])
+        if c1 is None or c2 is None:
+            continue
+        scored_two_hop.append((c1 + c2, str(b), [u, b, v]))
+
+    if scored_two_hop:
+        scored_two_hop.sort(key=lambda item: (item[0], item[1]))
+        return [item[2] for item in scored_two_hop[: max(1, top_k)]]
+
+    if max_hops >= 3:
+        direct_pair = frozenset((u, v))
+
+        def masked_cost(x, y, data):
+            if frozenset((x, y)) == direct_pair:
+                return None
+            return edge_cost(x, y, data)
+
+        try:
+            _dist, path = nx.single_source_dijkstra(G, u, target=v, weight=masked_cost)
+            if path and 3 <= len(path) <= max_hops + 1:
+                return [list(path)]
+        except (nx.NetworkXNoPath, nx.NodeNotFound):
+            pass
+
+    return []
+
+
 def build_path_elements(G, paths: dict, shown_ids: dict, shown_pairs: set):
     """Cytoscape elements for path nodes/edges not already on screen."""
     path_nodes = {n for p in paths.values() for n in p}
@@ -164,6 +222,76 @@ def build_path_elements(G, paths: dict, shown_ids: dict, shown_pairs: set):
             data["_id"] = generate_stable_id(f"edge_{u}_{v}")
             elements.append(create_cytoscape_edge((u, v, data), H, with_id=True))
     return elements, new_nodes
+
+
+def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: list[dict], shown_ids: dict):
+    """Build structured ``twohop-highlight-paths`` payloads and clickable ``.path-focus-btn`` pills."""
+    cy_id_for = lambda n: (  # noqa: E731
+        shown_ids.get(n) or shown_ids.get(str(n)) or generate_stable_id(f"node_{n}")
+    )
+    edge_id_by_cy_pair = {}
+    for el in all_elements or []:
+        d = el.get("data", {})
+        if "source" in d and "target" in d and "id" in d:
+            pair = frozenset((str(d["source"]), str(d["target"])))
+            edge_id_by_cy_pair[pair] = d["id"]
+
+    highlight_paths = []
+    seen_sigs = set()
+    for bp in raw_paths:
+        if len(bp) < 2:
+            continue
+        sig = tuple(str(n) for n in bp)
+        if sig in seen_sigs:
+            continue
+        seen_sigs.add(sig)
+        cy_ids = [str(cy_id_for(n)) for n in bp]
+        names = [str(G.nodes[n].get("name", n)) for n in bp]
+        edge_ids = []
+        for u_cy, v_cy in zip(cy_ids, cy_ids[1:]):  # noqa: B905
+            eid = edge_id_by_cy_pair.get(frozenset((u_cy, v_cy)))
+            if eid:
+                edge_ids.append(eid)
+        highlight_paths.append({
+            "path": cy_ids,
+            "names": names,
+            "edge_ids": edge_ids,
+            "hop_count": len(bp) - 1,
+        })
+
+    pills = []
+    if len(highlight_paths) > 1:
+        pills.append(
+            html.Button(
+                [
+                    html.I(className="bi bi-stars me-1 text-warning"),
+                    f"All ({len(highlight_paths)}) Paths",
+                ],
+                className="btn btn-warning btn-sm me-1 mb-1 px-2 py-0 path-focus-btn rounded-pill border shadow-sm active",
+                title="Highlight all discovered paths on canvas",
+                **{
+                    "aria-pressed": "true",
+                    "data-path-json": json.dumps(highlight_paths),
+                },
+            )
+        )
+    for item in highlight_paths:
+        chain_label = " → ".join(item["names"])
+        pills.append(
+            html.Button(
+                [
+                    html.I(className="bi bi-diagram-3 me-1 text-warning"),
+                    chain_label,
+                ],
+                className="btn btn-light btn-sm me-1 mb-1 px-2 py-0 path-focus-btn rounded-pill border shadow-sm",
+                title=f"Click to spotlight path on canvas: {chain_label}",
+                **{
+                    "aria-pressed": "false",
+                    "data-path-json": json.dumps(item),
+                },
+            )
+        )
+    return highlight_paths, html.Div(pills, className="d-flex flex-wrap mt-1") if pills else None
 
 
 def callbacks(app):
@@ -202,9 +330,11 @@ def callbacks(app):
         Output("connect-node-status", "children"),
         Output("expand-node-history", "data", allow_duplicate=True),
         Output("graph-node-search", "value", allow_duplicate=True),
+        Output("twohop-highlight-paths", "data", allow_duplicate=True),
         Input("connect-node-btn", "n_clicks"),
         State("connect-node-select", "value"),
         State("connect-max-hops", "value"),
+        State("search-bridge-mode-toggle", "value"),
         State("cy", "elements"),
         State("current-session-path", "data"),
         State("graph-layout", "value"),
@@ -212,36 +342,63 @@ def callbacks(app):
         State("expand-node-history", "data"),
         prevent_initial_call=True,
     )
-    def connect_node(_n, sources, max_hops, elements, session_data, layout_name,
+    def connect_node(_n, sources, max_hops, include_bridges, elements, session_data, layout_name,
                      repulsion, history):
         sources = [sources] if isinstance(sources, str) else (sources or [])
         if not sources:
-            return no_update, no_update, "Choose one or more entities first.", no_update, no_update
+            return no_update, no_update, "Choose one or more entities first.", no_update, no_update, no_update
         try:
             G = load_graph_cached(resolve_session_savepath(session_data)["graph"])
         except (SessionPathError, OSError) as e:
-            return no_update, no_update, f"Graph unavailable: {e}", no_update, no_update
+            return no_update, no_update, f"Graph unavailable: {e}", no_update, no_update, no_update
         anchors = get_anchor_nodes(G)
         if not anchors:
-            return no_update, no_update, "This graph declares no core nodes.", no_update, no_update
+            return no_update, no_update, "This graph declares no core nodes.", no_update, no_update, no_update
         name = lambda n: G.nodes[n].get("name", n)  # noqa: E731
         hops = int(max_hops or 3)
+        use_bridges = bool(include_bridges) if include_bridges is not None else True
 
         all_paths, lines = {}, []
-        for src in (s for s in sources if s in G):
+        valid_sources = [s for s in sources if s in G]
+        for src in valid_sources:
             paths = best_paths_to_anchors(G, src, anchors, hops)
             if not paths:
                 lines.append(f"⚠️ {name(src)}: no path to any core node within {hops} hops (try increasing Max hops)")
                 continue
+            bridge_names = set()
             for a, p in paths.items():
                 all_paths[(src, a)] = p
+                if use_bridges and len(p) == 2 and hops >= 2:
+                    for b_idx, bp in enumerate(
+                        find_bridge_paths(G, src, a, max_hops=hops, top_k=MAX_BRIDGE_PATHS_PER_PAIR)
+                    ):
+                        all_paths[(src, a, f"bridge_{b_idx}")] = bp
+                        for mid in bp[1:-1]:
+                            bridge_names.add(str(name(mid)))
             direct = sorted(name(a) for a, p in paths.items() if len(p) == 2)
             direct_str = f" (direct: {', '.join(direct)})" if direct else ""
+            bridge_str = f" [bridges: {', '.join(sorted(bridge_names)[:5])}]" if bridge_names else ""
             lines.append(
-                f"• {name(src)}: reaches {len(paths)}/{len(anchors - {src})} core nodes{direct_str}"
+                f"• {name(src)}: reaches {len(paths)}/{len(anchors - {src})} core nodes{direct_str}{bridge_str}"
             )
+
+        # Pairwise bridge discovery when 2+ entities are selected
+        if use_bridges and len(valid_sources) >= 2 and hops >= 2:
+            pair_bridges = set()
+            for i, s1 in enumerate(valid_sources):
+                for s2 in valid_sources[i + 1 :]:
+                    if G.has_edge(s1, s2):
+                        all_paths[(s1, s2, "pair_direct")] = [s1, s2]
+                    for b_idx, bp in enumerate(
+                        find_bridge_paths(G, s1, s2, max_hops=hops, top_k=MAX_BRIDGE_PATHS_PER_PAIR)
+                    ):
+                        all_paths[(s1, s2, f"pair_bridge_{b_idx}")] = bp
+                        for mid in bp[1:-1]:
+                            pair_bridges.add(str(name(mid)))
+            if pair_bridges:
+                lines.append(f"• Pairwise intermediate bridges: {', '.join(sorted(pair_bridges)[:6])}")
         if not all_paths:
-            return no_update, no_update, "\n".join(lines), no_update, no_update
+            return no_update, no_update, "\n".join(lines), no_update, no_update, no_update
 
         elements = elements or []
         shown_ids = {str(el["data"]["raw_node_id"]): el["data"]["id"]
@@ -264,6 +421,10 @@ def callbacks(app):
             }])[-MAX_EXPAND_HISTORY:]
 
         all_elements = elements + new_elements
+        for el in new_elements:
+            d = el.get("data", {})
+            if "raw_node_id" in d and "id" in d:
+                shown_ids[str(d["raw_node_id"])] = d["id"]
 
         # Focus / select target nodes that are in the graph (both existing and newly added)
         already_in_view = [s for s in sources if s in shown_ids or str(s) in shown_ids]
@@ -288,11 +449,133 @@ def callbacks(app):
         if new_nodes_count == 0 and new_edges_count == 0:
             if already_in_view:
                 already_names = ", ".join(f'"{name(s)}"' for s in already_in_view)
-                status = f"ℹ️ {already_names} is ALREADY in the current network view (focused & highlighted in graph):\n" + "\n".join(lines)
+                status_text = f"ℹ️ {already_names} is ALREADY in the current network view (focused & highlighted in graph):\n" + "\n".join(lines)
             else:
-                status = "ℹ️ All path nodes and connections already exist in the current network.\n" + "\n".join(lines)
+                status_text = "ℹ️ All path nodes and connections already exist in the current network.\n" + "\n".join(lines)
         else:
-            status = f"✓ Added {new_nodes_count} new node(s) and {new_edges_count} new edge(s) to network:\n" + "\n".join(lines)
+            status_text = f"✓ Added {new_nodes_count} new node(s) and {new_edges_count} new edge(s) to network:\n" + "\n".join(lines)
+
+        multi_hop_paths = [p for p in all_paths.values() if len(p) >= 3]
+        paths_to_highlight = multi_hop_paths if multi_hop_paths else list(all_paths.values())
+        highlight_paths, pills_div = _build_highlight_paths_and_pills(
+            G, paths_to_highlight, all_elements, shown_ids
+        )
+        status_children = [html.Div(status_text)]
+        if pills_div is not None:
+            status_children.append(pills_div)
 
         search_query = ", ".join(name(s) for s in sources)
-        return all_elements, layout, status, history, search_query
+        return all_elements, layout, status_children, history, search_query, highlight_paths
+
+    @app.callback(
+        Output("cy", "elements", allow_duplicate=True),
+        Output("cy", "layout", allow_duplicate=True),
+        Output("edge-bridge-status", "children"),
+        Output("expand-node-history", "data", allow_duplicate=True),
+        Output("twohop-highlight-paths", "data", allow_duplicate=True),
+        Input("find-edge-bridges-btn", "n_clicks"),
+        State("cy", "tapEdgeData"),
+        State("cy", "selectedEdgeData"),
+        State("edge-bridge-top-k", "value"),
+        State("edge-bridge-max-hops", "value"),
+        State("cy", "elements"),
+        State("current-session-path", "data"),
+        State("graph-layout", "value"),
+        State("fcose-node-repulsion", "value"),
+        State("expand-node-history", "data"),
+        prevent_initial_call=True,
+    )
+    def expand_edge_bridges(
+        _n,
+        tap_edge,
+        selected_edges,
+        top_k,
+        max_hops,
+        elements,
+        session_data,
+        layout_name,
+        repulsion,
+        history,
+    ):
+        edge = (selected_edges or [None])[-1] or tap_edge
+        if not edge:
+            return no_update, no_update, "Select a direct edge on the graph first.", no_update, no_update
+        try:
+            G = load_graph_cached(resolve_session_savepath(session_data)["graph"])
+        except (SessionPathError, OSError) as e:
+            return no_update, no_update, f"Graph unavailable: {e}", no_update, no_update
+
+        elements = elements or []
+        raw_by_cy_id = {}
+        shown_ids = {}
+        for el in elements:
+            d = el.get("data", {})
+            if "raw_node_id" in d and "id" in d:
+                raw_id = d["raw_node_id"]
+                raw_by_cy_id[d["id"]] = raw_id
+                shown_ids[raw_id] = d["id"]
+                shown_ids[str(raw_id)] = d["id"]
+
+        u = raw_by_cy_id.get(edge.get("source"))
+        v = raw_by_cy_id.get(edge.get("target"))
+        if u is None or v is None or u not in G or v not in G:
+            # Resolve by node name if needed
+            by_name = {str(d.get("name", n)).lower(): n for n, d in G.nodes(data=True)}
+            u = u if u in G else by_name.get(str(edge.get("source_name", "")).lower())
+            v = v if v in G else by_name.get(str(edge.get("target_name", "")).lower())
+        if u is None or v is None or u not in G or v not in G:
+            return no_update, no_update, "Could not resolve endpoint nodes in the full graph.", no_update, no_update
+
+        name = lambda n: G.nodes[n].get("name", n)  # noqa: E731
+        hops = int(max_hops or 2)
+        k = int(top_k or 5)
+        bridge_paths = find_bridge_paths(G, u, v, max_hops=hops, top_k=k)
+        if not bridge_paths:
+            return (
+                no_update,
+                no_update,
+                f"⚠️ No intermediate bridge nodes found between {name(u)} and {name(v)} within {hops} hops.",
+                no_update,
+                no_update,
+            )
+
+        path_dict = {(u, v, f"edge_bridge_{i}"): bp for i, bp in enumerate(bridge_paths)}
+        shown_pairs = {
+            frozenset((str(raw_by_cy_id.get(el["data"]["source"])), str(raw_by_cy_id.get(el["data"]["target"]))))
+            for el in elements
+            if "source" in el.get("data", {})
+        }
+        new_elements, new_nodes = build_path_elements(G, path_dict, shown_ids, shown_pairs)
+        new_edges_count = sum(1 for el in new_elements if "source" in el.get("data", {}))
+
+        if new_elements:
+            history = ((history or []) + [{
+                "label": f"{name(u)} — {name(v)} bridges",
+                "nodes": [el["data"]["id"] for el in new_elements if "source" not in el["data"]],
+                "edges": [el["data"]["id"] for el in new_elements if "source" in el["data"]],
+            }])[-MAX_EXPAND_HISTORY:]
+
+        all_elements = elements + new_elements
+        for el in new_elements:
+            d = el.get("data", {})
+            if "raw_node_id" in d and "id" in d:
+                shown_ids[str(d["raw_node_id"])] = d["id"]
+
+        n_nodes = sum(1 for el in all_elements if "source" not in el.get("data", {}))
+        layout = get_layout_config(layout_name or "fcose", repulsion, node_count=n_nodes)
+        if layout.get("name") != "preset" and new_elements:
+            layout = {**layout, "randomize": False, "animate": True, "_run": time.time()}
+        else:
+            layout = no_update
+
+        highlight_paths, pills_div = _build_highlight_paths_and_pills(
+            G, bridge_paths, all_elements, shown_ids
+        )
+        status_text = (
+            f"✓ Uncovered {len(bridge_paths)} bridge path(s) between {name(u)} and {name(v)} "
+            f"(+{len(new_nodes)} new node(s), +{new_edges_count} new edge(s)):"
+        )
+        status_children = [html.Div(status_text)]
+        if pills_div is not None:
+            status_children.append(pills_div)
+        return all_elements, layout, status_children, history, highlight_paths

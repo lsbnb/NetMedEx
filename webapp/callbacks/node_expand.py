@@ -88,9 +88,10 @@ def callbacks(app):
         Output("expand-node-history", "data"),
         Input("expand-node-btn", "n_clicks"),
         Input("expand-node-undo-btn", "n_clicks"),
-        # Same undo from the Connect panel: Node Info (and its Undo) hides as
-        # soon as the view changes and the selection is lost.
+        # Same undo from the Connect or Edge Bridge panel: Node Info (and its Undo)
+        # hides as soon as the view changes and the selection is lost.
         Input("connect-undo-btn", "n_clicks"),
+        Input("edge-bridge-undo-btn", "n_clicks"),
         State("cy", "tapNode"),
         State("cy", "elements"),
         State("current-session-path", "data"),
@@ -100,13 +101,13 @@ def callbacks(app):
         State("expand-node-history", "data"),
         prevent_initial_call=True,
     )
-    def expand_node(_expand, _undo, _connect_undo, tap_node, elements, session_data, count, node_types,
+    def expand_node(_expand, _undo, _connect_undo, _edge_undo, tap_node, elements, session_data, count, node_types,
                     multi_pmid, history):
         elements = elements or []
         history = history or []
         trigger = callback_context.triggered[0]["prop_id"].split(".")[0]
 
-        if trigger in ("expand-node-undo-btn", "connect-undo-btn"):
+        if trigger in ("expand-node-undo-btn", "connect-undo-btn", "edge-bridge-undo-btn"):
             if not history:
                 return no_update, "Nothing to undo.", no_update
             last = history[-1]

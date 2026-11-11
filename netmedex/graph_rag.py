@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 from collections import Counter
 from itertools import islice
@@ -445,6 +446,22 @@ class GraphRetriever:
                         None,
                     )
                 if replacement_index is None:
+                    # When all strict_limit slots are filled by Tier-A 1-hop edges
+                    # (common when queried entities are directly connected hubs),
+                    # allow replacing the lowest-ranked non-endpoint-spanning 1-hop
+                    # edge so claim-safe 2-hop intermediate bridges are not crowded out.
+                    replacement_index = next(
+                        (
+                            index
+                            for index in range(len(selected) - 1, -1, -1)
+                            if len(selected[index].get("node_ids", [])) == 2
+                            and not selected[index]
+                            .get("anchor_features", {})
+                            .get("path_spans_multiple_anchor_types")
+                        ),
+                        None,
+                    )
+                if replacement_index is None:
                     break
                 selected[replacement_index] = candidate
                 diversity_ids.add(id(candidate))
@@ -548,6 +565,11 @@ class GraphRetriever:
             edge_supports.append(support)
 
         gate = self._classify_path_gate(path, edge_supports, path_record["anchor_features"])
+        if os.getenv("NETMEDEX_DISABLE_PATH_GATE", "").strip().lower() in {"1", "true", "yes"}:
+            # Ablation only: keep every candidate path, as before the evidence
+            # gate existed (the v1.4 benchmark ran without it).
+            gate = {**gate, "gate_tier": "A", "claim_safe": True, "retrieval_safe": True,
+                    "gate_reasons": [*gate.get("gate_reasons", []), "gate_disabled"]}
         return {
             "path": stable_ids,
             "node_ids": list(path),
@@ -977,9 +999,24 @@ class GraphRetriever:
                 normalized_phrase = self._normalize_anchor_text(phrase)
                 padded_phrase = f" {normalized_phrase} "
                 phrase_tokens = set(normalized_phrase.split())
-                exact_matches: list[tuple[int, str]] = []
+                exact_matches: list[tuple[int, int, str, bool]] = []  # start, end, id, specific
                 token_matches: list[tuple[int, str]] = []
+
+                def is_specific(value: str, normalized: str) -> bool:
+                    """A named entity rather than a generic word: mixed case or a
+                    digit as written in the question (mTOR, AMPK, IL-6), or
+                    several words (hepatitis B). "signaling", "cancer" and
+                    "infection" are not."""
+                    if len(normalized.split()) >= 2 or any(ch.isdigit() for ch in normalized):
+                        return True
+                    # The endpoint phrase is already lower-cased; look at the question.
+                    found = re.search(rf"(?<!\w){re.escape(value)}(?!\w)", query or "", re.IGNORECASE)
+                    surface = found.group(0) if found else ""
+                    return any(ch.isupper() for ch in surface)
+
                 for candidate_id, candidate_data in self.graph.nodes(data=True):
+                    if candidate_id in mechanism_ids or candidate_id in contextual_ids:
+                        continue  # bridges and "in cancer cells" are never endpoints
                     values = {
                         str(candidate_data.get("name", "")),
                         *map(str, candidate_data.get("aliases", set()) or set()),
@@ -988,8 +1025,10 @@ class GraphRetriever:
                         normalized = self._normalize_anchor_text(value)
                         if not normalized:
                             continue
-                        if f" {normalized} " in padded_phrase:
-                            exact_matches.append((len(normalized), candidate_id))
+                        start = padded_phrase.find(f" {normalized} ")
+                        if start >= 0:
+                            exact_matches.append((start, start + len(normalized), candidate_id,
+                                                  is_specific(value, normalized)))
                         candidate_tokens = set(normalized.split())
                         sufficiently_specific = len(candidate_tokens) >= 2 or (
                             len(candidate_tokens) == 1
@@ -997,26 +1036,35 @@ class GraphRetriever:
                         )
                         if sufficiently_specific and candidate_tokens <= phrase_tokens:
                             token_matches.append((len(candidate_tokens), candidate_id))
-                selected = set()
+
+                # Prefer named entities over generic words. Keeping only the
+                # single longest match (the previous rule) dropped separate named
+                # entities: in "AMPK-mediated inhibition of mTOR signaling in
+                # cancer cells" the 9-letter "signaling" beat "mTOR", so
+                # metformin -> mTOR paths failed endpoint alignment and were
+                # discarded. A match covered by a longer one ("carcinoma" inside
+                # "hepatocellular carcinoma") is still dropped.
+                uncovered = [
+                    (start, end, candidate_id, specific)
+                    for start, end, candidate_id, specific in exact_matches
+                    if not any(
+                        o_start <= start and end <= o_end and (o_end - o_start) > (end - start)
+                        for o_start, o_end, _other, _spec in exact_matches
+                    )
+                ]
+                most_tokens = max((count for count, _c in token_matches), default=0)
+                top_token_ids = {c for count, c in token_matches if count == most_tokens}
+                specific_ids = {c for _s, _e, c, spec in uncovered if spec}
+                if most_tokens >= 2:
+                    specific_ids |= top_token_ids
+                if specific_ids:
+                    return specific_ids
+                # Only generic words: keep the longest, as before ("apoptosis").
+                selected = set(top_token_ids)
                 if exact_matches:
-                    longest = max(length for length, _candidate_id in exact_matches)
-                    selected.update(
-                        candidate_id
-                        for length, candidate_id in exact_matches
-                        if length == longest
-                    )
-                if token_matches:
-                    most_tokens = max(count for count, _candidate_id in token_matches)
-                    selected.update(
-                        candidate_id
-                        for count, candidate_id in token_matches
-                        if count == most_tokens
-                    )
-                return {
-                    candidate_id
-                    for candidate_id in selected
-                    if candidate_id not in mechanism_ids
-                }
+                    longest = max(end - start for start, end, _c, _s in exact_matches)
+                    selected.update(c for start, end, c, _s in exact_matches if end - start == longest)
+                return selected
 
             phrase_source_ids = phrase_matches(source_phrase) - mechanism_ids
             phrase_target_ids = phrase_matches(target_phrase) - mechanism_ids
@@ -1115,7 +1163,9 @@ class GraphRetriever:
                 bridge in anchors["mechanism_ids"] or bridge in anchors["semantic_ids"]
                 for bridge in bridges
             )
-            if not bridge_matches and anchors["mechanism_requested"]:
+            if not bridge_matches and (
+                anchors["mechanism_requested"] or (start_matches and end_matches and len(path) == 3)
+            ):
                 supports = [
                     self._select_edge_support(
                         self.graph.edges[path[i], path[i + 1]],
@@ -1123,7 +1173,19 @@ class GraphRetriever:
                     )
                     for i in range(len(path) - 1)
                 ]
-                bridge_matches = any(support["directional"] for support in supports)
+                if anchors["mechanism_requested"]:
+                    bridge_matches = any(support["directional"] for support in supports)
+                else:
+                    # Closed 2-hop triad (A -> B -> C) where both A and C are query-matched
+                    # endpoints (even if A and C also share a direct 1-hop edge): recognize B
+                    # as a plausible intermediate mechanism when both legs have complete Tier-A
+                    # evidence, at least one leg is directional, and B is not a Species node.
+                    mid_node = self.graph.nodes.get(bridges[0], {})
+                    bridge_matches = (
+                        str(mid_node.get("type", "")).lower() != "species"
+                        and all(support["support_tier"] == "A" for support in supports)
+                        and any(support["directional"] for support in supports)
+                    )
 
         spans_multiple = (start_matches and end_matches) or (
             bridge_matches and (start_matches or end_matches)

@@ -139,6 +139,19 @@ def get_layout_config(layout_name, node_repulsion=45000, node_count=0, has_compo
             "animate": False,
             "nodeDimensionsIncludeLabels": True,
         }
+    if layout_name == "hierarchical":
+        spacing = 0.8 if node_count > 200 else 1.25
+        return {
+            "name": "breadthfirst",
+            "fit": True,
+            "padding": 60,
+            "directed": True,
+            "circle": False,
+            "avoidOverlap": True,
+            "spacingFactor": spacing,
+            "animate": False,
+            "nodeDimensionsIncludeLabels": True,
+        }
     if layout_name == "breadthfirst":
         spacing = 0.6 if node_count > 200 else 1.0
         return {
@@ -642,8 +655,17 @@ def callbacks(app):
         Input("twohop-highlight-paths", "data"),
         Input("graph-visible-edge-types", "value"),
         Input("edge-label-toggle", "value"),
+        Input("search-bridge-mode-toggle", "value"),
+        Input("isolate-subnetwork-toggle", "value"),
         State("cy", "stylesheet"),
         prevent_initial_call=False,
+    )
+
+    clientside_callback(
+        ClientsideFunction(namespace="clientside", function_name="evidence_filter_status"),
+        Output("confidence-threshold-status", "children"),
+        Input("confidence-threshold", "value"),
+        Input("cy", "elements"),
     )
 
     clientside_callback(
