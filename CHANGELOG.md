@@ -86,6 +86,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed & Hardened
 
+- **Some network arrows pointed the wrong way, and unrelated chemicals were merged into one node** (`netmedex/normalization.py`, `netmedex/edge_direction.py`).
+  - **Cause, part 1 (merge):** knowledge-graph normalization merges nodes that share a MeSH ID. It treated PubTator's "-" (no identifier) as an ID, so every unidentified Chemical of a search became one node. On the Resveratrol / Alzheimer's graph this was "3',5'-cyclic adenosine monophosphate", made from bilosome, Se nanoparticles, liraglutide, cashew nut shell liquid and others: 13 articles and 33 edges.
+  - **Cause, part 2 (direction):** the merge kept each edge's `source_id` pointing at the absorbed node. Both the network drawing and Chat's graph context then read such edges backwards. For example, "Se nanoparticles ameliorates neuroinflammation" was drawn as neuroinflammation → the merged node. 30 of 555 edges were affected on that graph and 41–52 on other semantic graphs.
+  - **Fixed:** "-" no longer counts as an identifier, and merges move `source_id` and mechanism-event endpoints to the kept node.
+  - **Graphs saved before the fix:** the source is recovered from the absorbed node's type or name (28 of the 30 edges on the example graph). An edge whose source cannot be recovered is drawn without an arrow instead of a wrong one. Rebuild these graphs to split the wrongly merged node.
 - **Chat replies came back in English to questions in Chinese** (`netmedex/chat.py`). The reply language was detected correctly, but the model often translated only the section headings and copied English prose from the abstracts. In the saved chats, 15 of 37 replies in Chinese sessions were mostly English.
   - **Prompt:** the Layer 1 / Layer 3 labels (Evidence Source, Key Finding, Direct Quote, Causal Path) now have translations, and the prompt states that the findings themselves must be in the question's language.
   - **Check after every reply:** a reply with two or more prose lines in another language is rewritten into the question's language by one extra LLM call. This covers CJK, English, and Spanish / French / German / Portuguese / Italian / Dutch.

@@ -10,6 +10,7 @@ import networkx as nx
 
 from netmedex.claim_verifier import relation_supported_by_text
 from netmedex.community import CommunityDetector, GraphCommunity
+from netmedex.edge_direction import edge_source_node
 from netmedex.graph_schema import graph_schema_status
 from netmedex.relation_types import is_directional_relation, relation_polarity
 from netmedex.utils import generate_stable_id
@@ -1251,9 +1252,8 @@ class GraphRetriever:
         for index, support in enumerate(edge_supports):
             if not support["directional"]:
                 continue
-            edge_data = self.graph.edges[path[index], path[index + 1]]
-            source_id = edge_data.get("source_id")
-            if source_id is not None and str(source_id) != str(path[index]):
+            source = edge_source_node(self.graph, path[index], path[index + 1])
+            if source is not None and str(source) != str(path[index]):
                 reasons.append(f"direction_contradicted_hop_{index + 1}")
                 if len(path) > 2:
                     multi_hop_direction_contradicted = True
@@ -1634,8 +1634,8 @@ class GraphRetriever:
                     continue
                 direction_ok = all(
                     not support["directional"]
-                    or self.graph.edges[path[index], path[index + 1]].get("source_id") is None
-                    or str(self.graph.edges[path[index], path[index + 1]].get("source_id"))
+                    or edge_source_node(self.graph, path[index], path[index + 1]) is None
+                    or str(edge_source_node(self.graph, path[index], path[index + 1]))
                     == str(path[index])
                     for index, support in enumerate(supports)
                 )
@@ -1693,8 +1693,8 @@ class GraphRetriever:
             # state some hops backwards (e.g. "BCR-ABL activates imatinib") purely
             # because the query anchored on the target node -- state it in its
             # recorded direction instead.
-            source_id = edge_data.get("source_id")
-            if support["directional"] and source_id is not None and str(source_id) != str(u):
+            source = edge_source_node(self.graph, u, v, edge_data)
+            if support["directional"] and source is not None and str(source) != str(u):
                 u_name, v_name = v_name, u_name
             directionality = "[DIRECTIONAL]" if support["directional"] else "[SYMMETRIC]"
             pmid = (

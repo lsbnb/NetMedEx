@@ -268,3 +268,5 @@ tests/*
 !tests/test_entity_coverage.py
 !tests/test_question_focus.py
 !tests/test_reply_language.py
+!tests/test_chat_path_show.py
+!tests/test_edge_direction.py

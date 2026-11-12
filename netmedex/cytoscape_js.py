@@ -12,6 +12,7 @@ from typing import Literal
 import networkx as nx
 
 from netmedex.cytoscape_html_template import HTML_TEMPLATE
+from netmedex.edge_direction import edge_source_node
 from netmedex.relation_types import (
     get_relation_display_name,
     is_directional_relation,
@@ -320,11 +321,14 @@ def create_cytoscape_edge(edge, G, with_id=True):
     source_raw_id = str(node_id_1)
     target_raw_id = str(node_id_2)
 
-    if "source_id" in edge_attr:
-        if edge_attr["source_id"] != node_id_1:
-            source_id, target_id = target_id, source_id
-            source_name, target_name = target_name, source_name
-            source_raw_id, target_raw_id = target_raw_id, source_raw_id
+    direction_known = True
+    source_node = edge_source_node(G, node_id_1, node_id_2, edge_attr)
+    if source_node is None and edge_attr.get("source_id") is not None:
+        direction_known = False
+    if source_node == node_id_2:
+        source_id, target_id = target_id, source_id
+        source_name, target_name = target_name, source_name
+        source_raw_id, target_raw_id = target_raw_id, source_raw_id
 
     relations = _convert_sets_to_lists(edge_attr.get("relations", {}))
 
@@ -363,7 +367,7 @@ def create_cytoscape_edge(edge, G, with_id=True):
         "mechanism_events": edge_attr.get("mechanism_events", None),
     }
 
-    if is_directional:
+    if is_directional and direction_known:
         edge_data["is_directional"] = True
 
     edge_info = {"data": edge_data}
