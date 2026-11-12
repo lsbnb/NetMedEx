@@ -224,7 +224,8 @@ def build_path_elements(G, paths: dict, shown_ids: dict, shown_pairs: set):
     return elements, new_nodes
 
 
-def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: list[dict], shown_ids: dict):
+def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: list[dict], shown_ids: dict,
+                                    all_active: bool = True):
     """Build structured ``twohop-highlight-paths`` payloads and clickable ``.path-focus-btn`` pills."""
     cy_id_for = lambda n: (  # noqa: E731
         shown_ids.get(n) or shown_ids.get(str(n)) or generate_stable_id(f"node_{n}")
@@ -257,6 +258,9 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
             "names": names,
             "edge_ids": edge_ids,
             "hop_count": len(bp) - 1,
+            # Graph ids: a pill whose nodes are not on the canvas asks the server
+            # to add them (chat_path_show.py) instead of highlighting nothing.
+            "raw": [str(n) for n in bp],
         })
 
     pills = []
@@ -267,10 +271,11 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
                     html.I(className="bi bi-stars me-1 text-warning"),
                     f"All ({len(highlight_paths)}) Paths",
                 ],
-                className="btn btn-warning btn-sm me-1 mb-1 px-2 py-0 path-focus-btn rounded-pill border shadow-sm active",
+                className="btn btn-warning btn-sm me-1 mb-1 px-2 py-0 path-focus-btn rounded-pill border shadow-sm"
+                + (" active" if all_active else ""),
                 title="Highlight all discovered paths on canvas",
                 **{
-                    "aria-pressed": "true",
+                    "aria-pressed": "true" if all_active else "false",
                     "data-path-json": json.dumps(highlight_paths),
                 },
             )
@@ -292,6 +297,12 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
             )
         )
     return highlight_paths, html.Div(pills, className="d-flex flex-wrap mt-1") if pills else None
+
+
+def _for_edge(children, edge: dict):
+    """Bridge results tagged with the edge they were found for, so they are
+    cleared when another edge is selected (they used to stay on screen)."""
+    return html.Div(children, **{"data-bridge-edge": str((edge or {}).get("id", ""))})
 
 
 def callbacks(app):
@@ -467,6 +478,22 @@ def callbacks(app):
         search_query = ", ".join(name(s) for s in sources)
         return all_elements, layout, status_children, history, search_query, highlight_paths
 
+    app.clientside_callback(
+        """
+        function(selected) {
+            const nu = window.dash_clientside.no_update;
+            const shown = document.querySelector("#edge-bridge-status [data-bridge-edge]");
+            if (!shown || !Array.isArray(selected) || !selected.length) return nu;
+            const id = String(selected[selected.length - 1].id || "");
+            if (!id || id === shown.getAttribute("data-bridge-edge")) return nu;
+            return "Another edge is selected; press Find Bridges (A–B–C) to search its bridges.";
+        }
+        """,
+        Output("edge-bridge-status", "children", allow_duplicate=True),
+        Input("cy", "selectedEdgeData"),
+        prevent_initial_call=True,
+    )
+
     @app.callback(
         Output("cy", "elements", allow_duplicate=True),
         Output("cy", "layout", allow_duplicate=True),
@@ -534,48 +561,28 @@ def callbacks(app):
             return (
                 no_update,
                 no_update,
-                f"⚠️ No intermediate bridge nodes found between {name(u)} and {name(v)} within {hops} hops.",
+                _for_edge(
+                    f"⚠️ No intermediate bridge nodes found between {name(u)} and {name(v)} within {hops} hops.",
+                    edge,
+                ),
                 no_update,
                 no_update,
             )
 
-        path_dict = {(u, v, f"edge_bridge_{i}"): bp for i, bp in enumerate(bridge_paths)}
-        shown_pairs = {
-            frozenset((str(raw_by_cy_id.get(el["data"]["source"])), str(raw_by_cy_id.get(el["data"]["target"]))))
-            for el in elements
-            if "source" in el.get("data", {})
-        }
-        new_elements, new_nodes = build_path_elements(G, path_dict, shown_ids, shown_pairs)
-        new_edges_count = sum(1 for el in new_elements if "source" in el.get("data", {}))
-
-        if new_elements:
-            history = ((history or []) + [{
-                "label": f"{name(u)} — {name(v)} bridges",
-                "nodes": [el["data"]["id"] for el in new_elements if "source" not in el["data"]],
-                "edges": [el["data"]["id"] for el in new_elements if "source" in el["data"]],
-            }])[-MAX_EXPAND_HISTORY:]
-
-        all_elements = elements + new_elements
-        for el in new_elements:
-            d = el.get("data", {})
-            if "raw_node_id" in d and "id" in d:
-                shown_ids[str(d["raw_node_id"])] = d["id"]
-
-        n_nodes = sum(1 for el in all_elements if "source" not in el.get("data", {}))
-        layout = get_layout_config(layout_name or "fcose", repulsion, node_count=n_nodes)
-        if layout.get("name") != "preset" and new_elements:
-            layout = {**layout, "randomize": False, "animate": True, "_run": time.time()}
-        else:
-            layout = no_update
-
+        # Nothing is added and nothing is re-laid out here: adding every path's
+        # nodes and re-running the force layout moved the whole network on each
+        # search. A path is added next to its neighbours when its pill is clicked.
         highlight_paths, pills_div = _build_highlight_paths_and_pills(
-            G, bridge_paths, all_elements, shown_ids
+            G, bridge_paths, elements, shown_ids, all_active=False
         )
+        missing = {n for bp in bridge_paths for n in bp if str(n) not in shown_ids}
+        on_canvas = [p for p in highlight_paths if all(r in shown_ids for r in p["raw"])]
         status_text = (
-            f"✓ Uncovered {len(bridge_paths)} bridge path(s) between {name(u)} and {name(v)} "
-            f"(+{len(new_nodes)} new node(s), +{new_edges_count} new edge(s)):"
+            f"✓ Found {len(bridge_paths)} bridge path(s) between {name(u)} and {name(v)}"
+            + (f"; {len(missing)} node(s) are not on the canvas yet" if missing else "")
+            + ". Click a path to add it to the graph and highlight it:"
         )
         status_children = [html.Div(status_text)]
         if pills_div is not None:
             status_children.append(pills_div)
-        return all_elements, layout, status_children, history, highlight_paths
+        return no_update, no_update, _for_edge(status_children, edge), no_update, (on_canvas or no_update)

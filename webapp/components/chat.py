@@ -664,6 +664,34 @@ chat_modal = html.Div(
             },
             className="floating-chat-body p-3",
         ),
+        # Asked once per network before the first question: answer from the
+        # network on screen, or ask something else (clientside_scripts_v10.js).
+        html.Div(
+            [
+                html.Div(id="chat-start-choice-text", className="chat-start-choice-text"),
+                html.Div(
+                    [
+                        dbc.Button(
+                            [html.I(className="bi bi-diagram-3 me-1"), html.Span(id="chat-start-analyze-label")],
+                            id="chat-start-analyze",
+                            size="sm",
+                            color="primary",
+                            className="me-2",
+                        ),
+                        dbc.Button(
+                            [html.I(className="bi bi-chat-text me-1"), html.Span(id="chat-start-other-label")],
+                            id="chat-start-other",
+                            size="sm",
+                            color="secondary",
+                            outline=True,
+                        ),
+                    ],
+                    className="d-flex flex-wrap gap-1",
+                ),
+            ],
+            id="chat-start-choice",
+            className="chat-start-choice",
+        ),
         # Window Footer
         html.Div(
             dbc.Row(
@@ -718,6 +746,14 @@ chat_panel = html.Div(
         scope_section,
         html.Div(id="chat-status", className="chat-status small"),
         chat_toolbar,
+        # Shown instead of the conversation while it is open beside the network.
+        html.Div(
+            [
+                html.I(className="bi bi-layout-sidebar-reverse me-2"),
+                "The conversation is open on the right of the network. / 對話顯示在網絡圖右側。",
+            ],
+            className="chat-strip-hint",
+        ),
         html.Div(id="chat-context-banner", className="chat-context-banner", style=display.none),
         chat_messages,
         chat_input,

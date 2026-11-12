@@ -257,14 +257,18 @@ window.dash_clientside.clientside = {
       const node_2 = tap_edge.target_name || "Unknown"
       const relation = tap_edge.relation_display || "interacts with"
 
-      let edge_type
-      if (tap_edge.edge_type === "node") {
-        edge_type = "Node"
-      } else if (tap_edge.edge_type === "community") {
-        edge_type = "Community"
+      // Semantic edges had no label here and showed "undefined 1: ...".
+      // A directed relation names its source and target.
+      let label1, label2
+      if (tap_edge.edge_type === "community") {
+        label1 = "Community 1"; label2 = "Community 2"
+      } else if (tap_edge.is_directional) {
+        label1 = "Source"; label2 = "Target"
+      } else {
+        label1 = "Node 1"; label2 = "Node 2"
       }
-      elements.push({ props: { children: `${edge_type} 1: ${node_1}` }, type: "P", namespace: "dash_html_components" })
-      elements.push({ props: { children: `${edge_type} 2: ${node_2}` }, type: "P", namespace: "dash_html_components" })
+      elements.push({ props: { children: `${label1}: ${node_1}` }, type: "P", namespace: "dash_html_components" })
+      elements.push({ props: { children: `${label2}: ${node_2}` }, type: "P", namespace: "dash_html_components" })
       elements.push({ props: { children: `Relation: ${relation}` }, type: "P", namespace: "dash_html_components" })
 
       // Evidence strength (netmedex/edge_evidence.py): score + rank within this graph
@@ -1829,6 +1833,18 @@ document.addEventListener("click", function (event) {
   );
   if (validPaths.length === 0) return;
 
+  // Find Bridges pills carry graph ids: a path with nodes not on the canvas is
+  // added next to its neighbours (no re-layout) and then highlighted.
+  const rawPaths = validPaths.filter((p) => Array.isArray(p.raw)).map((p) => p.raw.map(String));
+  const cyNow = netmedexChatGraph();
+  if (rawPaths.length && cyNow && typeof window.netmedexRequestPath === "function") {
+    const present = new Set(cyNow.nodes().map((n) => String(n.data("raw_node_id"))));
+    if (rawPaths.some((p) => p.some((r) => !present.has(r)))) {
+      window.netmedexRequestPath({ raw_paths: rawPaths }, button);
+      return;
+    }
+  }
+
   // Remembered so the pills rebuilt by apply_graph_visual_filters (which runs
   // again as soon as twohop-highlight-paths changes) keep this one active.
   window._netmedexActivePathJson = button.dataset.pathJson;
@@ -2630,6 +2646,61 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     watchDialog();
   }
 
+  // Chat opens beside the network by default on wide screens, without
+  // pressing Pop out, once a network is on the canvas. "Dock to sidebar" turns
+  // this off (remembered); Pop out turns it back on. Closing the window (X)
+  // only stops it for this page load.
+  const AUTO_KEY = "netmedex.chatAutoOpen";
+  const AUTO_MIN_WIDTH = 1400;
+  let closedThisLoad = false;
+  let lastAutoClick = 0;
+  function autoOpenAllowed() {
+    try {
+      return localStorage.getItem(AUTO_KEY) !== "off";
+    } catch (err) {
+      return true;
+    }
+  }
+  function setAutoOpen(on) {
+    try {
+      localStorage.setItem(AUTO_KEY, on ? "on" : "off");
+    } catch (err) {
+      /* private mode: lasts until reload */
+    }
+  }
+  function isOpen(dialog) {
+    return dialog && dialog.style.display && dialog.style.display !== "none";
+  }
+  function syncOpenClass() {
+    const dialog = getModalDialog();
+    document.body.classList.toggle(
+      "chat-strip-open",
+      Boolean(isOpen(dialog) && dialog.classList.contains("is-strip"))
+    );
+  }
+  setInterval(function () {
+    syncOpenClass();
+    const dialog = getModalDialog();
+    const btn = document.getElementById("expand-chat-btn");
+    if (!dialog || !btn || isOpen(dialog) || closedThisLoad || !autoOpenAllowed()) return;
+    if (window.innerWidth < AUTO_MIN_WIDTH) return;
+    const cy = typeof netmedexChatGraph === "function" ? netmedexChatGraph() : null;
+    if (!cy || cy.nodes().length === 0) return;
+    // Pop out toggles; a second click before the first one is answered closed it.
+    if (Date.now() - lastAutoClick < 8000) return;
+    lastAutoClick = Date.now();
+    btn.click();
+  }, 1500);
+  document.addEventListener("click", function (e) {
+    if (e.target.closest("#close-modal-btn")) closedThisLoad = true;
+    if (e.target.closest("#floating-chat-dock-btn")) setAutoOpen(false);
+    if (e.target.closest("#expand-chat-btn") && e.isTrusted) {
+      setAutoOpen(true);
+      closedThisLoad = false;
+    }
+    setTimeout(syncOpenClass, 300);
+  });
+
   // Minimize, Maximize & Popout Actions
   document.addEventListener("click", function (e) {
     const layoutBtn = e.target.closest("#floating-chat-layout-btn");
@@ -3293,27 +3364,34 @@ document.addEventListener("click", function(e) {
     }
     let names;
     try { names = JSON.parse(line.dataset.pathNames || "[]"); } catch (err) { return; }
+    if (names.length) requestPath({ names: names }, line);
+  });
+
+  // Ask the server to add a path's missing nodes next to it and highlight it.
+  // Used by reply lines (names) and by Find Bridges pills (graph ids).
+  function requestPath(payload, anchor) {
     const dash = window.dash_clientside;
     const cy = netmedexChatGraph();
-    if (!names.length || !dash || typeof dash.set_props !== "function" || !cy) return;
+    if (!dash || typeof dash.set_props !== "function" || !cy) return false;
     const positions = {};
     cy.nodes().forEach(function (n) {
       const raw = n.data("raw_node_id");
       if (raw != null && !n.isParent()) positions[String(raw)] = n.position();
     });
     const ext = cy.extent();
-    pending = { nonce: Date.now(), line: line };
-    document.querySelectorAll(".chat-path-line.active").forEach((l) => l.classList.remove("active"));
-    line.classList.add("pending");
+    pending = { nonce: Date.now(), line: anchor };
+    document.querySelectorAll(".chat-path-line.active, .path-focus-btn.active").forEach((l) => l.classList.remove("active"));
+    anchor.classList.add("pending");
     dash.set_props("chat-path-request", {
-      data: {
-        names: names,
+      data: Object.assign({}, payload, {
         nonce: pending.nonce,
         positions: positions,
         center: { x: (ext.x1 + ext.x2) / 2, y: (ext.y1 + ext.y2) / 2 },
-      },
+      }),
     });
-  });
+    return true;
+  }
+  window.netmedexRequestPath = requestPath;
 
   // The server's answer: mark the line, zoom to the path, say what was done.
   window.dash_clientside = window.dash_clientside || {};
@@ -3374,4 +3452,96 @@ document.addEventListener("click", function(e) {
   // 443 without a later publish), so the view is also checked every 1.5 s;
   // publish() only sends when something changed.
   setInterval(publish, 1500);
+})();
+
+
+// Before the first question about a network, the chat window asks whether to
+// answer from the network on screen (and its PubMed abstracts) or to take
+// another question. Nothing is analysed until the user chooses.
+(function netmedexChatStartChoice() {
+  const TEXT = {
+    "Traditional Chinese": {
+      ask: (n, e, f) => `要用目前畫面上的網絡（${n} 個節點、${e} 條邊${f ? `，其中標示 ${f} 個` : ""}）及相關的 PubMed 摘要來回答嗎？`,
+      analyze: "分析目前的網絡", other: "我要問別的問題",
+      question: "請根據目前畫面上的網絡及相關的 PubMed 摘要，討論主要的發現與機制。",
+    },
+    Japanese: {
+      ask: (n, e, f) => `現在表示中のネットワーク（ノード ${n}、エッジ ${e}${f ? `、うち強調 ${f}` : ""}）と関連する PubMed 抄録に基づいて回答しますか？`,
+      analyze: "このネットワークを分析", other: "別の質問をする",
+      question: "現在表示中のネットワークと関連する PubMed 抄録に基づいて、主な知見とメカニズムを考察してください。",
+    },
+    Korean: {
+      ask: (n, e, f) => `현재 화면의 네트워크(노드 ${n}개, 엣지 ${e}개${f ? `, 강조 ${f}개` : ""})와 관련 PubMed 초록을 바탕으로 답변할까요?`,
+      analyze: "현재 네트워크 분석", other: "다른 질문하기",
+      question: "현재 화면의 네트워크와 관련 PubMed 초록을 바탕으로 주요 발견과 기전을 논의해 주세요.",
+    },
+    English: {
+      ask: (n, e, f) => `Answer from the network on screen (${n} nodes, ${e} edges${f ? `, ${f} highlighted` : ""}) and its PubMed abstracts?`,
+      analyze: "Analyze this network", other: "Ask something else",
+      question: "Discuss the main findings and mechanisms in the network on screen, using its PubMed abstracts.",
+    },
+  };
+  function language() {
+    const q = (document.getElementById("data-input") || {}).value || "";
+    if (/[\u3040-\u30ff]/.test(q)) return "Japanese";
+    if (/[\uac00-\ud7af]/.test(q)) return "Korean";
+    if (/[\u3400-\u9fff]/.test(q)) return "Traditional Chinese";
+    return "English";
+  }
+  const handled = new Set();  // networks the user already answered for
+  function networkKey(cy) {
+    return cy.nodes().length + ":" + cy.nodes().slice(0, 20).map((n) => n.id()).join(",");
+  }
+  function update() {
+    const card = document.getElementById("chat-start-choice");
+    const dialog = document.getElementById("chat-modal");
+    const cy = typeof netmedexChatGraph === "function" ? netmedexChatGraph() : null;
+    if (!card || !dialog) return;
+    const open = dialog.style.display && dialog.style.display !== "none";
+    const asked = document.querySelectorAll("#modal-chat-content .chat-message-user").length > 0;
+    const show = Boolean(open && cy && cy.nodes().length && !asked && !handled.has(networkKey(cy)));
+    card.classList.toggle("show", show);
+    if (!show) return;
+    const t = TEXT[language()];
+    const visible = cy.nodes().filter((n) => !n.isParent() && n.style("display") !== "none");
+    const edges = cy.edges().filter((e) => e.style("display") !== "none");
+    const focused = ((window._netmedexVisibleSubnetwork || {}).focused || []).length;
+    document.getElementById("chat-start-choice-text").textContent = t.ask(visible.length, edges.length, focused);
+    document.getElementById("chat-start-analyze-label").textContent = t.analyze;
+    document.getElementById("chat-start-other-label").textContent = t.other;
+  }
+  setInterval(update, 1000);
+
+  document.addEventListener("click", function (e) {
+    const analyze = e.target.closest("#chat-start-analyze");
+    const other = e.target.closest("#chat-start-other");
+    if (!analyze && !other) return;
+    const cy = netmedexChatGraph();
+    if (cy) handled.add(networkKey(cy));
+    document.getElementById("chat-start-choice").classList.remove("show");
+    if (other) {
+      const input = document.getElementById("modal-chat-input");
+      if (input) input.focus();
+      return;
+    }
+    // Make sure Chat has the current view before the question goes out.
+    if (typeof window.netmedexPublishVisibleSubnetwork === "function") window.netmedexPublishVisibleSubnetwork();
+    const dash = window.dash_clientside;
+    if (!dash || typeof dash.set_props !== "function") return;
+    setTimeout(function () {
+      dash.set_props("modal-chat-input", { value: TEXT[language()].question });
+      // Send is enabled only once the input has text (a server round trip).
+      let tries = 0;
+      const timer = setInterval(function () {
+        const send = document.getElementById("modal-chat-send-btn");
+        tries += 1;
+        if (send && !send.disabled) {
+          clearInterval(timer);
+          send.click();
+        } else if (tries > 40) {
+          clearInterval(timer);
+        }
+      }, 250);
+    }, 600);
+  });
 })();

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Chat opens beside the network by default** on screens 1400 px or wider, once a network is on the canvas; no Pop out needed. While it is open, the sidebar Chat tab keeps its scope and Analyze controls and shows a note instead of a second copy of the conversation.
+  - **Close (X)** stops it for this page load. **Dock to sidebar** turns it off (remembered in the browser), and Pop out turns it back on.
+  - Narrower screens keep Chat in the sidebar tab.
+- **Chat asks before answering from the network on screen.** Before the first question about a network, the chat window asks whether to answer from the network on screen (for example "27 nodes, 68 edges, 9 highlighted") and its PubMed abstracts.
+  - **Analyze this network** sends that request in the language of the search (Chinese, Japanese, Korean or English).
+  - **Ask something else** closes the card and focuses the input.
+  - Checked in the browser: the card appeared on auto-open, "Ask something else" focused the input, and "Analyze this network" answered from the 27 displayed nodes.
 - **Paths in chat replies are clickable and show on the network** (`webapp/callbacks/chat_path_show.py`). Any reply line that names a path — "**A** —[inhibits]→ **B**", "`A` —[rel]→ `B` —[rel]→ `C`", "A → B → C: [PMID]" — is underlined; clicking it highlights the path and zooms to it.
   - **Nodes not in the view are added:** the question focus shows a few dozen of several hundred nodes. Names are matched against the full network (name, aliases, "Sirtuin-1 (SIRT1)", plurals), and missing nodes are placed next to the path. Expand → Undo removes them.
   - **Unlinked names:** two named entities without a direct edge are joined through the network (up to 3 edges). Names not in the network are reported in a short message.
@@ -110,6 +117,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed & Hardened
 
+- **Find Bridges no longer rearranges the whole network.** It used to add every bridge path's nodes and re-run the force layout, so the network jumped on every search.
+  - It now only lists the paths. Clicking a path adds just that path's missing nodes next to its neighbours, without moving anything else, and highlights it; Undo removes them.
+  - The "All paths" pill adds them all the same way.
+  - Checked in the browser: Find Bridges moved 0 of 27 nodes, and clicking "sirtuin 1 → atg7 → autophagy" added atg7 with 0 existing nodes moved.
+- **Edge Info kept the bridge paths of the previous edge, and labelled semantic edges "undefined 1 / undefined 2"** (`webapp/callbacks/node_connect.py`, `clientside_scripts_v10.js`).
+  - Find Bridges results are now tagged with their edge. Selecting another edge replaces them with a prompt to search that edge; results stay while the same edge remains selected, including after the bridge nodes are added.
+  - Endpoint labels: a directed (semantic) relation shows Source / Target, other edges Node 1 / Node 2, and community edges Community 1 / 2.
+  - Checked in the browser: bridges of sirtuin 1 → autophagy were cleared on selecting cv → alzheimer's disease, and that edge's own 4 bridges appeared after Find Bridges.
 - **Semantic graphs lost most edges in the NPMI view** (`netmedex/graph.py`). The two-article minimum added to NPMI (a guard against chance co-mention) also zeroed relations the LLM extracted from a single article, which is most of a semantic graph: 604 of 740 edges on a 50-article Resveratrol / Alzheimer's graph. With NPMI's default 0.3 cutoff, 336 nodes / 740 edges became 57 / 85, and the question focus showed 12 nodes / 22 edges.
   - **Fixed:** semantic edges no longer need two articles; co-occurrence edges still do. Shrinkage still applies, so a one-article relation scores at most 0.5, below relations supported by more articles.
   - **Effect (recomputed from the saved graph's stored counts, not rebuilt):** 283 of the 740 edges pass 0.3.

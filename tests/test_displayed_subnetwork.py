@@ -37,7 +37,8 @@ VIEW = {"visible": ["resveratrol", "sirt1", "mir-134", "neuroinflammation", "not
 
 def test_deictic_questions_are_recognised():
     for q in ("請由此圖來討論一下結果", "圖中有哪些機制", "Discuss this network", "この図から説明して",
-              "What does the current subnetwork show?"):
+              "What does the current subnetwork show?",
+              "現在表示中のネットワークに基づいて考察してください", "현재 화면의 네트워크를 분석해 주세요"):
         assert _refers_to_displayed_graph(q), q
     for q in ("Resveratrol 如何調控 SIRT1？", "Which miRNAs regulate tau?"):
         assert not _refers_to_displayed_graph(q), q

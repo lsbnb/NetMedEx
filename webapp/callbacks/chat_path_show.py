@@ -323,9 +323,9 @@ def callbacks(app):
         prevent_initial_call=True,
     )
     def show_chat_path(request, elements, session_data, history):
-        if not request or not request.get("names"):
+        if not request or not (request.get("names") or request.get("raw_paths")):
             return no_update, no_update, no_update, no_update
-        names = [str(n) for n in request["names"]][:12]
+        names = [str(n) for n in request.get("names") or []][:12]
         nonce = request.get("nonce")
         try:
             G = load_graph_cached(resolve_session_savepath(session_data)["graph"])
@@ -338,9 +338,20 @@ def callbacks(app):
             for el in elements
             if "raw_node_id" in el.get("data", {})
         }
-        steps = resolve_steps(G, names, set(shown_ids))
-        missing = [nm for nm, st in zip(names, steps, strict=True) if not st]
-        chains = link_steps(G, steps)
+        if request.get("raw_paths"):
+            # Bridge paths from Find Bridges: exact graph paths, given by node id.
+            by_str = {str(n): n for n in G.nodes}
+            chains = [
+                [by_str[str(r)] for r in p if str(r) in by_str]
+                for p in request["raw_paths"][:10]
+            ]
+            chains = [c for c in chains if c]
+            steps = [[n] for c in chains for n in c]
+            missing = []
+        else:
+            steps = resolve_steps(G, names, set(shown_ids))
+            missing = [nm for nm, st in zip(names, steps, strict=True) if not st]
+            chains = link_steps(G, steps)
         nodes = list(dict.fromkeys(n for chain in chains for n in chain))
         if not nodes:
             return no_update, no_update, no_update, {

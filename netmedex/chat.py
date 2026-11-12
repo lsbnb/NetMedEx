@@ -40,7 +40,8 @@ _DISPLAYED_GRAPH = re.compile(
     r"(此|這|这|本|該|该|目前|當前|当前|上面|上方)(張|张|個|个|一)?(圖|图|網絡|网络|網路|子網絡|子网络|子網路|網絡圖|网络图)"
     r"|圖中|图中|網絡中|网络中|網路中|畫面|画面"
     r"|\b(this|the|current|displayed|shown|above)\s+(graph|network|figure|subnetwork|sub-network|map|view)\b"
-    r"|この(図|グラフ|ネットワーク)|図中|이\s*(그래프|네트워크|그림)",
+    r"|この(図|グラフ|ネットワーク)|図中|(表示中|現在|画面上)の(図|グラフ|ネットワーク)"
+    r"|이\s*(그래프|네트워크|그림)|(화면의|현재)\s*(그래프|네트워크)",
     re.IGNORECASE,
 )
 

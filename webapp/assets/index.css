@@ -1169,6 +1169,49 @@ a:hover {
     transition: none;
 }
 
+/* While the conversation is open beside the network, the sidebar Chat tab
+   keeps its scope / Analyze controls but not a second copy of the messages. */
+.chat-strip-hint {
+    display: none;
+}
+
+body.chat-strip-open .chat-strip-hint {
+    display: flex;
+    align-items: center;
+    margin: 12px 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--SIDEBAR-TEXT);
+    font-size: 0.9rem;
+}
+
+body.chat-strip-open #chat-messages,
+body.chat-strip-open #chat-panel-container .chat-input-area,
+body.chat-strip-open #expand-chat-btn {
+    display: none !important;
+}
+
+/* First-question choice in the chat window */
+.chat-start-choice {
+    display: none;
+    margin: 0 12px 8px;
+    padding: 10px 12px;
+    border: 1px solid #99d5cd;
+    border-radius: 10px;
+    background: #f0faf8;
+    font-size: 0.9rem;
+}
+
+.chat-start-choice.show {
+    display: block;
+}
+
+.chat-start-choice-text {
+    margin-bottom: 8px;
+    color: #134e4a;
+}
+
 /* Left-edge handle for resizing the strip (the native resize corner would sit
    at the window's right edge, where it cannot be dragged outwards). */
 .chat-strip-resizer {
