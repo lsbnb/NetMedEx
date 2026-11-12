@@ -581,14 +581,20 @@ class PubTatorGraphBuilder:
             co_pmids |= {p for p in data["relations"] if isinstance(p, str)}
             data["num_comention_articles"] = len(co_pmids)
             data["_comention_weight"] = weight_of(co_pmids)
+            # A semantic edge is a relation stated in the text, so one article is
+            # evidence; the two-article minimum is a guard against chance
+            # co-mention and zeroed 604 of 740 edges of a 50-article semantic
+            # graph (the NPMI view's 0.3 cutoff then showed 12 nodes). Shrinkage
+            # still keeps one-article relations at <= 0.5, below better-supported ones.
+            semantic = data.get("type") == "semantic"
             data["npmi"] = normalized_pointwise_mutual_information(
                 n_x=self.graph.nodes[u]["weighted_num_articles"],
                 n_y=self.graph.nodes[v]["weighted_num_articles"],
                 n_xy=data["_comention_weight"],
                 N=corpus_size,
-                n_threshold=2,
+                n_threshold=1 if semantic else 2,
                 support=len(co_pmids),
-                min_support=NPMI_MIN_SUPPORT,
+                min_support=1 if semantic else NPMI_MIN_SUPPORT,
                 shrinkage=NPMI_SHRINKAGE,
             )
 

@@ -85,3 +85,13 @@ def test_concept_merge_can_be_turned_off_and_full_merge_still_works():
     g = _build(merge_duplicates=True)
     assert len(_named(g, "osteoporosis")) == 1 and len(_named(g, "il6")) == 1
     assert g.graph["merge_duplicates"]["scope"] == "all"
+
+
+def test_drug_names_starting_with_mir_are_not_mirnas():
+    """mirtazapine was taken as a miRNA, so "microRNA" questions anchored on it."""
+    from netmedex.utils import is_mirna_node
+
+    for name in ("miR-21", "mir21", "microRNA-134", "hsa-mir-4295", "let-7b", "miRNA", "MIR155HG"):
+        assert is_mirna_node(name), name
+    for name in ("mirtazapine", "mirabegron", "mirror neurons", "miracle"):
+        assert not is_mirna_node(name), name

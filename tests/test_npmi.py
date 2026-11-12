@@ -148,3 +148,19 @@ def test_data_source_names_the_topic_nodes():
     g = _builder(_topic_docs(), QUESTION).build(weighting_method="npmi", community=False, with_layout=False)
     row = dict(provenance_rows(get_provenance(g.graph, g)))["NPMI topic nodes"]
     assert row.startswith("topic (91% of articles)")
+
+
+def test_one_article_semantic_relation_is_scored_but_co_mention_is_not():
+    """A relation stated in one article is evidence; a single co-mention is not.
+    Semantic graphs are mostly one-article relations, and the minimum zeroed
+    them (12 nodes left under the NPMI view's 0.3 cutoff)."""
+    docs = [["aa", "bb"]] + [["cc"]] * 9
+    co = _builder(docs).build(weighting_method="npmi", community=False, with_layout=False)
+    assert _edge(co, "aa", "bb")["npmi"] == 0
+
+    b = _builder(docs)
+    for _, _, d in b.graph.edges(data=True):
+        d["type"] = "semantic"
+    sem = b.build(weighting_method="npmi", community=False, with_layout=False)
+    score = _edge(sem, "aa", "bb")["npmi"]
+    assert 0.3 <= score <= 0.5  # passes the default cutoff, shrunk below 2-article relations

@@ -217,7 +217,12 @@ def is_mirna_node(name: str | None, aliases=None, node_type: str | None = None) 
         if not norm:
             continue
         clean = re.sub(r"^(?:hsa|mmu|rno|ptr|ggo|pon|mcc)-", "", norm)
-        if clean.startswith(("mir", "microrna", "let-", "mirna")):
+        # "mir" must be followed by a number, a hyphen or nothing: a bare prefix
+        # test made mirtazapine (and mirabegron, mirror ...) a miRNA, so a
+        # question about microRNA picked mirtazapine as a question entity.
+        if clean.startswith("let-") or re.match(
+            r"(?:microrna|mirna|mir)(?:s?$|[-_\s]?\d|-[a-z0-9])", clean
+        ):
             return True
         if re.search(r"\b(?:mir|microrna|let)-\d", norm):
             return True
