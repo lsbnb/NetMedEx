@@ -5,8 +5,11 @@ import networkx as nx
 from webapp.callbacks.chat_path_show import (
     _place,
     build_path_elements,
+    link_steps,
     path_nodes,
     resolve_names,
+    resolve_step,
+    resolve_steps,
 )
 
 
@@ -63,3 +66,39 @@ def test_added_nodes_sit_next_to_the_path_and_link_to_shown_nodes():
     edges_out = [e for e in els if "source" in e["data"]]
     assert [e["data"]["raw_node_id"] for e in nodes_out] == ["M1"]
     assert len(edges_out) == 2  # M1-G1 and M1-D1, both to shown nodes
+
+
+def test_translated_and_combined_steps_from_real_replies():
+    G = _graph()
+    _node = lambda n, name, t: G.add_node(n, name=name, type=t)  # noqa: E731
+    _node("G2", "STAT3", "Gene")
+    _node("G3", "interleukin-1beta", "Gene")
+    _node("D2", "alzheimer's disease", "Disease")
+    name = lambda ns: [G.nodes[n]["name"] for n in ns]  # noqa: E731
+    assert name(resolve_step(G, "白藜蘆醇", set())) == ["Resveratrol"]
+    assert name(resolve_step(G, "レスベラトロール–セレンナノ粒子", set())) == ["Resveratrol"]
+    assert name(resolve_step(G, "SIRT1上昇／miR-134低下", set())) == ["SIRT1", "miR-134"]
+    assert name(resolve_step(G, "STAT3／IL-1β", set())) == ["STAT3"]  # IL-1β: no alias here
+    assert name(resolve_step(G, "阿茲海默症病理", set())) == ["alzheimer's disease"]
+    assert resolve_step(G, "microRNA", set()) == []  # a category, not miR-134
+
+
+def test_one_step_to_several_entities_links_each_edge():
+    G = _graph()
+    chains = link_steps(G, [["C1"], ["G1", "G1m"]])
+    assert sorted(chains) == [["C1", "G1"], ["C1", "G1m"]]
+
+
+
+def test_generic_category_expands_to_members_linked_to_the_path():
+    """"microRNA" uses the same category mapping as chat retrieval and keeps the
+    miRNAs that connect to the neighbouring steps."""
+    G = _graph()
+    G.add_node("M2", name="miR-21", type="Gene")  # a miRNA not linked to the path
+    G.nodes["M1"]["pmids"] = {"1"}
+    G.nodes["M2"]["pmids"] = {"1", "2", "3"}
+    steps = resolve_steps(G, ["Neuroinflammation", "microRNA", "Resveratrol"], set())
+    assert steps[1] == ["M1"]  # miR-134 links to neuroinflammation; miR-21 does not
+    # Nothing linked: the most-cited members instead of nothing
+    lone = resolve_steps(G, ["microRNA", "osteoblasts"], set())
+    assert lone[0][0] == "M2"

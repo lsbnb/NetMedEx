@@ -484,6 +484,11 @@ def _rebuild_chat_session_from_graph(savepath, llm_client, topic: str | None = N
     signature = scope_signature(scope)
     index_signature = scope_signature({"scope": scope["scope"], "pmids": scope.get("pmids", [])})
     G = restrict_graph_to_scope(load_graph(savepath["graph"]), scope)
+    # A session restored after a reload may not know its search query; the
+    # graph remembers it (chat falls back to it when a question names no entity).
+    topic = topic or str(
+        G.graph.get("query") or (G.graph.get("build_provenance") or {}).get("user_query") or ""
+    ).strip() or None
     project = build_project_session(G, llm_client, topic)
     if project:
         session, rag_system = project

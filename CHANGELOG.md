@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Nodes not in the view are added:** the question focus shows a few dozen of several hundred nodes. Names are matched against the full network (name, aliases, "Sirtuin-1 (SIRT1)", plurals), and missing nodes are placed next to the path. Expand → Undo removes them.
   - **Unlinked names:** two named entities without a direct edge are joined through the network (up to 3 edges). Names not in the network are reported in a short message.
   - **Off again:** click the line again, or tap the canvas.
+  - **Names as written in replies:** models often translate entity names ("白藜蘆醇", "レスベラトロール") or put several in one step ("SIRT1上昇／miR-134低下", "STAT3／IL-1β"). These are now matched:
+    - a step can name several entities, and English names are found inside mixed text;
+    - a table of common Chinese / Japanese names is used;
+    - a partial name matches a whole word in a node name ("alzheimer" → "alzheimer's disease").
+    - On the user's Resveratrol / Alzheimer's session, path lines matched to the network went from 4 of 12 to 8 of 12; the other 4 name no single entity ("營養保健成分").
+  - **Generic categories:** "microRNA", "SNP" and "lncRNA" use the category mapping of chat retrieval and graph building, and expand to the members linked to the neighbouring path steps. For example, Resveratrol → microRNA → Neuroinflammation shows the miRNAs linked to either end, or the most-cited members when none is linked. Other group words (gene, protein, pathway, cytokine) have no category mapping and are not matched.
+  - **The chat prompt now asks the model to keep knowledge-graph node names untranslated in path and relation lines**, with an optional translation in parentheses, and to put one entity per path step.
+- **Questions that name no entity got an empty knowledge-graph context** (`netmedex/chat.py`). For example, "請由此圖來討論一下結果" made the reply say the graph had no nodes. Graph retrieval now falls back to the question the graph was built for: 14 nodes on that session instead of 0. A chat session restored after a reload reads that question from the graph file.
 - **Pop-out Chat opens as a strip on the right of the page**. It is full height and the graph narrows to fit, so the chat never covers the network.
   - **Width:** drag the strip's left edge (320 px to 70% of the window; default about a third of the window). The width is remembered.
   - **Minimize** shrinks it to a 46 px column with the chat icon; click it to restore.

@@ -3229,7 +3229,8 @@ document.addEventListener("click", function(e) {
       if (i === parts.length - 1) s = s.split(/[:：\[,;，；]/)[0]; // "B: [PMID:..], relation: x"
       s = s.replace(/^[•\-\s]+/, "").replace(/[*`]/g, "").trim();
       return s;
-    }).filter((s) => s.length >= 2 && s.length <= 80 && !/^[A-Z]$/.test(s));
+    // A segment longer than ~40 characters is a sentence around an arrow, not a name.
+    }).filter((s) => s.length >= 2 && s.length <= 40 && !/^[A-Z]$/.test(s));
     return names.length >= 2 ? names : null;
   }
 

@@ -20,6 +20,20 @@ from netmedex.graph_rag import GraphRetriever
 logger = logging.getLogger(__name__)
 
 
+# Entity names in a reply are clicked to show the path on the network, which
+# matches them against node names. Translated names ("白藜蘆醇", "レスベラトロール")
+# and several entities in one path step ("SIRT1上昇／miR-134低下") match nothing.
+_ENTITY_NAME_RULE = (
+    " ENTITY NAMES: in every path or relation line (**A** —[relation]→ **B**, "
+    "A → B → C) and every bold entity name, write each entity exactly as its node "
+    "name appears in the Knowledge Graph Structure or CONTEXT (usually English, e.g. "
+    "**Resveratrol**, **miR-134**, **Neuroinflammation**), never translated. A "
+    "translation may follow once in parentheses, e.g. **Resveratrol** (白藜蘆醇). "
+    "Put one entity per path step; describe changes such as up-/down-regulation in "
+    "the relation, not in the entity name."
+)
+
+
 def _is_reasoning_model(model: str) -> bool:
     """GPT-5+ family and o-series models, whose reasoning tokens share the
     output limit (same families webapp.llm sends max_completion_tokens for)."""
@@ -1575,10 +1589,20 @@ Each question MUST:
                     if focus_nodes is not None
                     else self.graph_retriever.find_relevant_nodes(search_query)
                 )
+                graph_query = search_query
+                topic = str(getattr(self, "topic", "") or "").strip()
+                if not relevant_nodes and topic and topic != search_query:
+                    # "請由此圖來討論一下結果" names no entity: the reply was written
+                    # with an empty Knowledge Graph section and said the graph had
+                    # no nodes. Fall back to the question the graph was built for.
+                    relevant_nodes = self.graph_retriever.find_relevant_nodes(topic)
+                    graph_query = topic
+                    if relevant_nodes:
+                        logger.info("No entity in the question; using the graph topic for graph context")
                 if relevant_nodes:
                     graph_context, twohop_paths = (
                         self.graph_retriever.get_subgraph_context_with_paths(
-                            relevant_nodes, query=search_query
+                            relevant_nodes, query=graph_query
                         )
                     )
                     logger.info(
@@ -1767,6 +1791,7 @@ Each question MUST:
             "quoted evidence into the response language. Preserve necessary gene "
             "symbols, proper names, established abbreviations, PMID and URLs. "
             "Earlier conversation languages do not override this turn's language."
+            + _ENTITY_NAME_RULE
         )
         messages = [{"role": "system", "content": system_content}]
 
@@ -1843,7 +1868,8 @@ Each question MUST:
             lang_directive = (
                 f"\n[CRITICAL LANGUAGE REQUIREMENT: You MUST write the ENTIRE response (including ALL section headings, "
                 f"bold sub-labels, and content) in {session_language}. Do NOT write any part of the final response "
-                f"(outside <thinking_english>) in English. Translate everything to {session_language} accurately.]"
+                f"(outside <thinking_english>) in English. Translate everything to {session_language} accurately, "
+                f"except entity names: keep the knowledge-graph node names as written in CONTEXT.]"
             )
 
         current_message = f"""### CONTEXT

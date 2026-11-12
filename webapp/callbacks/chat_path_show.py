@@ -38,13 +38,42 @@ def _singular(word: str) -> str:
     return word
 
 
+# Common non-English names seen in replies -> graph node names. Replies are
+# asked to keep node names, but older answers and some models translate them.
+_SYNONYMS = {
+    "白藜蘆醇": "resveratrol", "白藜芦醇": "resveratrol", "レスベラトロール": "resveratrol",
+    "阿茲海默症": "alzheimer's disease", "阿茲海默": "alzheimer's disease",
+    "阿爾茨海默病": "alzheimer's disease", "アルツハイマー病": "alzheimer's disease",
+    "神經發炎": "neuroinflammation", "神經炎症": "neuroinflammation", "神経炎症": "neuroinflammation",
+    "氧化壓力": "oxidative stress", "酸化ストレス": "oxidative stress",
+    "細胞凋亡": "apoptosis", "アポトーシス": "apoptosis",
+    "自噬": "autophagy", "オートファジー": "autophagy",
+    "認知功能障礙": "cognitive impairment", "認知障礙": "cognitive impairment",
+    "神經保護": "neuroprotection", "神経保護": "neuroprotection",
+    "骨質疏鬆症": "osteoporosis", "骨粗鬆症": "osteoporosis",
+    "成骨細胞": "osteoblast", "骨芽細胞": "osteoblast", "破骨細胞": "osteoclast",
+    "淫羊藿苷": "icariin", "イカリイン": "icariin",
+    "肝細胞癌": "hepatocellular carcinoma", "肝癌": "hepatocellular carcinoma",
+    "神經退化性疾病": "neurodegenerative diseases", "神経変性疾患": "neurodegenerative diseases",
+    "發炎": "inflammation", "炎症": "inflammation",
+}
+# Longest first, so "阿茲海默症" wins over "阿茲海默" inside "阿茲海默症病理".
+_SYNONYM_KEYS = sorted(_SYNONYMS, key=len, reverse=True)
+_STEP_SPLIT = re.compile(r"\s*(?:[／/、;；,，&]|\band\b|\bor\b|和|及|與|と|や)\s*")
+_LATIN = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9αβγδκ'.+-]*(?:[ -][A-Za-z0-9αβγδκ][A-Za-z0-9αβγδκ'.+-]*)*"
+)
+
+
 def _candidates(name: str) -> list[str]:
     """Spellings to try for an entity name written in a reply."""
     base = _norm(name)
     out = [base]
-    m = re.match(r"^(.*?)\s*\(([^()]+)\)\s*$", base)  # "Sirtuin-1 (SIRT1)"
+    m = re.match(r"^(.*?)\s*[(（]([^()（）]+)[)）]\s*$", base)  # "Sirtuin-1 (SIRT1)", "Resveratrol (白藜蘆醇)"
     if m:
         out += [m.group(1).strip(), m.group(2).strip()]
+    out += [_SYNONYMS[c] for c in list(out) if c in _SYNONYMS]
+    out += [c.replace("κ", "kappa").replace("β", "beta").replace("α", "alpha") for c in list(out)]
     out += [_singular(c) for c in list(out)]
     out += [c.replace("-", " ") for c in list(out)] + [c.replace(" ", "-") for c in list(out)]
     seen, result = set(), []
@@ -72,38 +101,164 @@ def build_name_index(G) -> dict[str, list]:
     return index
 
 
-def resolve_names(G, names: list[str], shown: set, index: dict | None = None) -> list:
-    """Graph node for each name (None when not found). Among nodes sharing a
-    name, one already on screen wins, then the best-connected one."""
+# Words that name a group, not one node: a name lookup picked an arbitrary member
+# ("miRNA" -> mirna-21 through an alias). miRNA / lncRNA / SNP mentions are
+# expanded with the category mapping that chat retrieval and graph building
+# use (category_members); the rest have no category mapping and match nothing.
+_GENERIC = {
+    "mirna", "mirnas", "microrna", "micrornas", "gene", "genes", "protein", "proteins",
+    "pathway", "pathways", "cytokine", "cytokines", "lncrna", "lncrnas", "snp", "snps",
+}
+MAX_CATEGORY_NODES = 6
+
+
+def category_members(G, text: str) -> list:
+    """Nodes of a category named generically ("microRNA", "アルツハイマー病関連miRNA",
+    "SNPs"), most-cited first; [] when the text names no category. Uses the same
+    triggers and matching as chat retrieval (find_query_anchor_nodes)."""
+    from netmedex.graph import PubTatorGraphBuilder
+    from netmedex.utils import (
+        LNCRNA_QUERY_TRIGGERS,
+        MIRNA_QUERY_TRIGGERS,
+        SNP_QUERY_TRIGGERS,
+        mentions_category_generically,
+    )
+
+    low = str(text).lower()
+    if not any(
+        mentions_category_generically(low, t)
+        for t in (MIRNA_QUERY_TRIGGERS, SNP_QUERY_TRIGGERS, LNCRNA_QUERY_TRIGGERS)
+    ):
+        return []
+    members = PubTatorGraphBuilder.find_query_anchor_nodes(G, low)
+    return sorted(members, key=lambda n: (-len(G.nodes[n].get("pmids") or ()), str(n)))
+
+
+def narrow_category(G, members: list, neighbours: list) -> list:
+    """Members linked to the entities next to the category in the path
+    (Resveratrol → microRNA → Neuroinflammation: miRNAs linked to either);
+    otherwise the most-cited few."""
+    linked = [m for m in members if any(G.has_edge(m, n) for n in neighbours)]
+    linked.sort(key=lambda m: -sum(G.has_edge(m, n) for n in neighbours))
+    return (linked or members)[: MAX_CATEGORY_NODES if linked else 3]
+
+
+def resolve_steps(G, names: list[str], shown: set, index: dict | None = None) -> list[list]:
+    """Graph nodes for each path step; category steps narrowed to the members
+    that connect to the neighbouring steps."""
     index = index if index is not None else build_name_index(G)
-    resolved = []
-    for name in names:
-        hit = None
-        for cand in _candidates(name):
-            nodes = index.get(cand)
-            if nodes:
-                hit = max(nodes, key=lambda n: (n in shown, G.degree(n)))
-                break
-        resolved.append(hit)
-    return resolved
+    steps = [resolve_step(G, nm, shown, index) for nm in names]
+    for i, nm in enumerate(names):
+        members = category_members(G, nm)
+        if not members:
+            continue
+        # A step like "アルツハイマー病関連miRNA" may also name an entity itself.
+        own = [n for n in steps[i] if n not in members]
+        around = [n for j in (i - 1, i + 1) if 0 <= j < len(steps) for n in steps[j]] + own
+        steps[i] = own + narrow_category(G, members, around)
+    return steps
+
+
+def _lookup(G, text: str, shown: set, index: dict):
+    if _norm(text) in _GENERIC:
+        return None
+    for cand in _candidates(text):
+        nodes = index.get(cand)
+        if nodes:
+            return max(nodes, key=lambda n: (n in shown, G.degree(n)))
+    return None
+
+
+def _contains_lookup(G, text: str, shown: set, index: dict):
+    """Last resort: a node name that contains the text as a whole word
+    ("alzheimer" -> "alzheimer's disease"); best connected wins."""
+    t = _norm(text)
+    if len(t) < 4:
+        return None
+    # "-" also ends a word: the category "microrna" must not pick "microrna-134".
+    pat = re.compile(r"(?<![a-z0-9-])" + re.escape(t) + r"(?![a-z0-9-])")
+    hits = {n for k, nodes in index.items() if pat.search(k) for n in nodes}
+    return max(hits, key=lambda n: (n in shown, G.degree(n))) if hits else None
+
+
+def resolve_step(G, text: str, shown: set, index: dict | None = None) -> list:
+    """Graph nodes named in one path step. A step can name several entities
+    ("SIRT1上昇／miR-134低下", "STAT3/IL-1β") or mix languages
+    ("レスベラトロール–セレンナノ粒子"); the whole text is tried first."""
+    index = index if index is not None else build_name_index(G)
+    hit = _lookup(G, text, shown, index)
+    if hit is not None:
+        return [hit]
+    found = []
+    for part in [p for p in _STEP_SPLIT.split(text) if p.strip()]:
+        node = _lookup(G, part, shown, index)
+        if node is not None:
+            found.append(node)
+            continue
+        # Latin names inside other text: "SIRT1上昇" -> "SIRT1"
+        for latin in _LATIN.findall(part):
+            node = _lookup(G, latin, shown, index) or _contains_lookup(G, latin, shown, index)
+            if node is not None:
+                found.append(node)
+        # Known non-English names inside a phrase: "阿茲海默症病理", "レスベラトロール–セレンナノ粒子"
+        rest = part
+        for key in _SYNONYM_KEYS:
+            if key in rest:
+                rest = rest.replace(key, " ")
+                node = _lookup(G, _SYNONYMS[key], shown, index)
+                if node is not None:
+                    found.append(node)
+    return list(dict.fromkeys(found))
+
+
+def resolve_names(G, names: list[str], shown: set, index: dict | None = None) -> list:
+    """First graph node for each name (None when not found)."""
+    index = index if index is not None else build_name_index(G)
+    return [(resolve_step(G, nm, shown, index) or [None])[0] for nm in names]
+
+
+def _bridge(G, a, b):
+    try:
+        path = nx.shortest_path(G, a, b)
+    except (nx.NetworkXNoPath, nx.NodeNotFound):
+        return None
+    return path if len(path) - 1 <= MAX_BRIDGE_HOPS else None
+
+
+def link_steps(G, steps: list[list]) -> list[list]:
+    """Chains to highlight between consecutive resolved steps: every direct
+    edge between the two steps, otherwise the shortest path (<= 3 edges)."""
+    steps = [s for s in steps if s]
+    if len(steps) == 1:
+        return [[n] for n in steps[0]]
+    chains = []
+    for prev, nxt in zip(steps, steps[1:], strict=False):
+        direct = [[a, b] for a in prev for b in nxt if a != b and G.has_edge(a, b)]
+        if direct:
+            chains += direct
+            linked = {b for _, b in direct} | {a for a, _ in direct}
+            for b in nxt:
+                if b not in linked:
+                    chains.append([b])
+            continue
+        bridged = None
+        for a in prev:
+            for b in nxt:
+                bridged = bridged or (_bridge(G, a, b) if a != b else None)
+        chains.append(bridged or [*prev[:1], *nxt[:1]])
+        for b in nxt[1:]:
+            chains.append([b])
+    return chains
 
 
 def path_nodes(G, resolved: list) -> list:
-    """The resolved nodes in order; two consecutive nodes without a direct
-    edge are joined by the shortest path of up to MAX_BRIDGE_HOPS edges."""
-    chain = [n for n in resolved if n is not None]
+    """Single-entity steps as one ordered chain (bridges included)."""
     out: list = []
-    for i, n in enumerate(chain):
-        if i and n != out[-1] and not G.has_edge(out[-1], n):
-            try:
-                bridge = nx.shortest_path(G, out[-1], n)
-            except (nx.NetworkXNoPath, nx.NodeNotFound):
-                bridge = None
-            if bridge and len(bridge) - 1 <= MAX_BRIDGE_HOPS:
-                out.extend(bridge[1:-1])
-        if not out or out[-1] != n:
-            out.append(n)
-    return out
+    for chain in link_steps(G, [[n] for n in resolved if n is not None]):
+        for n in chain:
+            if not out or out[-1] != n:
+                out.append(n)
+    return list(dict.fromkeys(out))
 
 
 def _place(new_nodes, nodes, positions, center):
@@ -183,9 +338,10 @@ def callbacks(app):
             for el in elements
             if "raw_node_id" in el.get("data", {})
         }
-        resolved = resolve_names(G, names, set(shown_ids))
-        missing = [nm for nm, n in zip(names, resolved, strict=True) if n is None]
-        nodes = path_nodes(G, resolved)
+        steps = resolve_steps(G, names, set(shown_ids))
+        missing = [nm for nm, st in zip(names, steps, strict=True) if not st]
+        chains = link_steps(G, steps)
+        nodes = list(dict.fromkeys(n for chain in chains for n in chain))
         if not nodes:
             return no_update, no_update, no_update, {
                 "nonce": nonce, "ok": False,
@@ -212,16 +368,18 @@ def callbacks(app):
             if "source" not in d and "raw_node_id" in d:
                 id_of[d["raw_node_id"]] = d["id"]
         path = [id_of.get(n) for n in nodes if id_of.get(n)]
-        highlight = [{
-            "path": path,
-            "names": [G.nodes[n].get("name", str(n)) for n in nodes],
-            "source": "chat_text",
-        }]
+        name = lambda n: G.nodes[n].get("name", str(n))  # noqa: E731
+        highlight = [
+            {"path": [id_of[n] for n in chain if n in id_of], "names": [name(n) for n in chain],
+             "source": "chat_text"}
+            for chain in chains
+        ]
 
-        parts = [" → ".join(G.nodes[n].get("name", str(n)) for n in nodes)]
+        named = sum(len(st) for st in steps)
+        parts = [" ; ".join(" → ".join(name(n) for n in chain) for chain in chains[:4])]
         if new_nodes:
             parts.append(f"added {len(new_nodes)} node(s) to the view")
-        if len(nodes) > len([n for n in resolved if n is not None]):
+        if len(nodes) > named:
             parts.append("linked through intermediate nodes")
         if missing:
             parts.append("not in this network: " + ", ".join(missing))
