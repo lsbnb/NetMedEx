@@ -20,7 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - On the user's Resveratrol / Alzheimer's session, path lines matched to the network went from 4 of 12 to 8 of 12; the other 4 name no single entity ("營養保健成分").
   - **Generic categories:** "microRNA", "SNP" and "lncRNA" use the category mapping of chat retrieval and graph building, and expand to the members linked to the neighbouring path steps. For example, Resveratrol → microRNA → Neuroinflammation shows the miRNAs linked to either end, or the most-cited members when none is linked. Other group words (gene, protein, pathway, cytokine) have no category mapping and are not matched.
   - **The chat prompt now asks the model to keep knowledge-graph node names untranslated in path and relation lines**, with an optional translation in parentheses, and to put one entity per path step.
-- **Questions that name no entity got an empty knowledge-graph context** (`netmedex/chat.py`). For example, "請由此圖來討論一下結果" made the reply say the graph had no nodes. Graph retrieval now falls back to the question the graph was built for: 14 nodes on that session instead of 0. A chat session restored after a reload reads that question from the graph file.
+- **Questions that name no entity got an empty knowledge-graph context** (`netmedex/chat.py`). For example, "請由此圖來討論一下結果" made the reply say the graph had no nodes. Chat now uses the subnetwork shown in the Network panel:
+  - **Highlighted nodes first:** nodes highlighted by a search, a path or a selection are used before everything visible. A large view is cut to its 40 best-connected nodes.
+  - **When it applies:**
+    - The question refers to the network on screen ("此圖", "圖中", "this network", "この図"). Entities the question names are added.
+    - The question names no entity.
+    - A specific question ("Which miRNAs regulate tau?") is unaffected.
+  - **Last fallback:** with nothing on screen, the question the graph was built for (14 nodes instead of 0 on the reported session). A chat session restored after a reload reads that question from the graph file.
+  - **Checked in the browser:** the Network panel reports its visible and highlighted nodes: question focus 27, a search highlight 9, full network 443, Isolate 32. Asking "請由此圖來討論一下結果" with 9 nodes highlighted answered from those 9 nodes.
 - **Pop-out Chat opens as a strip on the right of the page**. It is full height and the graph narrows to fit, so the chat never covers the network.
   - **Width:** drag the strip's left edge (320 px to 70% of the window; default about a third of the window). The width is remembered.
   - **Minimize** shrinks it to a 46 px column with the chat icon; click it to restore.

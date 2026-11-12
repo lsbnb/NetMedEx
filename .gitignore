@@ -270,3 +270,4 @@ tests/*
 !tests/test_reply_language.py
 !tests/test_chat_path_show.py
 !tests/test_edge_direction.py
+!tests/test_displayed_subnetwork.py

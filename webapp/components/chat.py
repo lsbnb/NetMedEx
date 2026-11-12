@@ -730,6 +730,8 @@ chat_panel = html.Div(
         dcc.Store(id="chat-path-request", data=None),
         dcc.Store(id="chat-path-result", data=None),
         dcc.Store(id="chat-path-ack", data=None),
+        # Nodes shown / highlighted in the Network panel, for questions about "this graph"
+        dcc.Store(id="chat-visible-subnetwork", data=None),
     ],
     id="chat-panel-container",
     style=display.none,

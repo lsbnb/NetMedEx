@@ -1581,6 +1581,12 @@ window.dash_clientside.clientside = {
       }, 0);
     }
 
+    // Filters, highlights and graph rebuilds all pass through here; tell Chat
+    // what is on screen once the new stylesheet has been applied.
+    if (typeof window.netmedexPublishVisibleSubnetwork === "function") {
+      window.netmedexPublishVisibleSubnetwork();
+    }
+
     return new_stylesheet.map(rule => {
       const { _netmedex_dynamic, ...cleanRule } = rule;
       return cleanRule;
@@ -3332,4 +3338,40 @@ document.addEventListener("click", function(e) {
       return window.dash_clientside.no_update;
     },
   };
+})();
+
+
+// Keep Chat informed of the subnetwork on screen: questions such as
+// "請由此圖來討論一下結果" are answered from the nodes the user is looking at.
+// visible = nodes not hidden by filters / Isolate; focused = highlighted nodes
+// (search, path, selection) when there are any.
+(function netmedexTrackVisibleSubnetwork() {
+  let timer = null;
+  let last = "";
+  function publish() {
+    const cy = netmedexChatGraph();
+    const dash = window.dash_clientside;
+    if (!cy || !dash || typeof dash.set_props !== "function") return;
+    const raw = (n) => n.data("raw_node_id");
+    const visible = cy.nodes().filter((n) => !n.isParent() && n.style("display") !== "none" && raw(n) != null);
+    const focusedIds = new Set((window._netmedexFocusedNodeIds || []).map(String));
+    const selected = cy.nodes(":selected").filter((n) => !n.isParent());
+    let focused = visible.filter((n) => focusedIds.has(String(n.id())));
+    if (selected.length) focused = focused.union(selected);
+    if (focused.length >= visible.length) focused = cy.collection();
+    const data = { visible: visible.map(raw), focused: focused.map(raw) };
+    const key = data.visible.length + "|" + data.focused.join(",") + "|" + data.visible.slice(0, 50).join(",");
+    if (key === last) return;
+    last = key;
+    window._netmedexVisibleSubnetwork = data;  // for debugging
+    dash.set_props("chat-visible-subnetwork", { data: data });
+  }
+  window.netmedexPublishVisibleSubnetwork = function () {
+    clearTimeout(timer);
+    timer = setTimeout(publish, 400);
+  };
+  // Events alone missed some rebuilds (the view switch replaced 27 nodes by
+  // 443 without a later publish), so the view is also checked every 1.5 s;
+  // publish() only sends when something changed.
+  setInterval(publish, 1500);
 })();

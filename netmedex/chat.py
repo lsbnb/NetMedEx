@@ -34,6 +34,21 @@ _ENTITY_NAME_RULE = (
 )
 
 
+# Questions about the network on screen: "請由此圖來討論一下結果", "圖中有哪些機制",
+# "discuss this network", "この図から".
+_DISPLAYED_GRAPH = re.compile(
+    r"(此|這|这|本|該|该|目前|當前|当前|上面|上方)(張|张|個|个|一)?(圖|图|網絡|网络|網路|子網絡|子网络|子網路|網絡圖|网络图)"
+    r"|圖中|图中|網絡中|网络中|網路中|畫面|画面"
+    r"|\b(this|the|current|displayed|shown|above)\s+(graph|network|figure|subnetwork|sub-network|map|view)\b"
+    r"|この(図|グラフ|ネットワーク)|図中|이\s*(그래프|네트워크|그림)",
+    re.IGNORECASE,
+)
+
+
+def _refers_to_displayed_graph(*texts: str) -> bool:
+    return any(t and _DISPLAYED_GRAPH.search(str(t)) for t in texts)
+
+
 def _is_reasoning_model(model: str) -> bool:
     """GPT-5+ family and o-series models, whose reasoning tokens share the
     output limit (same families webapp.llm sends max_completion_tokens for)."""
@@ -998,6 +1013,25 @@ Each question MUST:
             res = re.sub(pat, rep, res)
         return res
 
+    MAX_DISPLAYED_CONTEXT_NODES = 40
+
+    def _displayed_subnetwork(self, view_nodes: dict | None) -> list:
+        """Nodes of the subnetwork shown in the Network panel, for questions about
+        "this graph". Highlighted (focused) nodes win over everything visible;
+        a large view is cut to its best-connected nodes."""
+        if not view_nodes or not self.graph_retriever:
+            return []
+        graph = self.graph_retriever.graph
+        for key in ("focused", "visible"):
+            ids = [n for n in dict.fromkeys(view_nodes.get(key) or []) if n in graph]
+            if ids:
+                if len(ids) > self.MAX_DISPLAYED_CONTEXT_NODES:
+                    sub = graph.subgraph(ids)
+                    ids = sorted(ids, key=lambda n: (-sub.degree(n), -graph.degree(n), str(n)))
+                    ids = ids[: self.MAX_DISPLAYED_CONTEXT_NODES]
+                return ids
+        return []
+
     _CJK_LANGUAGES = {"Traditional Chinese", "Simplified Chinese", "Chinese", "Japanese", "Korean"}
     _LATIN_LANGUAGES = {"Spanish", "French", "German", "Portuguese", "Italian", "Dutch"}
     _ENGLISH_STOPWORDS = frozenset(
@@ -1422,6 +1456,7 @@ Each question MUST:
         skip_translation: bool = False,
         focus_nodes: list[str] | None = None,
         strict_pmid_grounding: bool = False,
+        view_nodes: dict | None = None,
     ) -> dict[str, Any]:
         """
         Process user message and generate AI response.
@@ -1590,6 +1625,16 @@ Each question MUST:
                     else self.graph_retriever.find_relevant_nodes(search_query)
                 )
                 graph_query = search_query
+                if focus_nodes is None:
+                    shown = self._displayed_subnetwork(view_nodes)
+                    if shown and _refers_to_displayed_graph(user_message, search_query):
+                        # "此圖", "this network": the subnetwork on screen, plus
+                        # any entity the question names.
+                        relevant_nodes = list(dict.fromkeys([*(relevant_nodes or []), *shown]))
+                        logger.info("Question refers to the displayed network: %d nodes", len(shown))
+                    elif not relevant_nodes and shown:
+                        relevant_nodes = shown
+                        logger.info("No entity in the question; using the %d displayed nodes", len(shown))
                 topic = str(getattr(self, "topic", "") or "").strip()
                 if not relevant_nodes and topic and topic != search_query:
                     # "請由此圖來討論一下結果" names no entity: the reply was written

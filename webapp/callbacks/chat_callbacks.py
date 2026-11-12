@@ -2450,6 +2450,7 @@ def callbacks(app):
             State("chat-override-custom-model", "value"),
             State("chat-override-base-url", "value"),
             State("strict-pmid-grounding-toggle", "value"),
+            State("chat-visible-subnetwork", "data"),
         ],
         running=[
             (Output("chat-reset-scope-btn", "disabled", allow_duplicate=True), True, False),
@@ -2498,6 +2499,7 @@ def callbacks(app):
         chat_override_custom_model,
         chat_override_base_url,
         strict_pmid_grounding_toggle,
+        visible_subnetwork=None,
     ):
         """
         Process user message and get AI response.
@@ -2672,6 +2674,7 @@ def callbacks(app):
                 session_language=effective_language,
                 focus_nodes=None,
                 strict_pmid_grounding="enabled" in (strict_pmid_grounding_toggle or []),
+                view_nodes=visible_subnetwork if isinstance(visible_subnetwork, dict) else None,
             )
 
             if response["success"]:
