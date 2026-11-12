@@ -83,6 +83,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed & Hardened
 
+- **The Re-layout, A→B→C Flow and Causal Only buttons always looked pressed**: the sidebar's generic button style painted them solid navy whether they were on or off, and clicking Re-layout or Flow again did nothing useful.
+  - **On/off look:** off is an outline; on is filled amber with a pressed shadow (`aria-pressed` is set too).
+  - **Re-layout and Flow are now toggles**, one at a time. Turning one off puts the nodes back where they were before the first arrangement. A graph rebuild turns both off.
 - **"osteoblasts" in a question matched no entity**: the graph had no osteoblast node at all. PubTator3 has no primary-cell category, and NetMedEx's cell-type dictionary (`netmedex/cell_type_ner.py`) covered only stem, immune and liver cells and vesicles.
   - **Cell-type dictionary:** now adds bone and cartilage cells (osteoblast, osteoclast, osteocyte, chondrocyte, adipocyte, fibroblast), neural cells (microglia, astrocyte, oligodendrocyte, neuron) and other primary cells (cardiomyocyte, smooth muscle, epithelial, keratinocyte, podocyte, pancreatic beta, mast, eosinophil, platelet, erythrocyte). Each has a Cell Ontology id.
   - **No false matches:** "fibroblast growth factor", "platelet-derived" and "platelet activating factor" are not matched.

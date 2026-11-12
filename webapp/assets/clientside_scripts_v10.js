@@ -2218,7 +2218,7 @@ function netmedexShowCausalNotice(anchorBtn, message) {
       }
       document.querySelectorAll(".rel-cat-btn").forEach((btn) => btn.classList.add("active"));
       const quickCausalBtn = document.getElementById("quick-causal-edges-btn");
-      if (quickCausalBtn) quickCausalBtn.classList.remove("active", "btn-warning");
+      if (quickCausalBtn) { quickCausalBtn.classList.remove("active"); quickCausalBtn.setAttribute("aria-pressed", "false"); }
       window._netmedexCausalOnlyActive = false;
       return;
     }
@@ -2270,8 +2270,7 @@ function netmedexShowCausalNotice(anchorBtn, message) {
       window._netmedexCausalOnlyActive = !turnOffCausalOnly;
       if (quickCausalBtn) {
         quickCausalBtn.classList.toggle("active", !turnOffCausalOnly);
-        quickCausalBtn.classList.toggle("btn-warning", !turnOffCausalOnly);
-        quickCausalBtn.classList.toggle("btn-outline-warning", turnOffCausalOnly);
+        quickCausalBtn.setAttribute("aria-pressed", turnOffCausalOnly ? "false" : "true");
       }
       document.querySelectorAll(".rel-cat-btn").forEach((btn) => {
         const cat = btn.getAttribute("data-cat");
@@ -2297,7 +2296,7 @@ function netmedexShowCausalNotice(anchorBtn, message) {
       }
       document.querySelectorAll(".rel-cat-btn").forEach((btn) => btn.classList.remove("active"));
       const quickCausalBtn = document.getElementById("quick-causal-edges-btn");
-      if (quickCausalBtn) quickCausalBtn.classList.remove("active", "btn-warning");
+      if (quickCausalBtn) { quickCausalBtn.classList.remove("active"); quickCausalBtn.setAttribute("aria-pressed", "false"); }
       window._netmedexCausalOnlyActive = false;
       return;
     }
@@ -2792,20 +2791,77 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
 
 window.netmedexRelayoutSubnetwork = netmedexRelayoutSubnetwork;
 
-// Bind click on Re-layout Subnetwork and Hierarchical Flow (A->B->C) buttons
+// Re-layout and A->B->C Flow are on/off toggles (one at a time). Turning one on
+// remembers where the nodes were; turning it off puts them back. A graph rebuild
+// (nodes or edges added/removed) draws fresh positions, so both go back to off.
+const NETMEDEX_ARRANGE_BUTTONS = {
+  "relayout-subnetwork-btn": null, // layout chosen under Layout & Display
+  "hierarchical-subnetwork-btn": "hierarchical",
+};
+window._netmedexArrange = { mode: null, saved: null };
+
+function netmedexSetToggleButton(id, on) {
+  const btn = document.getElementById(id);
+  if (!btn) return;
+  btn.classList.toggle("active", Boolean(on));
+  btn.setAttribute("aria-pressed", on ? "true" : "false");
+}
+window.netmedexSetToggleButton = netmedexSetToggleButton;
+
+function netmedexResetArrange() {
+  window._netmedexArrange = { mode: null, saved: null };
+  Object.keys(NETMEDEX_ARRANGE_BUTTONS).forEach((id) => netmedexSetToggleButton(id, false));
+}
+
+function netmedexWatchGraphRebuild(cy) {
+  if (!cy || cy._netmedexArrangeHooked) return;
+  cy._netmedexArrangeHooked = true;
+  cy.on("add remove", function() {
+    if (window._netmedexArrange.mode) netmedexResetArrange();
+  });
+}
+
+function netmedexRestoreArrange() {
+  const cy = netmedexChatGraph();
+  const saved = window._netmedexArrange.saved;
+  if (cy && saved) {
+    cy.stop();
+    cy.batch(function() {
+      cy.nodes().forEach(function(n) {
+        const p = saved[n.id()];
+        if (p && !n.isParent()) n.animate({ position: p }, { duration: 500 });
+      });
+    });
+    setTimeout(function() {
+      try { cy.animate({ fit: { eles: cy.nodes(":visible"), padding: 60 }, duration: 350 }); } catch (e) {}
+    }, 550);
+  }
+  netmedexResetArrange();
+}
+
 document.addEventListener("click", function(e) {
-  const relayoutBtn = e.target.closest("#relayout-subnetwork-btn");
-  if (relayoutBtn) {
-    e.preventDefault();
-    netmedexRelayoutSubnetwork();
+  const btn = e.target.closest("#relayout-subnetwork-btn, #hierarchical-subnetwork-btn");
+  if (!btn) return;
+  e.preventDefault();
+  const cy = netmedexChatGraph();
+  if (!cy) return;
+  netmedexWatchGraphRebuild(cy);
+  const state = window._netmedexArrange;
+  if (state.mode === btn.id) {
+    netmedexRestoreArrange();
     return;
   }
-  const hierBtn = e.target.closest("#hierarchical-subnetwork-btn");
-  if (hierBtn) {
-    e.preventDefault();
-    netmedexRelayoutSubnetwork("hierarchical");
-    return;
+  // Remember the positions before the first arrangement only, so switching
+  // between Re-layout and Flow still returns to the original view.
+  const saved = state.saved || {};
+  if (!state.saved) {
+    cy.nodes().forEach(function(n) {
+      if (!n.isParent()) saved[n.id()] = { x: n.position("x"), y: n.position("y") };
+    });
   }
+  if (!netmedexRelayoutSubnetwork(NETMEDEX_ARRANGE_BUTTONS[btn.id] || undefined)) return;
+  window._netmedexArrange = { mode: btn.id, saved: saved };
+  Object.keys(NETMEDEX_ARRANGE_BUTTONS).forEach((id) => netmedexSetToggleButton(id, id === btn.id));
 });
 
 // Also trigger subnetwork relayout when user presses Enter in Search Nodes input
