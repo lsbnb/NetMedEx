@@ -332,6 +332,8 @@ def callbacks(app):
         Input("cy-params", "value"),
         Input("fcose-node-repulsion", "value"),
         Input("confidence-threshold", "value"),
+        Input("graph-view-mode", "value"),
+        Input("graph-reset-view-btn", "n_clicks"),
         State("memory-node-degree", "data"),
         State("memory-graph-cut-weight", "data"),
         State("memory-cy-params", "data"),
@@ -344,6 +346,7 @@ def callbacks(app):
         State("graph-node-search", "value"),
         State("twohop-highlight-paths", "data"),
         State("cy", "selectedNodeData"),
+        State("focus-shown-nodes", "data"),
         prevent_initial_call=True,
     )
     def update_graph(
@@ -354,6 +357,8 @@ def callbacks(app):
         cy_params,
         node_repulsion,
         new_confidence_threshold,
+        view_mode,
+        _reset_clicks,
         old_node_degree,
         old_cut_weight,
         old_cy_params,
@@ -366,8 +371,12 @@ def callbacks(app):
         graph_node_search,
         twohop_highlight_paths,
         selected_node_data,
+        focus_shown_nodes=None,
     ):
         triggered = [t["prop_id"] for t in callback_context.triggered]
+        view_mode = view_mode or "focus"
+        view_changed = "graph-view-mode.value" in triggered
+        reset_pressed = "graph-reset-view-btn.n_clicks" in triggered
         print(f"DEBUG: update_graph triggered by {triggered}")
 
         # Normalization
@@ -412,6 +421,8 @@ def callbacks(app):
             or new_cut_weight != old_cut_weight
             or new_node_degree != old_node_degree
             or set(cy_params) != set(old_cy_params)
+            or view_changed
+            or reset_pressed
         )
         layout_changed = graph_layout != old_layout or node_repulsion != old_repulsion
 
@@ -467,6 +478,8 @@ def callbacks(app):
                         n_nodes = len(g_tmp.nodes)
                     except Exception:
                         pass
+                if view_mode == "focus":
+                    n_nodes = min(n_nodes, 100)  # a focus view is small: never "preset only"
                 layout_config = get_layout_config(
                     graph_layout, node_repulsion, node_count=n_nodes, has_compound=show_community
                 )
@@ -515,6 +528,15 @@ def callbacks(app):
                     community=show_community,
                     weighting_method=weighting_method,
                     confidence_threshold=new_confidence_threshold or 0.0,
+                    view=view_mode,
+                    # A filter change keeps the nodes the user added; a new graph,
+                    # a view switch or Reset starts again from the question.
+                    keep_nodes=(
+                        set(focus_shown_nodes or [])
+                        if view_mode == "focus"
+                        and not (is_new_graph or view_changed or reset_pressed)
+                        else None
+                    ),
                 )
                 t_rebuild = time.time()
 
@@ -531,9 +553,13 @@ def callbacks(app):
                     isinstance(el, dict) and el.get("data", {}).get("is_community")
                     for el in graph_json["elements"]["nodes"]
                 )
-                layout_config = get_layout_config(
-                    graph_layout, node_repulsion, node_count=n_nodes, has_compound=has_compound
-                )
+                if G.graph.get("view") == "focus":
+                    # Radial positions from question_focus: show them as computed.
+                    layout_config = {"name": "preset", "fit": True, "padding": 60, "animate": False}
+                else:
+                    layout_config = get_layout_config(
+                        graph_layout, node_repulsion, node_count=n_nodes, has_compound=has_compound
+                    )
                 logger.info(
                     "Graph update timing: rebuild=%.2fs cytoscape_json=%.2fs total_server=%.2fs nodes=%s edges=%s layout=%s",
                     t_rebuild - t0,
@@ -659,6 +685,58 @@ def callbacks(app):
         Input("isolate-subnetwork-toggle", "value"),
         State("cy", "stylesheet"),
         prevent_initial_call=False,
+    )
+
+    # Raw ids of the nodes the user added in Question focus (Expand / Connect):
+    # not part of the question core, so a filter change keeps them. Core nodes
+    # are re-derived from the question on every rebuild.
+    clientside_callback(
+        """
+        function(elements) {
+            if (!Array.isArray(elements)) return [];
+            const ids = [];
+            for (const el of elements) {
+                const d = el && el.data;
+                if (d && d.source === undefined && d.raw_node_id && !d.focus_core && !d.is_anchor) {
+                    ids.push(String(d.raw_node_id));
+                }
+            }
+            return ids;
+        }
+        """,
+        Output("focus-shown-nodes", "data"),
+        Input("cy", "elements"),
+    )
+
+    clientside_callback(
+        """
+        function(elements, viewMode, totals) {
+            if (!Array.isArray(elements) || elements.length === 0) return "";
+            let nodes = 0, anchors = 0;
+            for (const el of elements) {
+                const d = el && el.data;
+                if (!d || d.source !== undefined || d.is_community) continue;
+                nodes += 1;
+                if (d.is_anchor) anchors += 1;
+            }
+            const total = (totals && totals.nodes) || 0;
+            if ((viewMode || "focus") === "focus") {
+                if (anchors === 0) {
+                    return "No entity from the question matched this network, so the full network is shown.";
+                }
+                return [
+                    {type: "Span", namespace: "dash_html_components", props: {className: "anchor-swatch"}},
+                    anchors + " question " + (anchors === 1 ? "entity" : "entities") + " · " + nodes +
+                    (total ? " of " + total : "") + " nodes shown. Add more with Expand Network or by tapping a node."
+                ];
+            }
+            return "Full network: " + nodes + (total ? " of " + total : "") + " nodes after filters.";
+        }
+        """,
+        Output("graph-view-status", "children"),
+        Input("cy", "elements"),
+        Input("graph-view-mode", "value"),
+        Input("total-stats", "data"),
     )
 
     clientside_callback(

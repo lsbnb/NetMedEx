@@ -225,6 +225,8 @@ def create_cytoscape_node(node, size=25, degree=0):
             "node_type": node_type,
             "is_community": is_community_node,
             "node_size": size,
+            "is_anchor": bool(node_attr.get("is_anchor")),
+            "focus_core": bool(node_attr.get("focus_core")),
             "degree": degree,
         },
     }

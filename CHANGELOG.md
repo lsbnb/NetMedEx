@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Question focus: the Graph tab opens on the part of the network that answers the question** (`netmedex/question_focus.py`). A network built from hundreds of articles is too dense to read whole (443 nodes and 1,050 edges on the test graph); the Graph tab now opens on a question subnetwork of 18–31 nodes on the test graphs.
+  - **What it contains:**
+    - the entities named in the question (whole-word match against the original question, the LLM-converted query and the LLM-inferred query; a generic "microRNA"/"SNP"/"lncRNA" adds that category's 10 most-cited nodes);
+    - the best A–B–C bridges between them;
+    - each one's 5 strongest-evidence neighbours.
+  - **Layout:** radial, with the question entities in the centre and outlined in amber, and other nodes on rings by hop distance.
+  - **Base map:** the whole literature network stays available. Expand Network, tapping a node and Connect pull nodes from it; filters apply to the base before the subnetwork is taken; nodes the user added survive filter changes.
+  - **Controls:** a "Question focus / Full network" toggle with a status line ("6 question entities · 25 of 443 nodes shown") sits at the top of Find & Focus. Reset or a view switch returns to the question.
+  - **Fallback:** with no question entity in the graph (e.g. a PMID list), the full network is shown.
+  - **Fixes found on the way:**
+    - the existing substring anchor match also matched "rat" in "resveratrol" and "inflammation" in "neuroinflammation";
+    - category anchors and the layout depended on the process hash seed, so the two gunicorn workers could draw different views. Both are now deterministic (identical positions across processes).
+  - **Verified** in headless Chrome: open, expand (+2 nodes), filter round trip (additions kept, no drift), view toggle and Reset; no node overlaps, no console errors. Exports still contain the full filtered network.
 - **Original question and LLM query kept with every graph**:
   - **Data Source panel:** now opens with the user's original question and the query that was used. The query is labelled by origin:
     - "LLM-converted query" (AI search or translation);

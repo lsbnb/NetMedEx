@@ -186,6 +186,17 @@ CYTO_STYLESHEET = [
         },
     },
     {
+        # Question-focus anchors: entities named in the user's question.
+        "selector": "node[?is_anchor]",
+        "style": {
+            "border-width": 4,
+            "border-color": "#f59e0b",
+            "border-opacity": 1,
+            "font-weight": "bold",
+            "z-index": 20,
+        },
+    },
+    {
         "selector": ":parent",
         "style": {
             "background-opacity": 0.3,

@@ -10,6 +10,7 @@ import networkx as nx
 from netmedex.edge_evidence import annotate_evidence_ranks, remove_weak_evidence_edges
 from netmedex.graph import PubTatorGraphBuilder, load_graph
 from netmedex.layout import LAYOUT_MAX_NODES, force_directed_layout
+from netmedex.question_focus import apply_question_focus, find_question_anchors
 
 _GRAPH_CACHE: OrderedDict[tuple, nx.Graph] = OrderedDict()
 _GRAPH_CACHE_LOCK = threading.Lock()
@@ -87,6 +88,32 @@ def reference_layout(graph_path: str) -> dict | None:
     return pos
 
 
+_ANCHOR_CACHE: OrderedDict[tuple, set] = OrderedDict()
+
+
+def question_anchors(graph_path: str) -> set:
+    """Entities named in the graph's question (cached per graph file)."""
+    key = _file_key(graph_path)
+    with _GRAPH_CACHE_LOCK:
+        if key in _ANCHOR_CACHE:
+            return _ANCHOR_CACHE[key]
+    anchors = find_question_anchors(load_graph_cached(graph_path))
+    with _GRAPH_CACHE_LOCK:
+        _ANCHOR_CACHE[key] = anchors
+        while len(_ANCHOR_CACHE) > _LAYOUT_CACHE_SIZE:
+            _ANCHOR_CACHE.popitem(last=False)
+    return anchors
+
+
+def _safe_question_anchors(graph_path: str | None) -> set:
+    if not graph_path:
+        return set()
+    try:
+        return question_anchors(graph_path)
+    except OSError:
+        return set()
+
+
 def _safe_reference_layout(graph_path: str | None) -> dict | None:
     if not graph_path:
         return None
@@ -127,7 +154,17 @@ def rebuild_graph(
     community: bool = False,
     weighting_method: Literal["freq", "npmi"] = "freq",
     confidence_threshold: float = 0.0,
+    view: Literal["full", "focus"] = "full",
+    keep_nodes: set | None = None,
 ):
+    """Filtered graph for display or export.
+
+    ``view="focus"`` returns the question subnetwork of the filtered graph
+    (netmedex/question_focus.py) with radial positions; ``keep_nodes`` are node
+    ids the user added (Expand / Connect) and keeps if they pass the filters.
+    Falls back to the full view, with ``graph.graph["focus_unavailable"]``, when
+    no entity of the question is in the graph.
+    """
     # Scale cutoff if using NPMI (UI uses 0-1, backend uses 0-20)
     if weighting_method == "npmi":
         if isinstance(cut_weight, list):
@@ -248,7 +285,15 @@ def rebuild_graph(
     # FINAL CLEANUP: Remove isolated nodes potentially created by community detection
     # and compute layout on the final set of visible nodes.
     PubTatorGraphBuilder._remove_isolated_nodes(graph)
-    if with_layout:
+    focused = False
+    if view == "focus":
+        anchors = _safe_question_anchors(graph_path)
+        sub = apply_question_focus(graph, anchors, keep_nodes) if anchors else None
+        if sub is not None:
+            graph, focused = sub, True  # positions: radial layout around the anchors
+        else:
+            graph.graph["focus_unavailable"] = True
+    if with_layout and not focused:
         PubTatorGraphBuilder._set_network_layout(
             graph, reference_pos=_safe_reference_layout(graph_path)
         )

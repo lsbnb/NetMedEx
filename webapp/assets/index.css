@@ -1582,3 +1582,11 @@ body.modal-open:has(.floating-chat-window) {
 .graph-stats-bar { flex-wrap: wrap; row-gap: 4px; column-gap: 6px; padding: 8px 10px; }
 .graph-stat-sel { padding: 0 4px; }
 .graph-stat-of { font-size: 0.8em; }
+
+/* Graph view toggle (Question focus / Full network) */
+.graph-view-toggle .form-check-inline { margin-right: 14px; }
+.graph-view-status { font-size: 0.8rem; margin-top: 4px; color: rgba(255, 255, 255, 0.9); }
+.graph-view-status .anchor-swatch {
+    display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+    border: 2px solid #f59e0b; margin-right: 4px; vertical-align: -1px;
+}

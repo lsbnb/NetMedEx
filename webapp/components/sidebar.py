@@ -585,12 +585,39 @@ provenance_section = _graph_section(
     ],
 )
 
+graph_view_toggle = html.Div(
+    [
+        generate_param_title(
+            "View",
+            "Question focus: the entities named in your question (outlined, in the centre),\n"
+            "the links between them and their 5 strongest neighbours, arranged in rings\n"
+            "by distance from the question.\n"
+            "The whole literature network stays available as the base map: add nodes with\n"
+            "Expand Network or by tapping a node; filters apply to both.\n\n"
+            "Full network: every entity that passes the filters.",
+        ),
+        dbc.RadioItems(
+            id="graph-view-mode",
+            options=[
+                {"label": "Question focus", "value": "focus"},
+                {"label": "Full network", "value": "full"},
+            ],
+            value="focus",
+            inline=True,
+            className="graph-view-toggle",
+        ),
+        html.Div(id="graph-view-status", className="graph-view-status"),
+    ],
+    className="param",
+)
+
 find_focus_section = _graph_section(
     "graph-section-find",
     "bi-search",
     "Find & Focus",
-    "search, paths, isolate",
+    "view, search, paths, isolate",
     [
+        graph_view_toggle,
         generate_param_title(
             "Search Nodes",
             "Search nodes by name, ID, or aliases; separate several terms with commas.\n"
@@ -905,6 +932,9 @@ graph_settings_panel = html.Div(
 
 # Store to hold total statistics
 total_stats_store = dcc.Store(id="total-stats", data={"articles": 0, "nodes": 0, "edges": 0})
+# Raw ids of the nodes on the canvas: in Question focus, nodes the user added are
+# kept when a filter change rebuilds the view.
+focus_shown_nodes_store = dcc.Store(id="focus-shown-nodes", data=[])
 
 sidebar_toggle = dbc.Tabs(
     [
@@ -972,6 +1002,7 @@ sidebar = html.Div(
         graph_settings_panel,
         chat_panel,
         total_stats_store,
+        focus_shown_nodes_store,
         dcc.Store(id="search-history-store", storage_type="local", data=[]),
     ],
     className="sidebar",
