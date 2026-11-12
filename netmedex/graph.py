@@ -153,11 +153,15 @@ class PubTatorGraphBuilder:
         verify_relations: bool = False,
         verifier_llm_client=None,
         merge_duplicates: bool = False,
+        merge_concepts: bool = True,
     ) -> None:
         self.node_type = node_type
         # Merge nodes naming one concept under several ids (species orthologs,
         # GO/KEGG/HPO/MeSH duplicates) -- see netmedex/node_merge.py. Off by default.
         self.merge_duplicates = merge_duplicates
+        # Same-name Disease / Phenotype / process / pathway nodes (MeSH vs the
+        # HPO / GO ids our own NER adds) are always merged unless disabled.
+        self.merge_concepts = merge_concepts
         self.edge_method = edge_method
         self._mesh_only = node_type in ("mesh", "relation")
         self.num_articles = 0
@@ -453,13 +457,16 @@ class PubTatorGraphBuilder:
             return self.graph
 
         self._build_nodes(pmid_weights)
-        if self.merge_duplicates:
+        if self.merge_duplicates or self.merge_concepts:
             from netmedex.node_merge import merge_duplicate_nodes
 
-            stats = merge_duplicate_nodes(self.graph)
+            concepts_only = not self.merge_duplicates
+            stats = merge_duplicate_nodes(self.graph, concepts_only=concepts_only)
+            stats["scope"] = "concepts" if concepts_only else "all"
             self.graph.graph["merge_duplicates"] = stats
             logger.info(f"Merged duplicate nodes: {stats}")
-            self._build_nodes(pmid_weights)  # article counts of the merged nodes
+            if stats["nodes_removed"]:
+                self._build_nodes(pmid_weights)  # article counts of the merged nodes
         self._build_edges(pmid_weights, weighting_method)
 
         self._remove_edges_by_weight(self.graph, edge_weight_cutoff)

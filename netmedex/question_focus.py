@@ -64,6 +64,26 @@ def _article_count(data: dict) -> int:
     return int(count or 0)
 
 
+def _singular(name: str) -> str:
+    """Crude English singular of the last word, for matching "osteoblasts" in a
+    question to an "osteoblast" node and back. Names ending in -ss/-us/-is
+    (osteoporosis, virus) are left alone."""
+    if len(name) > 4 and name.endswith("ies"):
+        return name[:-3] + "y"
+    if len(name) > 4 and name.endswith("s") and not name.endswith(("ss", "us", "is")):
+        return name[:-1]
+    return name
+
+
+def _whole_word(stem: str) -> re.Pattern:
+    """Whole-word match of a name in singular or plural form."""
+    if stem.endswith("y") and len(stem) > 3:
+        forms = rf"(?:{re.escape(stem)}|{re.escape(stem[:-1])}ies)"
+    else:
+        forms = rf"{re.escape(stem)}(?:s|es)?"
+    return re.compile(rf"(?<![\w-]){forms}(?![\w-])")
+
+
 def find_question_anchors(graph: nx.Graph, texts: list[str] | None = None) -> set:
     """Nodes named in the question.
 
@@ -85,9 +105,11 @@ def find_question_anchors(graph: nx.Graph, texts: list[str] | None = None) -> se
         if _is_community(node):
             continue
         names = _node_names(data, node)
-        if any(n in text for n in names):
+        stems = {_singular(n) for n in names}
+        # Cheap prefilter; "therapy" must also pass for "therapies".
+        if any(n in text for n in [*names, *(t[:-1] if t.endswith("y") else t for t in stems)]):
             substring.add(node)
-            if any(re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", text) for n in names):
+            if any(_whole_word(n).search(text) for n in stems):
                 literal.add(node)
 
     # Category expansion from the existing matcher, minus its substring hits.

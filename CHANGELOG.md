@@ -83,6 +83,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed & Hardened
 
+- **"osteoblasts" in a question matched no entity**: the graph had no osteoblast node at all. PubTator3 has no primary-cell category, and NetMedEx's cell-type dictionary (`netmedex/cell_type_ner.py`) covered only stem, immune and liver cells and vesicles.
+  - **Cell-type dictionary:** now adds bone and cartilage cells (osteoblast, osteoclast, osteocyte, chondrocyte, adipocyte, fibroblast), neural cells (microglia, astrocyte, oligodendrocyte, neuron) and other primary cells (cardiomyocyte, smooth muscle, epithelial, keratinocyte, podocyte, pancreatic beta, mast, eosinophil, platelet, erythrocyte). Each has a Cell Ontology id.
+  - **No false matches:** "fibroblast growth factor", "platelet-derived" and "platelet activating factor" are not matched.
+  - **Plural matching:** question entities (`find_question_anchors`, used by Question focus and the NPMI topic nodes) now match singular and plural forms ("osteoblasts" ↔ osteoblast, "therapies" ↔ therapy) and still match whole words only.
+  - **Result:** on a 200-article icariin search, osteoblast is a node in 71 articles and a question entity next to icariin.
+- **Osteoporosis appeared as two nodes**: PubTator's MeSH Disease (D010024) and the HPO Phenotype (HP:0000939) that NetMedEx's phenotype NER adds split its evidence 96 / 98 articles.
+  - **Merged by default:** same-name Disease / Phenotype / BiologicalProcess / Pathway / CellularComponent nodes are now merged on every build (`PubTatorGraphBuilder(merge_concepts=True)`; pass False to keep them apart). The full duplicate merge (gene orthologs, gene alias pairs, other same-name nodes) stays opt-in.
+  - **Which node is kept:** when a Phenotype node merges with a same-name node of another type, the other one is kept, so osteoporosis stays a Disease (colour, Disease filter).
+  - **Effect on the test search:** 53 groups merged, 57 nodes removed, and osteoporosis is one node in 99 articles.
 - **NPMI edge weights** (`netmedex/npmi.py`, `PubTatorGraphBuilder._build_edges`). A review found three defects; on saved test graphs 77–81 % of edges with NPMI ≥ 0.5 rested on a single article.
   - **Citation weights put probabilities above 1:** with "Citation counts" on, entity and pair counts were summed citation weights (≥ 1.04 per article) but N stayed the article count, so p(x) could exceed 1 and broad hub pairs were forced to NPMI 1.0 (a pair at 0.55 unweighted scored 1.0). N is now the summed weight of all articles, and counts are clipped to N.
   - **Semantic / BioREx edges mixed units:** the joint count was the articles where the LLM (or BioREx) found a relation, while the marginals count every article mentioning the entity, so each missed extraction pulled NPMI down. The joint count is now the articles mentioning both entities (stored as `num_comention_articles`). The relations themselves still decide which edges exist and still drive Frequency weighting. On the test graphs 33–34 % of edges had more co-mention articles than extracted relations.

@@ -265,4 +265,5 @@ tests/*
 !tests/test_network_layout.py
 !tests/test_provenance.py
 !tests/test_npmi.py
+!tests/test_entity_coverage.py
 !tests/test_question_focus.py

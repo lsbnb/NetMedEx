@@ -216,6 +216,114 @@ _CELL_TYPE_CATALOG: list[tuple[str, str, list[str]]] = [
         ],
     ),
 
+    # --- Bone & Cartilage Cells ---
+    (
+        "Osteoblast",
+        "CL:0000062",
+        ["osteoblasts", "osteoblast", "osteoblastic cells", "osteoblastic cell"],
+    ),
+    (
+        "Osteoclast",
+        "CL:0000092",
+        ["osteoclasts", "osteoclast"],
+    ),
+    (
+        "Osteocyte",
+        "CL:0000137",
+        ["osteocytes", "osteocyte"],
+    ),
+    (
+        "Chondrocyte",
+        "CL:0000138",
+        ["chondrocytes", "chondrocyte"],
+    ),
+    (
+        "Adipocyte",
+        "CL:0000136",
+        ["adipocytes", "adipocyte", "fat cells"],
+    ),
+    # Plural only: "fibroblast growth factor" names a gene family.
+    (
+        "Fibroblast",
+        "CL:0000057",
+        ["fibroblasts", "fibroblast cells"],
+    ),
+
+    # --- Neural Cells ---
+    (
+        "Microglial cell",
+        "CL:0000129",
+        ["microglial cells", "microglial cell", "microglia"],
+    ),
+    (
+        "Astrocyte",
+        "CL:0000127",
+        ["astrocytes", "astrocyte"],
+    ),
+    (
+        "Oligodendrocyte",
+        "CL:0000128",
+        ["oligodendrocytes", "oligodendrocyte"],
+    ),
+    (
+        "Neuron",
+        "CL:0000540",
+        ["neurons", "neuron", "neuronal cells", "neuronal cell"],
+    ),
+
+    # --- Other Primary Cells ---
+    (
+        "Cardiac muscle cell",
+        "CL:0000746",
+        ["cardiomyocytes", "cardiomyocyte", "cardiac myocytes", "cardiac muscle cells"],
+    ),
+    (
+        "Smooth muscle cell",
+        "CL:0000192",
+        ["vascular smooth muscle cells", "smooth muscle cells", "smooth muscle cell"],
+    ),
+    (
+        "Epithelial cell",
+        "CL:0000066",
+        ["epithelial cells", "epithelial cell"],
+    ),
+    (
+        "Keratinocyte",
+        "CL:0000312",
+        ["keratinocytes", "keratinocyte"],
+    ),
+    (
+        "Podocyte",
+        "CL:0000653",
+        ["podocytes", "podocyte"],
+    ),
+    (
+        "Type B pancreatic cell",
+        "CL:0000169",
+        ["pancreatic beta cells", "pancreatic β-cells", "pancreatic β cells", "beta cells", "β-cells", "β cells"],
+    ),
+    (
+        "Mast cell",
+        "CL:0000097",
+        ["mast cells", "mast cell"],
+    ),
+    (
+        "Eosinophil",
+        "CL:0000771",
+        ["eosinophils", "eosinophil"],
+    ),
+    # Plural only: "platelet activating factor", "platelet count" are not cells.
+    (
+        "Platelet",
+        "CL:0000233",
+        ["platelets"],
+    ),
+    (
+        "Erythrocyte",
+        "CL:0000232",
+        ["erythrocytes", "erythrocyte", "red blood cells"],
+    ),
+
     # --- Extracellular Vesicles & Delivery Vehicles ---
     (
         "Exosome",
