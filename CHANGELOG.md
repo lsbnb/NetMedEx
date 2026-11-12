@@ -86,6 +86,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed & Hardened
 
+- **Chat replies came back in English to questions in Chinese** (`netmedex/chat.py`). The reply language was detected correctly, but the model often translated only the section headings and copied English prose from the abstracts. In the saved chats, 15 of 37 replies in Chinese sessions were mostly English.
+  - **Prompt:** the Layer 1 / Layer 3 labels (Evidence Source, Key Finding, Direct Quote, Causal Path) now have translations, and the prompt states that the findings themselves must be in the question's language.
+  - **Check after every reply:** a reply with two or more prose lines in another language is rewritten into the question's language by one extra LLM call. This covers CJK, English, and Spanish / French / German / Portuguese / Italian / Dutch.
+  - **What the rewrite keeps:** entity names, PMIDs, URLs and study-type tags are swapped for placeholders first, so the answer's paths still match graph nodes for "Focus Network Path".
+  - **Fallback:** if the rewrite fails, is truncated or loses entity names, the original reply is kept.
 - **The Re-layout, A→B→C Flow and Causal Only buttons always looked pressed**: the sidebar's generic button style painted them solid navy whether they were on or off, and clicking Re-layout or Flow again did nothing useful.
   - **On/off look:** off is an outline; on is filled amber with a pressed shadow (`aria-pressed` is set too).
   - **Re-layout and Flow are now toggles**, one at a time. Turning one off puts the nodes back where they were before the first arrangement. A graph rebuild turns both off.

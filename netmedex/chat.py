@@ -205,6 +205,14 @@ Synthesize relevant information from the context using a strict three-layer reas
   - **Japanese**: `[直接回答]`
   - **Korean**: `[직접 답변]`
 
+**Layer 1 / Layer 3 label translations (non-English only):** Evidence Source / Key Finding / Direct Quote / Causal Path
+  - **Traditional Chinese**: 文獻來源 / 關鍵發現 / 原文引述 / 因果路徑
+  - **Japanese**: 文献ソース / 主な知見 / 原文引用 / 因果パス
+  - **Korean**: 문헌 출처 / 주요 발견 / 원문 인용 / 인과 경로
+  - **Any other language**: translate these labels too; never leave them in English.
+
+The labels are not the only thing to translate: every Key Finding, hypothesis, explanation and summary sentence must be written in {LANGUAGE}, even though the abstracts in the CONTEXT are in English.
+
 **Sub-label translations (non-English only):**
   - **Traditional Chinese**: 假說、圖譜路徑、每條邊的證據、路徑信心度、推測原因、意義、機制主張、因果鏈、證據表、因果信心度、最弱環節、替代解釋、可測試預測、建議驗證方式、直接支持的內容？、推論的內容？、機制上合理的假說？
   - **Japanese**: 仮説、グラフパス、各エッジの証拠、パス信頼度、推測の理由、示唆、機序的主張、因果連鎖、証拠表、因果信頼度、最弱リンク、代替説明、検証可能な予測、推奨検証方法、直接支持された内容は？、推論された内容は？、機序的に妥当な仮説は？
@@ -976,6 +984,146 @@ Each question MUST:
             res = re.sub(pat, rep, res)
         return res
 
+    _CJK_LANGUAGES = {"Traditional Chinese", "Simplified Chinese", "Chinese", "Japanese", "Korean"}
+    _LATIN_LANGUAGES = {"Spanish", "French", "German", "Portuguese", "Italian", "Dutch"}
+    _ENGLISH_STOPWORDS = frozenset(
+        "the and of is are with that this which from by these was were have has its their".split()
+    )
+
+    @classmethod
+    def _reply_language_mismatch(cls, text: str, language: str) -> bool:
+        """True when a reply is not written in ``language``.
+
+        Models often translate only the section headings and keep English prose
+        copied from the English abstracts. Checked per line, ignoring quoted evidence,
+        PMIDs, URLs, code and short bold names (gene / drug names stay as is):
+        two or more prose lines in the wrong language count as a mismatch.
+        """
+        if not text or not language:
+            return False
+        # "⚠️ [Text-Only ...]" is a fixed marker the prompt prescribes in English.
+        body = re.sub(r"\[PMID[^\]]*\]|https?://\S+|`[^`\n]*`|⚠️\s*\[[^\]\n]*\]", " ", text)
+        body = re.sub(r'\*"[^"\n]*"\*|"[^"\n]{20,}"|“[^”\n]{20,}”', " ", body)
+        body = re.sub(r"\*\*[^*\n]{1,40}\*\*", " ", body)
+        cjk = re.compile(r"[぀-ヿ㐀-鿿가-힯]")
+        wrong = 0
+        for line in body.splitlines():
+            if line.lstrip().startswith("|"):
+                line = line.replace("|", " ")
+            words = re.findall(r"[A-Za-z]{2,}", line)
+            n_cjk = len(cjk.findall(line))
+            if language in cls._CJK_LANGUAGES:
+                wrong += len(words) >= 8 and n_cjk < 4
+            elif language == "English":
+                wrong += n_cjk >= 6
+            elif language in cls._LATIN_LANGUAGES:
+                stop = sum(w.lower() in cls._ENGLISH_STOPWORDS for w in words)
+                wrong += len(words) >= 8 and stop / len(words) > 0.15
+        return wrong >= 2
+
+    # Spans a reply translation must not touch: entity names are matched against
+    # the graph to highlight the answer's paths ("Focus Network Path"), and
+    # models translate them ("Resveratrol" -> "白藜蘆醇") even when told not to.
+    _PROTECTED_SPAN = re.compile(
+        r"\[PMID[^\]\n]*\]"                                   # citations
+        r"|\[Cited PMIDs:[^\]\n]*\]"
+        r"|https?://\S+"
+        r"|`[^`\n]+`"                                          # code-formatted names
+        r"|\*\*(?P<bold>[^*\s](?:[^*\n]{0,58}[^*\s])?)\*\*(?![:：])"              # **Entity**; labels are checked in mask()
+        r"|(?<=→ )[A-Za-z0-9][^→\n:：,;\[\]()*`]{0,60}?(?=\s*(?:→|[:：,;\[]|$))"  # → Entity
+        r"|[A-Za-z0-9][^→\n:：,;\[\]()*`]{0,60}?(?= →)",       # Entity →
+        re.M,
+    )
+
+    @classmethod
+    def _protect_spans(cls, text: str) -> tuple[str, list[str]]:
+        kept: list[str] = []
+
+        def mask(match):
+            span = match.group(0)
+            bold = match.group("bold")
+            if bold is not None:
+                # **Label:** and already-translated bold text are translated/kept as is.
+                if bold.rstrip().endswith((":", "：")) or re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", bold):
+                    return span
+                span = bold
+            if not re.search(r"[A-Za-z0-9]", span):
+                return match.group(0)
+            kept.append(span)
+            token = f"⟦{len(kept) - 1}⟧"
+            return f"**{token}**" if bold is not None else token
+
+        return cls._PROTECTED_SPAN.sub(mask, text), kept
+
+    @staticmethod
+    def _restore_spans(text: str, kept: list[str]) -> tuple[str, int]:
+        restored = 0
+
+        def unmask(match):
+            nonlocal restored
+            i = int(match.group(1))
+            if i < len(kept):
+                restored += 1
+                return kept[i]
+            return match.group(0)
+
+        return re.sub(r"⟦(\d+)⟧", unmask, text), restored
+
+    def _ensure_reply_language(self, content: str, language: str) -> str:
+        """Translate a reply that came back (partly) in another language.
+
+        One extra LLM call, only on a mismatch; on any failure the original
+        reply is kept. Entity names, PMIDs and URLs are swapped for ⟦n⟧ tokens
+        first and put back afterwards, so they come back unchanged."""
+        if not self._reply_language_mismatch(content, language):
+            return content
+        complete = getattr(self.llm, "chat_completion_text", None)
+        if not callable(complete):
+            return content
+        logger.warning("Reply not in %s; translating it", language)
+        masked, kept = self._protect_spans(content)
+        model = getattr(self.llm, "model", "") or ""
+        max_tokens = min(16000, max(2000, len(content)))
+        if _is_reasoning_model(model):
+            max_tokens += 6000
+        try:
+            translated = complete(
+                messages=[
+                    {"role": "system", "content": (
+                        f"Rewrite the response below entirely in {language}. Translate every "
+                        "heading, label, sentence, table cell and quoted evidence. Copy every "
+                        "token of the form ⟦n⟧ exactly once and unchanged, in the right place "
+                        "in the sentence. Keep the markdown structure (headings, bullets, "
+                        "tables, bold, arrows), numbers, and markers such as [Q1: ...] "
+                        "(translate the question inside). Do not add, drop or summarise "
+                        "content. Output only the rewritten response."
+                    )},
+                    {"role": "user", "content": masked},
+                ],
+                temperature=0,
+                max_tokens=max_tokens,
+                timeout=300.0,
+            )
+        except Exception as e:
+            logger.warning("Reply translation failed (%s); keeping the original", e)
+            return content
+        if not isinstance(translated, str):
+            return content
+        translated = re.sub(
+            r"<thinking_english>.*?</thinking_english>", "", translated, flags=re.IGNORECASE | re.DOTALL
+        ).strip()
+        translated, restored = self._restore_spans(translated, kept)
+        # A truncated translation, or one that dropped the entity names, is worse
+        # than a mixed-language answer.
+        if (
+            len(translated) < 0.3 * len(content)
+            or getattr(self.llm, "last_completion_finish_reason", "") == "length"
+            or (kept and restored < 0.8 * len(kept))
+        ):
+            logger.warning("Reply translation incomplete; keeping the original")
+            return content
+        return translated
+
     def _finalize_chat_turn(
         self,
         user_msg: ChatMessage,
@@ -991,8 +1139,10 @@ Each question MUST:
         grounding tiers so citation handling and history bookkeeping never
         diverge between them.
         """
-        if getattr(self, "session_language", "English") == "English":
+        reply_language = getattr(self, "session_language", "English") or "English"
+        if reply_language == "English":
             assistant_content = self._clean_english_purity(assistant_content)
+        assistant_content = self._ensure_reply_language(assistant_content, reply_language)
 
         if final_sources is None:
             cited_pmids = set(
