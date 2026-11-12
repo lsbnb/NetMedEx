@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Paths in chat replies are clickable and show on the network** (`webapp/callbacks/chat_path_show.py`). Any reply line that names a path — "**A** —[inhibits]→ **B**", "`A` —[rel]→ `B` —[rel]→ `C`", "A → B → C: [PMID]" — is underlined; clicking it highlights the path and zooms to it.
+  - **Nodes not in the view are added:** the question focus shows a few dozen of several hundred nodes. Names are matched against the full network (name, aliases, "Sirtuin-1 (SIRT1)", plurals), and missing nodes are placed next to the path. Expand → Undo removes them.
+  - **Unlinked names:** two named entities without a direct edge are joined through the network (up to 3 edges). Names not in the network are reported in a short message.
+  - **Off again:** click the line again, or tap the canvas.
+- **Pop-out Chat opens as a strip on the right of the page**. It is full height and the graph narrows to fit, so the chat never covers the network.
+  - **Width:** drag the strip's left edge (320 px to 70% of the window; default about a third of the window). The width is remembered.
+  - **Minimize** shrinks it to a 46 px column with the chat icon; click it to restore.
+  - **Floating window:** a new header button switches between strip and floating window. The choice is remembered in the browser.
+  - **No horizontal scrolling in the chat window:** long words, code and PMID lists wrap. A table too wide for the window (the 8-column causal evidence table needs about 900 px) is shown as one card per row, each value labelled with its column name. Checked at 1366 and 1600 px wide: no horizontal scroll in the chat or on the page.
 - **Save the network as an image**: a camera menu at the top-right of the graph canvas and an "Image (PNG)" button under Export save the network as drawn (layout, filters, highlights).
   - **Choices:** PNG of the whole network (high resolution, up to ~6,000 px on the long side; 4,280 × 4,208 px on the test graph), PNG of the current view (3× screen resolution), PNG with a transparent background, or JPG.
   - **Details:** a margin keeps edge labels from being cut off. Files are named `netmedex_network_<date>-<time>.png`. Images are made in the browser; nothing is sent to the server.
@@ -91,6 +100,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Cause, part 2 (direction):** the merge kept each edge's `source_id` pointing at the absorbed node. Both the network drawing and Chat's graph context then read such edges backwards. For example, "Se nanoparticles ameliorates neuroinflammation" was drawn as neuroinflammation → the merged node. 30 of 555 edges were affected on that graph and 41–52 on other semantic graphs.
   - **Fixed:** "-" no longer counts as an identifier, and merges move `source_id` and mechanism-event endpoints to the kept node.
   - **Graphs saved before the fix:** the source is recovered from the absorbed node's type or name (28 of the 30 edges on the example graph). An edge whose source cannot be recovered is drawn without an arrow instead of a wrong one. Rebuild these graphs to split the wrongly merged node.
+- **The network rearranged itself and did not go back**. Measured on the test graph (27-node question focus, 443-node full network):
+  - **Enter in Search Nodes** moved 9 nodes; clearing the search left them there. Clearing the search now puts them back.
+  - **Isolate** moved 8–9 nodes; switching it off left them there. Switching it off now puts them back. It also re-arranges only when the focused set changes.
+  - **Changing the layout while nodes are highlighted** now counts as Re-layout: the button lights up, and clicking it puts the nodes back.
+  - All of these share the Re-layout / A→B→C Flow mechanism, which records the positions from before the first arrangement.
+  - **The same network was drawn differently each time**: switching Full network → Question focus → Full network moved all 443 nodes, because fCoSE uses random numbers. Layouts now run with a fixed seed, and the same network and settings give identical positions.
 - **Chat replies came back in English to questions in Chinese** (`netmedex/chat.py`). The reply language was detected correctly, but the model often translated only the section headings and copied English prose from the abstracts. In the saved chats, 15 of 37 replies in Chinese sessions were mostly English.
   - **Prompt:** the Layer 1 / Layer 3 labels (Evidence Source, Key Finding, Direct Quote, Causal Path) now have translations, and the prompt states that the findings themselves must be in the question's language.
   - **Check after every reply:** a reply with two or more prose lines in another language is rewritten into the question's language by one extra LLM call. This covers CJK, English, and Spanish / French / German / Portuguese / Italian / Dutch.

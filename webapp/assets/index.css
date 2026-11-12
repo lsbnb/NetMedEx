@@ -140,6 +140,9 @@ h4 {
     background-color: var(--MAIN-BACKGROUND);
     max-height: calc(100% - 1px);
     max-width: calc(100% - 450px);
+    /* Let the graph shrink when the chat strip takes room on the left
+       (a flex item never shrinks below its content's width by default). */
+    min-width: 0;
     padding: 10px 10px 0 10px;
 }
 
@@ -1139,6 +1142,229 @@ a:hover {
     max-height: none !important;
     margin: 0 !important;
     resize: none !important;
+}
+
+/* Strip mode: a full-height column at the right of the page. The chat window
+   is a child of the page's flex row, so in normal flow it narrows the graph
+   instead of covering it. Drag its left edge to change the width. */
+.independent-floating-chat.is-strip:not(.is-maximized) {
+    position: relative;
+    order: 99;
+    flex: 0 0 auto;
+    left: auto;
+    top: auto;
+    right: auto;
+    bottom: auto;
+    width: var(--chat-strip-width, clamp(420px, 34vw, 640px));
+    min-width: 320px;
+    max-width: 70vw;
+    height: 100vh;
+    max-height: 100vh;
+    border-radius: 0;
+    border: none;
+    border-left: 1px solid rgba(0, 0, 0, 0.16);
+    box-shadow: -2px 0 12px rgba(15, 23, 42, 0.12);
+    resize: none;
+    z-index: 5;
+    transition: none;
+}
+
+/* Left-edge handle for resizing the strip (the native resize corner would sit
+   at the window's right edge, where it cannot be dragged outwards). */
+.chat-strip-resizer {
+    display: none;
+}
+
+.independent-floating-chat.is-strip:not(.is-maximized):not(.is-minimized) .chat-strip-resizer {
+    display: block;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 6px;
+    cursor: col-resize;
+    z-index: 2;
+}
+
+.chat-strip-resizer:hover,
+.chat-strip-resizing .chat-strip-resizer {
+    background: rgba(13, 148, 136, 0.35);
+}
+
+body.chat-strip-resizing {
+    cursor: col-resize;
+    user-select: none;
+}
+
+/* No horizontal scrolling in the chat window: long words, tables, code and
+   images wrap or shrink to the window width. */
+.independent-floating-chat .floating-chat-body {
+    overflow-x: hidden !important;
+}
+
+.independent-floating-chat .chat-message-assistant-content,
+.independent-floating-chat .chat-message-user-content,
+.independent-floating-chat .message-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.independent-floating-chat .message-text table {
+    width: 100%;
+    table-layout: auto;
+}
+
+.independent-floating-chat .message-text th,
+.independent-floating-chat .message-text td {
+    padding: 6px 8px;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+    text-transform: none;
+    letter-spacing: 0;
+}
+
+/* A table wider than the chat (the 8-column causal evidence table needs about
+   900 px) is shown as one card per row, each cell labelled with its column
+   name (data-label is filled in by clientside_scripts_v10.js). */
+.independent-floating-chat .floating-chat-body {
+    container-type: inline-size;
+}
+
+@container (max-width: 900px) {
+    .message-text table.chat-table-stacked,
+    .message-text table.chat-table-stacked tbody,
+    .message-text table.chat-table-stacked tr,
+    .message-text table.chat-table-stacked td {
+        display: block;
+        width: 100%;
+    }
+
+    .message-text table.chat-table-stacked thead {
+        display: none;
+    }
+
+    .message-text table.chat-table-stacked tr {
+        margin-bottom: 10px;
+        border: 1px solid #d7dee6;
+        border-radius: 8px;
+        overflow: hidden;
+    }
+
+    .message-text table.chat-table-stacked td {
+        display: grid;
+        grid-template-columns: minmax(80px, 32%) 1fr;
+        gap: 8px;
+        border-bottom: 1px solid #edf1f5;
+        overflow-wrap: break-word;
+    }
+
+    .message-text table.chat-table-stacked td:last-child {
+        border-bottom: none;
+    }
+
+    .message-text table.chat-table-stacked td::before {
+        content: attr(data-label);
+        font-weight: 600;
+        color: #0f766e;
+    }
+}
+
+.independent-floating-chat .message-text pre,
+.independent-floating-chat .message-text code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.independent-floating-chat .message-text img,
+.independent-floating-chat .message-text svg {
+    max-width: 100%;
+    height: auto;
+}
+
+.independent-floating-chat .floating-chat-footer .row {
+    margin-left: 0;
+    margin-right: 0;
+}
+
+.independent-floating-chat.is-strip .drag-handle-icon {
+    display: none;
+}
+
+.independent-floating-chat.is-strip .floating-chat-header {
+    cursor: default;
+}
+
+/* Minimized strip: a thin column with only the chat icon; click to restore. */
+.independent-floating-chat.is-strip.is-minimized:not(.is-maximized) {
+    width: 46px !important;
+    min-width: 46px !important;
+    height: 100vh !important;
+    max-height: 100vh !important;
+}
+
+.independent-floating-chat.is-strip.is-minimized .floating-chat-header {
+    height: 100%;
+    border-radius: 0;
+    padding: 12px 0;
+    cursor: pointer;
+    align-items: flex-start;
+}
+
+.independent-floating-chat.is-strip.is-minimized .floating-chat-header .col-auto,
+.independent-floating-chat.is-strip.is-minimized .floating-chat-header .modal-title-text,
+.independent-floating-chat.is-strip.is-minimized .floating-chat-header .badge {
+    display: none !important;
+}
+
+.independent-floating-chat.is-strip.is-minimized .floating-chat-header .bi-chat-dots-fill {
+    margin: 0 auto !important;
+    font-size: 1.25rem;
+}
+
+/* Paths named in a chat reply ("A —[inhibits]→ B", "A → B → C") are
+   clickable and show the path on the network. */
+.chat-path-line {
+    cursor: pointer;
+    border-radius: 6px;
+    transition: background-color 0.15s ease;
+}
+
+.chat-path-line > strong,
+.chat-path-line > code {
+    text-decoration: underline dotted #0d9488;
+    text-underline-offset: 3px;
+}
+
+.chat-path-line:hover {
+    background-color: rgba(13, 148, 136, 0.08);
+}
+
+.chat-path-line.active {
+    background-color: rgba(245, 158, 11, 0.16);
+    box-shadow: inset 3px 0 0 #f59e0b;
+}
+
+.chat-path-line ul,
+.chat-path-line ol {
+    cursor: auto;
+}
+
+.chat-path-line.pending {
+    opacity: 0.6;
+}
+
+.chat-path-toast {
+    position: fixed;
+    z-index: 3000;
+    max-width: 420px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: #0f172a;
+    color: #ffffff;
+    font-size: 0.85rem;
+    line-height: 1.4;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.3);
+    pointer-events: none;
 }
 
 /* Ensure body does not lock scroll when floating modal is open */

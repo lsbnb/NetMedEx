@@ -67,10 +67,35 @@ function netmedexPackComponents(cy) {
   });
   return true;
 }
+// fCoSE / CoSE draw on Math.random, so the same network and settings came out
+// differently each time (switching Full network -> Question focus -> Full
+// network moved all 443 nodes). Each layout runs with a fixed seed instead;
+// the computation is synchronous, and Math.random is restored as soon as the
+// positions are ready.
+function netmedexSeededRandom(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const NETMEDEX_NATIVE_RANDOM = Math.random;
+function netmedexRestoreRandom() {
+  Math.random = NETMEDEX_NATIVE_RANDOM;
+}
 function netmedexBindComponentPacking() {
   const cy = netmedexChatGraph();
   if (!cy || cy._netmedexPackBound) return;
   cy._netmedexPackBound = true;
+  cy.on("layoutstart", function () {
+    Math.random = netmedexSeededRandom(20261112);
+    // Safety net in case a layout never reports ready/stop.
+    setTimeout(netmedexRestoreRandom, 0);
+  });
+  cy.on("layoutready layoutstop", netmedexRestoreRandom);
   cy.on("layoutstop", function (evt) {
     const opts = (evt.layout && evt.layout.options) || {};
     if (opts.name !== "fcose" && opts.name !== "cose") return;
@@ -1536,18 +1561,24 @@ window.dash_clientside.clientside = {
       addChunkedIdRules(isolateHideNodes, "node", { display: "none" });
       addChunkedIdRules(isolateHideEdges, "edge", { display: "none" });
 
-      if (!window._netmedexWasIsolated) {
-        window._netmedexWasIsolated = true;
+      // Re-arrange once per focus set; the positions from before the first
+      // arrangement are kept, and turning Isolate off puts the nodes back.
+      const isolateKey = Array.from(activeFocusedNodes).sort().join("|");
+      if (window._netmedexIsolateKey !== isolateKey) {
+        window._netmedexIsolateKey = isolateKey;
         setTimeout(function() {
           try {
-            if (typeof netmedexRelayoutSubnetwork === "function") {
-              netmedexRelayoutSubnetwork();
-            }
+            if (typeof netmedexArrange === "function") netmedexArrange("isolate");
           } catch (e) {}
         }, 140);
       }
-    } else {
-      window._netmedexWasIsolated = false;
+    } else if (window._netmedexIsolateKey) {
+      window._netmedexIsolateKey = null;
+      setTimeout(function() {
+        try {
+          if (typeof netmedexEndAutoArrange === "function") netmedexEndAutoArrange("isolate");
+        } catch (e) {}
+      }, 0);
     }
 
     return new_stylesheet.map(rule => {
@@ -1659,7 +1690,7 @@ window.dash_clientside.clientside = {
     setTimeout(function () {
       const highlighted = (typeof netmedexGetHighlightedElements === "function") ? netmedexGetHighlightedElements() : null;
       if (highlighted) {
-        netmedexRelayoutSubnetwork(layoutName, repulsion);
+        netmedexArrange("relayout-subnetwork-btn", layoutName, repulsion);
       }
     }, 60);
     return window.dash_clientside.no_update;
@@ -2405,7 +2436,14 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     if (e.target.closest("button, .btn, a, input, textarea")) return;
 
     activeDialog = getModalDialog();
-    if (!activeDialog || activeDialog.classList.contains("is-maximized")) return;
+    if (
+      !activeDialog ||
+      activeDialog.classList.contains("is-maximized") ||
+      activeDialog.classList.contains("is-strip")
+    ) {
+      activeDialog = null;
+      return;
+    }
 
     const rect = activeDialog.getBoundingClientRect();
     isDragging = true;
@@ -2453,8 +2491,161 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     }
   });
 
+  // Strip (left column) vs floating window. The choice is remembered per browser.
+  const LAYOUT_KEY = "netmedex.chatLayout";
+  function preferredLayout() {
+    try {
+      return localStorage.getItem(LAYOUT_KEY) === "float" ? "float" : "strip";
+    } catch (err) {
+      return "strip";
+    }
+  }
+  // The strip changes the graph's width without a window resize; Cytoscape
+  // only re-measures its canvas on window resize.
+  let resizeTimer = null;
+  function refitGraph() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      window.dispatchEvent(new Event("resize"));
+      const cy = typeof netmedexChatGraph === "function" ? netmedexChatGraph() : null;
+      if (cy) cy.resize();
+    }, 60);
+  }
+  const WIDTH_KEY = "netmedex.chatStripWidth";
+  function applyStripWidth(dialog, width) {
+    if (!dialog) return;
+    if (width) dialog.style.setProperty("--chat-strip-width", width + "px");
+    else dialog.style.removeProperty("--chat-strip-width");
+  }
+  function storedStripWidth() {
+    try {
+      const w = parseInt(localStorage.getItem(WIDTH_KEY) || "", 10);
+      return w >= 320 ? w : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  // Drag the strip's left edge to resize it.
+  let resizing = null;
+  document.addEventListener("mousedown", function (e) {
+    if (!e.target.closest(".chat-strip-resizer")) return;
+    const dialog = getModalDialog();
+    if (!dialog || !dialog.classList.contains("is-strip")) return;
+    resizing = { dialog: dialog, right: dialog.getBoundingClientRect().right };
+    document.body.classList.add("chat-strip-resizing");
+    e.preventDefault();
+  });
+  document.addEventListener("mousemove", function (e) {
+    if (!resizing) return;
+    const max = Math.floor(window.innerWidth * 0.7);
+    const width = Math.max(320, Math.min(max, Math.round(resizing.right - e.clientX)));
+    resizing.width = width;
+    applyStripWidth(resizing.dialog, width);
+  });
+  document.addEventListener("mouseup", function () {
+    if (!resizing) return;
+    document.body.classList.remove("chat-strip-resizing");
+    if (resizing.width) {
+      try {
+        localStorage.setItem(WIDTH_KEY, String(resizing.width));
+      } catch (err) {
+        /* the width lasts until reload */
+      }
+    }
+    resizing = null;
+    refitGraph();
+  });
+
+  function applyLayout(dialog, layout) {
+    if (!dialog) return;
+    applyStripWidth(dialog, storedStripWidth());
+    const strip = layout === "strip";
+    dialog.classList.toggle("is-strip", strip);
+    // Clear positions and sizes left over from dragging / resizing the other mode.
+    ["position", "left", "top", "right", "bottom", "margin", "width", "height"].forEach(
+      function (prop) { dialog.style.removeProperty(prop); }
+    );
+    const icon = document.getElementById("floating-chat-layout-icon");
+    if (icon) icon.className = strip ? "bi bi-window" : "bi bi-layout-sidebar";
+    const btn = document.getElementById("floating-chat-layout-btn");
+    if (btn) {
+      btn.title = strip
+        ? "Switch to a floating window / 切換為浮動視窗"
+        : "Dock as a strip on the right / 改為右側長條";
+    }
+    refitGraph();
+  }
+
+  // Tables in the chat window: give each cell its column name so a table too
+  // wide for the window can be shown as one labelled card per row (CSS).
+  function labelTables(root) {
+    root.querySelectorAll(".message-text table:not(.chat-table-stacked)").forEach(function (table) {
+      const heads = Array.from(table.querySelectorAll("thead th")).map(function (th) {
+        return th.textContent.trim();
+      });
+      if (heads.length < 3) return;
+      table.querySelectorAll("tbody tr").forEach(function (tr) {
+        Array.from(tr.children).forEach(function (td, i) {
+          if (heads[i]) td.setAttribute("data-label", heads[i]);
+        });
+      });
+      table.classList.add("chat-table-stacked");
+    });
+  }
+
+  // Opening, closing and resizing the strip all change the graph's width.
+  function watchDialog() {
+    const dialog = getModalDialog();
+    if (!dialog) {
+      setTimeout(watchDialog, 500);
+      return;
+    }
+    applyLayout(dialog, preferredLayout());
+    const content = document.getElementById("modal-chat-content") || dialog;
+    labelTables(content);
+    new MutationObserver(function () { labelTables(content); }).observe(content, {
+      childList: true,
+      subtree: true,
+    });
+    new MutationObserver(refitGraph).observe(dialog, {
+      attributes: true,
+      attributeFilter: ["style", "class"],
+    });
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(function () {
+        if (dialog.classList.contains("is-strip")) refitGraph();
+      }).observe(dialog);
+    }
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", watchDialog);
+  } else {
+    watchDialog();
+  }
+
   // Minimize, Maximize & Popout Actions
   document.addEventListener("click", function (e) {
+    const layoutBtn = e.target.closest("#floating-chat-layout-btn");
+    if (layoutBtn) {
+      e.stopPropagation();
+      const dialog = getModalDialog();
+      if (!dialog) return;
+      const next = dialog.classList.contains("is-strip") ? "float" : "strip";
+      try {
+        localStorage.setItem(LAYOUT_KEY, next);
+      } catch (err) {
+        /* private mode: the choice lasts until reload */
+      }
+      if (dialog.classList.contains("is-maximized")) {
+        dialog.classList.remove("is-maximized");
+        const maxIcon = document.getElementById("floating-chat-maximize-icon");
+        if (maxIcon) maxIcon.className = "bi bi-arrows-fullscreen";
+      }
+      applyLayout(dialog, next);
+      return;
+    }
+
     const minBtn = e.target.closest("#floating-chat-minimize-btn");
     if (minBtn) {
       e.stopPropagation();
@@ -2818,8 +3009,43 @@ function netmedexWatchGraphRebuild(cy) {
   cy._netmedexArrangeHooked = true;
   cy.on("add remove", function() {
     if (window._netmedexArrange.mode) netmedexResetArrange();
+    // New positions: Isolate arranges the new graph again.
+    window._netmedexIsolateKey = null;
   });
 }
+
+// Every automatic or manual re-arrangement goes through here, so the
+// positions from before the first one are kept and can be put back:
+//   relayout-subnetwork-btn / hierarchical-subnetwork-btn  - the toggle buttons
+//   "search"  - Enter in Search Nodes; clearing the search puts nodes back
+//   "isolate" - Isolate switched on; switching it off puts nodes back
+// A button mode takes precedence over an automatic one.
+function netmedexArrange(mode, layoutName, repulsion) {
+  const cy = netmedexChatGraph();
+  if (!cy) return false;
+  netmedexWatchGraphRebuild(cy);
+  const state = window._netmedexArrange;
+  let saved = state.saved;
+  if (!saved) {
+    saved = {};
+    cy.nodes().forEach(function(n) {
+      if (!n.isParent()) saved[n.id()] = { x: n.position("x"), y: n.position("y") };
+    });
+  }
+  const layout = layoutName || NETMEDEX_ARRANGE_BUTTONS[mode] || undefined;
+  if (!netmedexRelayoutSubnetwork(layout, repulsion)) return false;
+  const isButton = (m) => Object.prototype.hasOwnProperty.call(NETMEDEX_ARRANGE_BUTTONS, m);
+  const next = isButton(mode) || !isButton(state.mode) ? mode : state.mode;
+  window._netmedexArrange = { mode: next, saved: saved };
+  Object.keys(NETMEDEX_ARRANGE_BUTTONS).forEach((id) => netmedexSetToggleButton(id, id === next));
+  return true;
+}
+window.netmedexArrange = netmedexArrange;
+
+function netmedexEndAutoArrange(mode) {
+  if (window._netmedexArrange.mode === mode) netmedexRestoreArrange();
+}
+window.netmedexEndAutoArrange = netmedexEndAutoArrange;
 
 function netmedexRestoreArrange() {
   const cy = netmedexChatGraph();
@@ -2851,25 +3077,22 @@ document.addEventListener("click", function(e) {
     netmedexRestoreArrange();
     return;
   }
-  // Remember the positions before the first arrangement only, so switching
+  // Positions from before the first arrangement are kept, so switching
   // between Re-layout and Flow still returns to the original view.
-  const saved = state.saved || {};
-  if (!state.saved) {
-    cy.nodes().forEach(function(n) {
-      if (!n.isParent()) saved[n.id()] = { x: n.position("x"), y: n.position("y") };
-    });
-  }
-  if (!netmedexRelayoutSubnetwork(NETMEDEX_ARRANGE_BUTTONS[btn.id] || undefined)) return;
-  window._netmedexArrange = { mode: btn.id, saved: saved };
-  Object.keys(NETMEDEX_ARRANGE_BUTTONS).forEach((id) => netmedexSetToggleButton(id, id === btn.id));
+  netmedexArrange(btn.id);
 });
 
 // Also trigger subnetwork relayout when user presses Enter in Search Nodes input
 document.addEventListener("keydown", function(e) {
   if (e.key === "Enter" && e.target && e.target.id === "graph-node-search") {
     setTimeout(function() {
-      netmedexRelayoutSubnetwork();
+      if (e.target.value.trim()) netmedexArrange("search");
     }, 300);
+  }
+});
+document.addEventListener("input", function(e) {
+  if (e.target && e.target.id === "graph-node-search" && !e.target.value.trim()) {
+    netmedexEndAutoArrange("search");
   }
 });
 
@@ -2979,3 +3202,133 @@ document.addEventListener("click", function(e) {
   }[item.id];
   netmedexSaveGraphImage(options);
 });
+
+
+// Paths named in a chat reply are clickable: "A —[inhibits]→ B",
+// "**A** —[rel]→ **B**", "`A` —[rel]→ `B` —[rel]→ `C`", "A → B → C: [PMID]".
+// A click asks the server (chat_path_show.py) to match the names to graph
+// nodes, add any that are not in the current view, and highlight the path.
+(function netmedexChatPathLinks() {
+  const ARROW = /\s*(?:[—–-]+\s*\[[^\]\n]*\]\s*(?:→|->|⟶)|→|⟶|->)\s*/;
+  const BLOCKS = "li, p, h3, h4, h5";
+
+  // Text of the element itself, without nested lists, tables or code blocks.
+  function ownText(el) {
+    const clone = el.cloneNode(true);
+    clone.querySelectorAll("ul, ol, table, pre").forEach((n) => n.remove());
+    return clone.textContent || "";
+  }
+
+  function pathNames(text) {
+    if (!ARROW.test(text)) return null;
+    const parts = text.split(ARROW).map((s) => s.trim());
+    if (parts.length < 2) return null;
+    const names = parts.map(function (part, i) {
+      let s = part;
+      if (i === 0) s = s.split(/[:：]/).pop();               // "因果路徑：A"
+      if (i === parts.length - 1) s = s.split(/[:：\[,;，；]/)[0]; // "B: [PMID:..], relation: x"
+      s = s.replace(/^[•\-\s]+/, "").replace(/[*`]/g, "").trim();
+      return s;
+    }).filter((s) => s.length >= 2 && s.length <= 80 && !/^[A-Z]$/.test(s));
+    return names.length >= 2 ? names : null;
+  }
+
+  function scan() {
+    document.querySelectorAll(
+      "#chat-messages .chat-message-assistant .message-text, #modal-chat-content .chat-message-assistant .message-text"
+    ).forEach(function (root) {
+      root.querySelectorAll(BLOCKS).forEach(function (el) {
+        if (el.dataset.pathChecked) return;
+        el.dataset.pathChecked = "1";
+        const names = pathNames(ownText(el));
+        if (!names) return;
+        el.classList.add("chat-path-line");
+        el.dataset.pathNames = JSON.stringify(names);
+        el.title = "Show this path on the network / 在網絡中顯示此路徑";
+      });
+    });
+  }
+
+  let scanTimer = null;
+  new MutationObserver(function () {
+    clearTimeout(scanTimer);
+    scanTimer = setTimeout(scan, 150);
+  }).observe(document.documentElement, { childList: true, subtree: true });
+
+  let toastTimer = null;
+  function toast(text, anchor) {
+    let el = document.querySelector(".chat-path-toast");
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "chat-path-toast";
+      document.body.appendChild(el);
+    }
+    el.textContent = text;
+    const r = anchor ? anchor.getBoundingClientRect() : { left: 20, bottom: 60 };
+    el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 430)) + "px";
+    el.style.top = Math.min(r.bottom + 6, window.innerHeight - 60) + "px";
+    el.style.display = "block";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.style.display = "none"; }, 4500);
+  }
+
+  let pending = null;
+  document.addEventListener("click", function (e) {
+    const line = e.target.closest(".chat-path-line");
+    if (!line) return;
+    // Clicks in the evidence list under a path, or on links and buttons, are not path clicks.
+    const nested = e.target.closest("ul, ol, a, button, table");
+    if (nested && line.contains(nested) && nested !== line) return;
+    if (line.classList.contains("active")) {
+      line.classList.remove("active");
+      netmedexClearPathFocus();
+      return;
+    }
+    let names;
+    try { names = JSON.parse(line.dataset.pathNames || "[]"); } catch (err) { return; }
+    const dash = window.dash_clientside;
+    const cy = netmedexChatGraph();
+    if (!names.length || !dash || typeof dash.set_props !== "function" || !cy) return;
+    const positions = {};
+    cy.nodes().forEach(function (n) {
+      const raw = n.data("raw_node_id");
+      if (raw != null && !n.isParent()) positions[String(raw)] = n.position();
+    });
+    const ext = cy.extent();
+    pending = { nonce: Date.now(), line: line };
+    document.querySelectorAll(".chat-path-line.active").forEach((l) => l.classList.remove("active"));
+    line.classList.add("pending");
+    dash.set_props("chat-path-request", {
+      data: {
+        names: names,
+        nonce: pending.nonce,
+        positions: positions,
+        center: { x: (ext.x1 + ext.x2) / 2, y: (ext.y1 + ext.y2) / 2 },
+      },
+    });
+  });
+
+  // The server's answer: mark the line, zoom to the path, say what was done.
+  window.dash_clientside = window.dash_clientside || {};
+  window.dash_clientside.chat_path = {
+    on_result: function (result) {
+      if (!result || !pending || result.nonce !== pending.nonce) {
+        return window.dash_clientside.no_update;
+      }
+      const line = pending.line;
+      pending = null;
+      line.classList.remove("pending");
+      if (result.ok) line.classList.add("active");
+      toast(result.message || "", line);
+      if (result.ok && Array.isArray(result.ids)) {
+        setTimeout(function () {
+          const cy = netmedexBindPathReset();
+          if (!cy) return;
+          const ids = new Set(result.ids.map(String));
+          netmedexFocusCollection(cy, cy.nodes().filter((n) => ids.has(String(n.id()))), 80);
+        }, 400);
+      }
+      return window.dash_clientside.no_update;
+    },
+  };
+})();

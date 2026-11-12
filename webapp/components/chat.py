@@ -557,7 +557,7 @@ chat_toolbar = html.Div(
                     id="expand-chat-btn",
                     size="sm",
                     className="chat-tool-btn",
-                    title="Pop out Chat into a movable floating window (won't block the network graph)",
+                    title="Pop out Chat into a strip on the right of the page (won't block the network graph)",
                 ),
                 dbc.Button(
                     [html.I(className="bi bi-download me-1"), "Save"],
@@ -578,6 +578,7 @@ chat_toolbar = html.Div(
 # Independent Floating Chat Window (Completely outside dbc.Modal; zero blocking backdrop)
 chat_modal = html.Div(
     [
+        html.Div(className="chat-strip-resizer", title="Drag to resize / 拖曳調整寬度"),
         # Window Header
         html.Div(
             dbc.Row(
@@ -606,6 +607,13 @@ chat_modal = html.Div(
                     dbc.Col(
                         html.Div(
                             [
+                                dbc.Button(
+                                    html.I(className="bi bi-window", id="floating-chat-layout-icon"),
+                                    id="floating-chat-layout-btn",
+                                    color="link",
+                                    className="floating-win-btn me-1",
+                                    title="Switch to a floating window / 切換為浮動視窗",
+                                ),
                                 dbc.Button(
                                     html.I(className="bi bi-layout-sidebar-inset-reverse"),
                                     id="floating-chat-dock-btn",
@@ -697,7 +705,9 @@ chat_modal = html.Div(
         ),
     ],
     id="chat-modal",
-    className="independent-floating-chat",
+    # Opens as a full-height strip on the right of the page (narrows the graph);
+    # the layout button switches to a floating window.
+    className="independent-floating-chat is-strip",
     style={"display": "none"},
 )
 
@@ -716,6 +726,10 @@ chat_panel = html.Div(
         dcc.Store(id="selected-edges-data", data=None),
         dcc.Store(id="suggested-question-store", data=None),
         dcc.Store(id="chat-scope-state", data="full"),
+        # A path clicked in a reply, and the server's answer (chat_path_show.py)
+        dcc.Store(id="chat-path-request", data=None),
+        dcc.Store(id="chat-path-result", data=None),
+        dcc.Store(id="chat-path-ack", data=None),
     ],
     id="chat-panel-container",
     style=display.none,
