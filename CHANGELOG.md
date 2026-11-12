@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Save the network as an image**: a camera menu at the top-right of the graph canvas and an "Image (PNG)" button under Export save the network as drawn (layout, filters, highlights).
+  - **Choices:** PNG of the whole network (high resolution, up to ~6,000 px on the long side; 4,280 × 4,208 px on the test graph), PNG of the current view (3× screen resolution), PNG with a transparent background, or JPG.
+  - **Details:** a margin keeps edge labels from being cut off. Files are named `netmedex_network_<date>-<time>.png`. Images are made in the browser; nothing is sent to the server.
 - **Question focus: the Graph tab opens on the part of the network that answers the question** (`netmedex/question_focus.py`). A network built from hundreds of articles is too dense to read whole (443 nodes and 1,050 edges on the test graph); the Graph tab now opens on a question subnetwork of 18–31 nodes on the test graphs.
   - **What it contains:**
     - the entities named in the question (whole-word match against the original question, the LLM-converted query and the LLM-inferred query; a generic "microRNA"/"SNP"/"lncRNA" adds that category's 10 most-cited nodes);

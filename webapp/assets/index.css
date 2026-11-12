@@ -1618,3 +1618,29 @@ body.modal-open:has(.floating-chat-window) {
     outline: 2px solid #ffffff;
     outline-offset: 2px;
 }
+
+/* Camera menu over the top-right corner of the network canvas. */
+.graph-snapshot-menu {
+    position: absolute;
+    top: 10px;
+    right: 12px;
+    z-index: 15;
+}
+.graph-snapshot-menu .graph-snapshot-toggle {
+    background: #ffffff;
+    border: 1px solid #94a3b8;
+    color: #134b70;
+    font-size: 1.15rem;
+    padding: 4px 10px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+}
+.graph-snapshot-menu .graph-snapshot-toggle:hover,
+.graph-snapshot-menu.show .graph-snapshot-toggle {
+    background: #134b70;
+    border-color: #134b70;
+    color: #ffffff;
+}
+.graph-snapshot-menu .dropdown-item {
+    font-size: 0.875rem;
+    color: #1f2937;
+}

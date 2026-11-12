@@ -2907,3 +2907,75 @@ document.addEventListener("keydown", function(e) {
   });
   observer.observe(document.documentElement, { childList: true, subtree: true });
 })();
+
+
+// Save the network as drawn (current layout, filters, highlights) as an image.
+// Camera menu over the canvas + "Image (PNG)" in the Export section.
+//   whole network: every visible element at up to ~6000 px on the long side
+//   current view:  what is on screen, at 3x the screen resolution
+// A margin is added so labels at the edge are not cut off.
+function netmedexSaveGraphImage(opts) {
+  const cy = netmedexChatGraph();
+  if (!cy || cy.nodes(":visible").length === 0) return false;
+  const format = opts.format === "jpg" ? "jpg" : "png";
+  const transparent = Boolean(opts.transparent) && format === "png";
+  const full = opts.full !== false;
+  let scale = 3;
+  if (full) {
+    const bb = cy.elements(":visible").boundingBox({ includeLabels: true });
+    const longSide = Math.max(bb.w, bb.h, 1);
+    scale = Math.max(1, Math.min(4, 6000 / longSide));
+  }
+  const params = { full: full, scale: scale, output: "base64uri" };
+  if (!transparent) params.bg = "#ffffff";
+  const uri = format === "jpg" ? cy.jpg(Object.assign(params, { quality: 0.95 })) : cy.png(params);
+
+  const stamp = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const name = "netmedex_network_" + stamp.getFullYear() + pad(stamp.getMonth() + 1) + pad(stamp.getDate()) +
+    "-" + pad(stamp.getHours()) + pad(stamp.getMinutes()) + (full ? "" : "_view") + "." + format;
+
+  const img = new Image();
+  img.onload = function() {
+    const margin = Math.round(30 * scale);
+    const canvas = document.createElement("canvas");
+    canvas.width = img.width + 2 * margin;
+    canvas.height = img.height + 2 * margin;
+    const ctx = canvas.getContext("2d");
+    if (!transparent) {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    ctx.drawImage(img, margin, margin);
+    canvas.toBlob(function(blob) {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function() { URL.revokeObjectURL(url); }, 2000);
+    }, format === "jpg" ? "image/jpeg" : "image/png", 0.95);
+  };
+  img.src = uri;
+  return true;
+}
+window.netmedexSaveGraphImage = netmedexSaveGraphImage;
+
+document.addEventListener("click", function(e) {
+  const item = e.target.closest(
+    "#snapshot-png-full, #snapshot-png-view, #snapshot-png-transparent, #snapshot-jpg-full, #export-btn-png"
+  );
+  if (!item) return;
+  e.preventDefault();
+  const options = {
+    "snapshot-png-full": { full: true },
+    "export-btn-png": { full: true },
+    "snapshot-png-view": { full: false },
+    "snapshot-png-transparent": { full: true, transparent: true },
+    "snapshot-jpg-full": { full: true, format: "jpg" },
+  }[item.id];
+  netmedexSaveGraphImage(options);
+});

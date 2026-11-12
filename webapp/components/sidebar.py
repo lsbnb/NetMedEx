@@ -454,6 +454,7 @@ export_buttons = html.Div(
         generate_param_title(
             "Download as",
             (
+                "Image (PNG): The network as drawn, for slides and figures (also the camera button on the graph).\n"
                 "HTML/XGMML: Browser previews or Cytoscape import (preserves full network depth).\n"
                 "PubTator: Original annotation file for re-analysis.\n"
                 "RIS (EndNote): Full bibliographic metadata (authors, journal, DOI) for citation management.\n"
@@ -462,6 +463,12 @@ export_buttons = html.Div(
         ),
         html.Div(
             [
+                dbc.Button(
+                    [html.I(className="bi bi-camera-fill me-1"), "Image (PNG)"],
+                    id="export-btn-png",
+                    className="export-btn",
+                    title="Save the network as drawn (layout, filters, highlights) as a high-resolution PNG",
+                ),
                 dbc.Button(
                     [icon_download(), "HTML"], id="export-btn-html", className="export-btn"
                 ),
@@ -913,7 +920,7 @@ export_section = _graph_section(
     "graph-section-export",
     "bi-download",
     "Export",
-    "HTML, XGMML, PubTator, RIS, .pkl",
+    "image, HTML, XGMML, PubTator, RIS, .pkl",
     [export_buttons],
 )
 

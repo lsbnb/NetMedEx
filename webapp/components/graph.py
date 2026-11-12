@@ -8,6 +8,37 @@ from dash import dcc, html
 from webapp.components.graph_info import graph_info
 from webapp.utils import CYTO_STYLESHEET, cy_container_visibility
 
+# Camera menu over the canvas: saves the network as drawn (current layout,
+# filters, highlights) as an image. Handled client-side in
+# clientside_scripts_v10.js (netmedexSaveGraphImage).
+snapshot_menu = dbc.DropdownMenu(
+    [
+        dbc.DropdownMenuItem(
+            [html.I(className="bi bi-image me-2"), "PNG · whole network (high resolution)"],
+            id="snapshot-png-full",
+        ),
+        dbc.DropdownMenuItem(
+            [html.I(className="bi bi-aspect-ratio me-2"), "PNG · current view only"],
+            id="snapshot-png-view",
+        ),
+        dbc.DropdownMenuItem(
+            [html.I(className="bi bi-square me-2"), "PNG · transparent background"],
+            id="snapshot-png-transparent",
+        ),
+        dbc.DropdownMenuItem(
+            [html.I(className="bi bi-file-earmark-image me-2"), "JPG · whole network"],
+            id="snapshot-jpg-full",
+        ),
+    ],
+    label=html.Span(html.I(className="bi bi-camera-fill"), title="Save the network as an image"),
+    id="graph-snapshot-menu",
+    align_end=True,
+    size="sm",
+    color="light",
+    className="graph-snapshot-menu",
+    toggle_class_name="graph-snapshot-toggle",
+)
+
 graph = html.Div(
     [
         html.Div(
@@ -68,16 +99,19 @@ graph = html.Div(
                 ),
                 html.Div(
                     id="cytoscape-graph",
-                    className="flex-grow-1",
-                    children=cyto.Cytoscape(
-                        id="cy",
-                        elements=[],
-                        style={"width": "100%", "height": "100%"},
-                        stylesheet=CYTO_STYLESHEET,
-                        boxSelectionEnabled=True,
-                        minZoom=0.1,
-                        maxZoom=20,
-                    ),
+                    className="flex-grow-1 position-relative",
+                    children=[
+                        cyto.Cytoscape(
+                            id="cy",
+                            elements=[],
+                            style={"width": "100%", "height": "100%"},
+                            stylesheet=CYTO_STYLESHEET,
+                            boxSelectionEnabled=True,
+                            minZoom=0.1,
+                            maxZoom=20,
+                        ),
+                        snapshot_menu,
+                    ],
                 ),
                 dcc.Store(id="is-new-graph", data=False),
                 dcc.Store(id="pmid-title-dict", data={}),
