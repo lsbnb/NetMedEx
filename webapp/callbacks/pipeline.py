@@ -953,6 +953,9 @@ def callbacks(app):
             G = graph_builder.build(
                 pmid_weights=pmid_weights,
                 weighting_method=weighting_method,
+                # The query actually sent to PubTator3 (AI search / translation)
+                # also names the topic nodes for NPMI weighting.
+                question_texts=[pubtator_query] if pubtator_query else None,
                 edge_weight_cutoff=0,
                 community=False,
                 max_edges=0,

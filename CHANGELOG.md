@@ -83,6 +83,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed & Hardened
 
+- **NPMI edge weights** (`netmedex/npmi.py`, `PubTatorGraphBuilder._build_edges`). A review found three defects; on saved test graphs 77–81 % of edges with NPMI ≥ 0.5 rested on a single article.
+  - **Citation weights put probabilities above 1:** with "Citation counts" on, entity and pair counts were summed citation weights (≥ 1.04 per article) but N stayed the article count, so p(x) could exceed 1 and broad hub pairs were forced to NPMI 1.0 (a pair at 0.55 unweighted scored 1.0). N is now the summed weight of all articles, and counts are clipped to N.
+  - **Semantic / BioREx edges mixed units:** the joint count was the articles where the LLM (or BioREx) found a relation, while the marginals count every article mentioning the entity, so each missed extraction pulled NPMI down. The joint count is now the articles mentioning both entities (stored as `num_comention_articles`). The relations themselves still decide which edges exist and still drive Frequency weighting. On the test graphs 33–34 % of edges had more co-mention articles than extracted relations.
+  - **Single co-occurrences scored up to 1.0:** two entities seen twice and together once scored 0.74. Pairs co-mentioned in fewer than 2 articles now score 0, and the score is scaled by support / (support + 1).
+  - **Edges of the searched topic all fell below the cutoff:**
+    - **Cause:** N is the retrieved articles, so the searched entity (Alzheimer's disease in 92 % of an Alzheimer search, icariin in 86 %) has p(x) near 1 and NPMI near 0 with every partner. At the default 0.3 cutoff it kept 0 of 143 and 0 of 170 edges.
+    - **Damping starts early:** at p(x) = 0.27 even a partner that only ever occurs with x scores at most log p(x) / log p(y). Alzheimer's disease at 27 % kept 4 of 51 edges.
+    - **Fix:** entities named in the question or query that are in at least 20 % of the articles (corpora of 20+ articles) are "topic nodes". The question texts are the user's question, the query sent to PubTator3 and a PubTator file's `##QUERY` headers, matched whole-word as in Question focus. Their edges are scored by relative co-mention, log(1 + c_xy) / log(1 + max c_xy'), which ranks partners by P(y | x) and gives the most co-mentioned partner 1.0.
+    - **What is kept:** the raw NPMI as `npmi_raw`, and the Data Source panel lists the topic nodes.
+    - **Not changed:** frequent entities the question does not name ("cancer" at 83 % of a Metformin/NSCLC search, "patients") keep plain NPMI, and graphs without a question have no topic nodes.
+    - **Result:** Alzheimer's disease keeps 56/143 and 31/51 edges, icariin 62/170 and non-small cell lung cancer 34/62. They are led by abeta / resveratrol / neuroinflammation and osteogenesis / osteogenic differentiation.
+  - **Effect on three test graphs:** edges at NPMI ≥ 0.5 dropped from 64–83 (mostly single-article) to 15–22 (none single-article), and negative scores from 215–267 to 38–66. Frequency weighting is unchanged. Graphs saved earlier keep their old NPMI values until rebuilt.
 - **Progress bar stalled while the search was still running**: traced every 0.5 s in headless Chrome on a 1,000-article co-occurrence search, the card first sat at an empty 0 % for 6.6 s while the background job started, then at "Generating network... 0/1" for 62.7 s with no update. Of those 62.7 s:
   - 27.3 s was the force layout of the unfiltered 3,281-node graph, which is never shown because `rebuild_graph` lays out the filtered view;
   - 7.6 s wrote an 80 MB `output.html` that the Export button regenerates anyway;

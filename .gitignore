@@ -264,4 +264,5 @@ tests/*
 !tests/test_edge_evidence.py
 !tests/test_network_layout.py
 !tests/test_provenance.py
+!tests/test_npmi.py
 !tests/test_question_focus.py

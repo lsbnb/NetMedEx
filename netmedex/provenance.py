@@ -116,6 +116,9 @@ def get_provenance(graph_attrs: dict, graph=None) -> dict:
         if inferred:
             record["weighting_method"] = inferred
             record["weighting_inferred"] = True
+    topic_nodes = graph_attrs.get("npmi_topic_nodes")
+    if topic_nodes and "npmi_topic_nodes" not in record:
+        record["npmi_topic_nodes"] = topic_nodes
     articles = graph_attrs.get("pmid_title")
     if "num_articles" not in record and isinstance(articles, dict):
         record["num_articles"] = len(articles)
@@ -201,6 +204,11 @@ def provenance_rows(record: dict) -> list[tuple[str, str]]:
     if weighting and record.get("weighting_inferred"):
         weighting += " (inferred from edge weights)"
     add("Weighting", weighting)
+    topic_nodes = record.get("npmi_topic_nodes")
+    if topic_nodes:
+        names = ", ".join(f"{t['name']} ({t['share']:.0%} of articles)" for t in topic_nodes[:5])
+        more = f" and {len(topic_nodes) - 5} more" if len(topic_nodes) > 5 else ""
+        add("NPMI topic nodes", f"{names}{more}; their edges use relative co-mention instead of NPMI")
     add("Network profile", record.get("network_profile"))
     counts = [
         f"{record[k]} {label}"

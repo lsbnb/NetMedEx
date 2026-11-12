@@ -72,6 +72,16 @@ from netmedex.utils import (
 
 MIN_EDGE_WIDTH = 1.0
 MAX_EDGE_WIDTH = 20
+# NPMI evidence guards (see netmedex/npmi.py): pairs co-mentioned in fewer
+# articles score 0, and the score is scaled by support / (support + k).
+NPMI_MIN_SUPPORT = 2
+NPMI_SHRINKAGE = 1.0
+# Question entities in at least this share of the retrieved articles are topic
+# nodes: NPMI against them is damped by construction -- even a partner that
+# only ever occurs with x scores at most log p(x) / log p(y), about 0.4 at
+# p(x) = 0.2 (see _apply_topic_node_weights).
+NPMI_TOPIC_MIN_SHARE = 0.2
+NPMI_TOPIC_MIN_ARTICLES = 20
 
 
 logger = logging.getLogger(__name__)
@@ -151,6 +161,9 @@ class PubTatorGraphBuilder:
         self.edge_method = edge_method
         self._mesh_only = node_type in ("mesh", "relation")
         self.num_articles = 0
+        # Question / query texts of the search (add_collection, build); they name
+        # the topic nodes whose edges NPMI cannot weight (_apply_topic_node_weights).
+        self.question_texts: list[str] = []
         self.graph = nx.Graph()
         self._updated = False
         self._is_built = False
@@ -187,6 +200,11 @@ class PubTatorGraphBuilder:
         query: str | None = None,
     ):
         use_mesh_vocabulary = HEADERS["use_mesh_vocabulary"] in collection.headers
+
+        from netmedex.headers import PUBTATOR_QUERY_HEADER, QUERY_HEADER, parse_kv_headers
+
+        kv = parse_kv_headers(collection.headers)
+        self.add_question_texts(query, kv.get(QUERY_HEADER), kv.get(PUBTATOR_QUERY_HEADER))
 
         # Fetch citation counts if requested
         if self.fetch_citations:
@@ -389,6 +407,11 @@ class PubTatorGraphBuilder:
 
         return node_collection.nodes
 
+    def add_question_texts(self, *texts: str | None) -> None:
+        for text in texts:
+            if text and str(text).strip() and str(text) not in self.question_texts:
+                self.question_texts.append(str(text))
+
     def build(
         self,
         pmid_weights: dict[str, int | float] | None = None,
@@ -397,6 +420,7 @@ class PubTatorGraphBuilder:
         community: bool = True,
         max_edges: int = 0,
         with_layout: bool = True,
+        question_texts: list[str] | None = None,
     ):
         """Build the co-mention network with edge weights
 
@@ -411,7 +435,11 @@ class PubTatorGraphBuilder:
                 Whether to apply the community detection method. Defaults to True.
             max_edges (int, optional):
                 For keep top [max_edges] edges sorted descendingly by edge weights. Defaults to 0.
+            question_texts (list[str], optional):
+                Further question / query texts (e.g. the LLM-converted PubTator3
+                query), added to those given to `add_collection`.
         """
+        self.add_question_texts(*(question_texts or []))
 
         if self.num_articles == 0:
             logger.warning("PubTatorGraphBuilder.build called with 0 articles; returning empty graph.")
@@ -517,27 +545,104 @@ class PubTatorGraphBuilder:
         # Apply stable IDs to edges
         self.normalize_graph_ids(self.graph)
 
+        def weight_of(pmids) -> float:
+            if pmid_weights is None:
+                return len(pmids)
+            return sum(pmid_weights.get(pmid, 1) for pmid in pmids)
+
+        # NPMI is document-level: every count is "articles mentioning ...", in the
+        # same unit as N. With citation weights N is the summed weight of all
+        # articles, not the article count (else p(x) could exceed 1).
+        all_pmids = self.graph.graph.get("pmid_title") or {}
+        corpus_size = weight_of(all_pmids) if len(all_pmids) == self.num_articles else self.num_articles
+
         # Update attributes for edges
         for u, v, data in self.graph.edges(data=True):
             data["num_relations"] = len(data["relations"])
             if pmid_weights is not None:
-                data["weighted_num_relations"] = round(
-                    sum([pmid_weights.get(pmid, 1) for pmid in data["relations"]]), 2
-                )
+                data["weighted_num_relations"] = round(weight_of(data["relations"]), 2)
             else:
                 data["weighted_num_relations"] = data["num_relations"]
 
-            # data["num_relations_doc_weighted"] = num_evidence *
+            # The joint count is the articles mentioning both entities, like the
+            # marginals -- not the articles where the LLM (semantic) or BioREx
+            # (relation) found a relation, which undercounts co-occurrence and
+            # biased NPMI downwards. For co-occurrence edges the two are equal.
+            co_pmids = set(self.graph.nodes[u].get("pmids") or ()) & set(
+                self.graph.nodes[v].get("pmids") or ()
+            )
+            co_pmids |= {p for p in data["relations"] if isinstance(p, str)}
+            data["num_comention_articles"] = len(co_pmids)
+            data["_comention_weight"] = weight_of(co_pmids)
             data["npmi"] = normalized_pointwise_mutual_information(
                 n_x=self.graph.nodes[u]["weighted_num_articles"],
                 n_y=self.graph.nodes[v]["weighted_num_articles"],
-                n_xy=data["weighted_num_relations"],
-                N=self.num_articles,
+                n_xy=data["_comention_weight"],
+                N=corpus_size,
                 n_threshold=2,
+                support=len(co_pmids),
+                min_support=NPMI_MIN_SUPPORT,
+                shrinkage=NPMI_SHRINKAGE,
             )
+
+        self._apply_topic_node_weights()
 
         # Calculate scaled weights
         self.recalculate_edge_weights(self.graph, weighting_method)
+
+    def _apply_topic_node_weights(self):
+        """Weight the edges of topic nodes by relative co-mention, not NPMI.
+
+        N is the retrieved articles, so an entity the search asked for is in
+        most of them (Alzheimer's disease in 92-98 % of an Alzheimer search):
+        p(x) near 1, p(x, y) near p(y), and NPMI near 0 with every partner, so
+        all of its edges fell below the default NPMI cutoff. Topic nodes are the
+        entities named in the question / query (whole-word match, see
+        question_focus.find_question_anchors) that are in at least
+        NPMI_TOPIC_MIN_SHARE of the articles. Frequent entities the question does
+        not name ("cancer", "patients") keep plain NPMI; without a question
+        there are no topic nodes. Its edges are scored
+        instead by how often the partner co-occurs with it relative to its most
+        co-mentioned partner, on a log scale:
+            log(1 + c_xy) / log(1 + max_y' c_xy')
+        which ranks partners by P(y | x) and maps the strongest to 1. Pairs below
+        NPMI_MIN_SUPPORT still score 0; an edge keeps the higher of its two
+        scores. The raw NPMI is kept as ``npmi_raw``.
+        """
+        total = self.num_articles
+        topic = {}
+        if total >= NPMI_TOPIC_MIN_ARTICLES and self.question_texts:
+            from netmedex.question_focus import find_question_anchors
+
+            for node in find_question_anchors(self.graph, self.question_texts):
+                share = (self.graph.nodes[node].get("num_articles") or 0) / total
+                if share >= NPMI_TOPIC_MIN_SHARE:
+                    topic[node] = share
+
+        best = {node: 0.0 for node in topic}
+        for u, v, data in self.graph.edges(data=True):
+            for node in (u, v):
+                if node in best and data["num_comention_articles"] >= NPMI_MIN_SUPPORT:
+                    best[node] = max(best[node], data["_comention_weight"])
+
+        for u, v, data in self.graph.edges(data=True):
+            count = data.pop("_comention_weight")
+            hubs = [n for n in (u, v) if n in topic]
+            if not hubs:
+                continue
+            data["npmi_raw"] = data["npmi"]
+            score = 0.0
+            if data["num_comention_articles"] >= NPMI_MIN_SUPPORT:
+                score = max(
+                    math.log1p(count) / math.log1p(best[h]) for h in hubs if best[h] > 0
+                )
+            data["npmi"] = round(max(data["npmi"], score), 6)
+            data["npmi_basis"] = "topic-relative co-mention"
+
+        self.graph.graph["npmi_topic_nodes"] = [
+            {"name": str(self.graph.nodes[n].get("name") or n), "share": round(s, 3)}
+            for n, s in sorted(topic.items(), key=lambda kv: (-kv[1], str(kv[0])))
+        ]
 
     @staticmethod
     def recalculate_edge_weights(
