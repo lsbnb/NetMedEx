@@ -592,7 +592,7 @@ chat_modal = html.Div(
                                     style={"cursor": "grab", "fontSize": "1.15rem"},
                                 ),
                                 html.I(className="bi bi-chat-dots-fill text-primary me-2"),
-                                html.Span("NetMedEx Chat", className="fw-bold modal-title-text"),
+                                html.Span("AI Assistant", className="fw-bold modal-title-text"),
                                 html.Span(
                                     "Scope: Full Network",
                                     id="floating-chat-scope-badge",
@@ -640,7 +640,7 @@ chat_modal = html.Div(
                                     id="close-modal-btn",
                                     color="link",
                                     className="floating-win-btn close-btn",
-                                    title="Close Window / 關閉視窗",
+                                    title="Minimize the assistant / 收合 AI 助手",
                                 ),
                             ],
                             className="d-flex align-items-center ms-auto",
@@ -733,9 +733,9 @@ chat_modal = html.Div(
         ),
     ],
     id="chat-modal",
-    # Opens as a full-height strip on the right of the page (narrows the graph);
-    # the layout button switches to a floating window.
-    className="independent-floating-chat is-strip",
+    # A resident AI assistant at the top right of the network (floats over the
+    # canvas); the layout button switches to a free floating window.
+    className="independent-floating-chat is-assistant",
     style={"display": "none"},
 )
 
@@ -750,7 +750,7 @@ chat_panel = html.Div(
         html.Div(
             [
                 html.I(className="bi bi-layout-sidebar-reverse me-2"),
-                "The conversation is open on the right of the network. / 對話顯示在網絡圖右側。",
+                "The conversation is in the AI Assistant at the top right of the network. / 對話在網絡圖右上角的 AI 助手中。",
             ],
             className="chat-strip-hint",
         ),

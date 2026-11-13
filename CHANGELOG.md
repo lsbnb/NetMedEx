@@ -9,9 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Chat opens beside the network by default** on screens 1400 px or wider, once a network is on the canvas; no Pop out needed. While it is open, the sidebar Chat tab keeps its scope and Analyze controls and shows a note instead of a second copy of the conversation.
-  - **Close (X)** stops it for this page load. **Dock to sidebar** turns it off (remembered in the browser), and Pop out turns it back on.
-  - Narrower screens keep Chat in the sidebar tab.
+- **The last addition to the network is marked.** Nodes and links added by the most recent Expand / Connect / bridge-path / chat-path action get a dashed green outline or dashed line, and a "Newly added" legend entry. The mark moves with each new addition, and Undo clears it.
+- **Chat is a resident AI Assistant at the top right of the network** (replaces the right-hand strip). It floats over the canvas below the camera button, so the graph keeps its width. It stops above the Edge / Node Info panels and the legend.
+  - **When it appears:** as soon as a network is shown. It is open on screens 1200 px or wider, and starts as an "AI Assistant" button below that.
+  - **Closing:** X and the minimize button both collapse it into the button; clicking the button opens it again.
+  - **Width:** drag the left edge; the width is remembered.
+  - **Other modes:** maximize, a free floating window, or "Dock to sidebar" (remembered; Pop out brings the assistant back).
+  - **Sidebar Chat tab:** keeps the scope / Analyze controls and points to the assistant instead of showing the conversation twice.
 - **Chat asks before answering from the network on screen.** Before the first question about a network, the chat window asks whether to answer from the network on screen (for example "27 nodes, 68 edges, 9 highlighted") and its PubMed abstracts.
   - **Analyze this network** sends that request in the language of the search (Chinese, Japanese, Korean or English).
   - **Ask something else** closes the card and focuses the input.
@@ -117,6 +121,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed & Hardened
 
+- **Graph tab simplified (merged controls).**
+  - **Find & Focus:** the layout dropdown and one **Arrange** toggle replace Re-layout and A→B→C Flow. Arrange re-lays out the highlighted nodes (or the whole view) with the chosen layout; another layout re-arranges them while Arrange is on, and Arrange off puts every node back. Choosing a layout no longer re-lays out the whole network on the server.
+  - **Relationship Types:** **Causal only** is now a preset chip next to the relation categories.
+  - **Edge Strength:** one slider replaces Edge Weight Cutoff and Evidence Strength. It hides the weakest share of the edges on screen: semantic edges by evidence score, co-occurrence edges by weight (frequency / NPMI), each losing the same share. The weight cutoff stays at the full range, so it never filters unseen.
+  - **Minimal Degree:** only the All / Backbone / Hubs presets; the 1–20 slider is gone, since above about 5 a question-focus view keeps only the question entities.
+  - **Undo:** a single "Undo last addition" in the legend replaces the Undo buttons of Expand, Connect and Find Bridges, and covers chat paths too.
+  - **Display** (formerly Layout & Display): edge labels and Reset. The bridges switch, Show Communities and fCoSE repulsion moved into its **Advanced** box.
+  - **Export:** the PNG button is removed; the canvas camera menu saves images.
+  - **Checked in the browser:** 33 of 33 Graph-tab checks pass, including Arrange on / change layout / off (0 nodes away from the start), Edge strength 25% (68 → 51 edges), Hubs (27 → 19 nodes), and the canvas Undo after Expand and Connect.
+- **Graph-tab audit: 30 controls exercised in the browser** on a question-focus view and a full network. These were fixed:
+  - **Edge Weight Cutoff was hidden for semantic graphs while still filtering:** the NPMI default of 0.3 removed edges that could not be adjusted. The slider is now always shown. Evidence Strength is shown when the graph on the canvas has semantic edges, rather than following the Search form's edge method, which a loaded .pkl does not set.
+  - **Relationship chips missed relations:**
+    - With Association off, `related_to` and `interacts_with` edges stayed visible.
+    - `prevents` and `triggers` belonged to two chips at once.
+    - Relations such as `phosphorylates` and `carries` had no chip.
+    - Every relation now belongs to exactly one category, the same one Causal Only uses: symmetric relations are associations, other directional relations not listed count as regulation.
+  - **The legend covered the right end of Edge / Node Info, so the edge CSV button could not be clicked.** The info panels now leave room for it.
+  - **PubTator download did nothing for a network loaded from a .pkl.** The button is now disabled and its tooltip says why.
+  - **Checked and working as described:** view toggle, search (one name, A–B paths, @Type outline, clear), bridges switch, Isolate, Causal Only, Hide / Show all, individual relation types, node types, Minimal Degree, Evidence Strength, edge labels, communities (with its "one community" note), layout, Reset Graph View, Expand + Undo, Connect + Undo, Find Bridges, and the PNG / HTML / XGMML / RIS / .pkl / edge CSV exports.
+- **Minimal Degree and Evidence Strength did not match what was on screen** (`webapp/callbacks/graph_utils.py`, `graph_update.py`, `clientside_scripts_v10.js`). Measured on a 27-node question focus view of a 443-node network:
+  - **Minimal Degree:**
+    - **Before:** links were counted in the whole network, before the focus view was chosen, and in a single pass. At "≥ 16" the view still had 17 nodes, some with one link on screen.
+    - **Now:** links are counted in the view itself, repeatedly, so every remaining node has at least N links on screen. Question entities and nodes the user added always stay.
+    - On the test graph: ≥ 3 → 19 nodes, ≥ 5 → 12, ≥ 10 → only the 7 question entities.
+    - The All / Backbone / Hubs buttons now show which preset is selected.
+  - **Evidence Strength:**
+    - **Before:** the share to hide was taken of the whole network's ranking, so "-25%" hid 22% of the view and "-90%" hid 82%. A rebuild also removed edges server-side by that global rank before the browser hid more, filtering twice on two different bases.
+    - **Now:** the slider hides exactly that share of the semantic edges on screen (25% → 51 of 68 shown, 50% → 34 of 68), only in the browser. Marks read "Show all / 25% / 50% / 75% / 90%".
 - **Find Bridges no longer rearranges the whole network.** It used to add every bridge path's nodes and re-run the force layout, so the network jumped on every search.
   - It now only lists the paths. Clicking a path adds just that path's missing nodes next to its neighbours, without moving anything else, and highlights it; Undo removes them.
   - The "All paths" pill adds them all the same way.

@@ -8,6 +8,7 @@ from webapp.components.chat import chat_panel
 from webapp.components.graph_tools import (
     core_connect,
     edge_weight_cutoff,
+    fcose_repulsion,
     graph_layout,
     minimal_degree,
 )
@@ -454,7 +455,7 @@ export_buttons = html.Div(
         generate_param_title(
             "Download as",
             (
-                "Image (PNG): The network as drawn, for slides and figures (also the camera button on the graph).\n"
+                "Image: use the camera button on the graph (PNG / JPG, whole network or view).\n"
                 "HTML/XGMML: Browser previews or Cytoscape import (preserves full network depth).\n"
                 "PubTator: Original annotation file for re-analysis.\n"
                 "RIS (EndNote): Full bibliographic metadata (authors, journal, DOI) for citation management.\n"
@@ -466,7 +467,7 @@ export_buttons = html.Div(
                 dbc.Button(
                     [html.I(className="bi bi-camera-fill me-1"), "Image (PNG)"],
                     id="export-btn-png",
-                    className="export-btn",
+                    className="export-btn d-none",  # the camera menu on the canvas saves images
                     title="Save the network as drawn (layout, filters, highlights) as a high-resolution PNG",
                 ),
                 dbc.Button(
@@ -653,12 +654,6 @@ find_focus_section = _graph_section(
         html.Div(
             [
                 dbc.Switch(
-                    id="search-bridge-mode-toggle",
-                    label="Also list bridges (A–B–C) between directly linked nodes",
-                    value=True,
-                    className="small mb-0",
-                ),
-                dbc.Switch(
                     id="isolate-subnetwork-toggle",
                     label="Isolate: hide everything outside the focus",
                     value=False,
@@ -670,34 +665,18 @@ find_focus_section = _graph_section(
         html.Div("Arrange the focused nodes", className="graph-subhead"),
         html.Div(
             [
+                graph_layout,
                 dbc.Button(
-                    [html.I(className="bi bi-diagram-3-fill me-1"), "Re-layout"],
-                    id="relayout-subnetwork-btn",
+                    [html.I(className="bi bi-diagram-3-fill me-1"), "Arrange"],
+                    id="arrange-toggle-btn",
                     color="outline-primary",
                     size="sm",
-                    className="flex-fill arrange-toggle",
-                    title="Rearrange the highlighted nodes with the layout chosen under Layout & Display. "
-                    "Click again to put them back.",
-                ),
-                dbc.Button(
-                    [html.I(className="bi bi-sort-down me-1"), "A→B→C Flow"],
-                    id="hierarchical-subnetwork-btn",
-                    color="outline-info",
-                    size="sm",
-                    className="flex-fill arrange-toggle",
-                    title="Top-down cascade: upstream A → bridge B → downstream C. Click again to put the nodes back.",
-                ),
-                dbc.Button(
-                    [html.I(className="bi bi-lightning-charge-fill me-1"), "Causal Only"],
-                    id="quick-causal-edges-btn",
-                    color="outline-warning",
-                    size="sm",
-                    className="flex-fill arrange-toggle",
-                    title="Show only directional relations (activates, inhibits, regulates, treats…); "
-                    "hide associations and co-mentions. Click again to show all.",
+                    className="arrange-toggle",
+                    title="Arrange the highlighted nodes (or the whole view) with the chosen layout; "
+                    "choosing another layout re-arranges them. Click again to put the nodes back.",
                 ),
             ],
-            className="d-flex gap-1",
+            className="d-flex gap-1 align-items-center arrange-row",
         ),
     ],
     is_open=True,
@@ -754,6 +733,13 @@ filter_section = _graph_section(
                                             className="btn btn-sm rel-cat-btn cat-interaction active me-1 mb-1 px-2 py-0",
                                             title="Toggle Association / Interaction category (associated_with, interacts_with, binds_to...)",
                                             **{"data-cat": "interaction"},
+                                        ),
+                                        html.Button(
+                                            [html.I(className="bi bi-lightning-charge-fill me-1"), "Causal only"],
+                                            id="quick-causal-edges-btn",
+                                            className="btn btn-sm arrange-toggle causal-chip me-1 mb-1 px-2 py-0",
+                                            title="Show only directional relations (activates, inhibits, regulates, treats…); "
+                                            "hide associations and co-mentions. Click again to show all.",
                                         ),
                                         html.Button(
                                             [html.I(className="bi bi-file-text me-1"), "Co-mention"],
@@ -825,16 +811,18 @@ filter_section = _graph_section(
         html.Div(
             [
                 generate_param_title(
-                    "Evidence Strength Filter",
-                    "Hide the weakest semantic (LLM-extracted) edges.\n"
-                    "The slider sets the share of edges to hide, ranked by an evidence-strength "
-                    "score that combines:\n"
+                    "Edge Strength",
+                    "Hide the weakest edges on screen; the slider sets the share to hide.\n"
+                    "Semantic (LLM-extracted) edges are ranked by an evidence-strength score "
+                    "that combines:\n"
                     "  • Paper support (40%): how many papers report the relation\n"
                     "  • LLM confidence (30%), rescaled to the range models actually use\n"
                     "  • Agreement (15%): share of the edge's papers reporting the same relation\n"
                     "  • Specificity (15%): directional relations rank above 'associated with'\n"
-                    "Ranks are relative to this graph, so every slider position has an effect. "
-                    "Nodes left without visible edges are hidden. Co-occurrence edges are not affected.",
+                    "Co-occurrence edges are ranked by their weight (frequency or NPMI).\n"
+                    "Each kind loses the same share of its edges on screen (e.g. in the question "
+                    "focus view), so 25% hides a quarter of what you see. "
+                    "Nodes left without visible edges are hidden.",
                 ),
                 dcc.Slider(
                     id="confidence-threshold",
@@ -842,7 +830,7 @@ filter_section = _graph_section(
                     max=0.9,
                     step=0.05,
                     value=0.0,
-                    marks={0: "All", 0.25: "-25%", 0.5: "-50%", 0.75: "-75%", 0.9: "-90%"},
+                    marks={0: "Show all", 0.25: "25%", 0.5: "50%", 0.75: "75%", 0.9: "90%"},
                     updatemode="drag",
                 ),
                 html.Div(
@@ -862,25 +850,11 @@ filter_section = _graph_section(
 layout_section = _graph_section(
     "graph-section-layout",
     "bi-bounding-box",
-    "Layout & Display",
-    "layout, labels, communities",
+    "Display",
+    "labels, reset, advanced",
     [
-        graph_layout,
         html.Div(
             [
-                generate_param_title(
-                    "Display",
-                    "Communities: group nodes into detected communities\n"
-                    "Edge labels: show the relation name on each edge",
-                ),
-                dbc.Checklist(
-                    options=[
-                        {"label": "Show Communities", "value": "community"},
-                    ],
-                    switch=True,
-                    id="cy-params",
-                    value=[],
-                ),
                 dbc.Checklist(
                     options=[
                         {"label": "Show Edge Labels", "value": "show_edge_labels"},
@@ -888,9 +862,7 @@ layout_section = _graph_section(
                     switch=True,
                     id="edge-label-toggle",
                     value=["show_edge_labels"],
-                    className="mt-1",
                 ),
-                html.Div(id="community-toggle-status", className="small text-muted mt-1"),
             ],
             className="param",
         ),
@@ -904,6 +876,31 @@ layout_section = _graph_section(
                 className="w-100",
             ),
             className="param",
+        ),
+        # Settings few people change.
+        html.Details(
+            [
+                html.Summary("Advanced", className="small fw-bold mb-1", style={"cursor": "pointer"}),
+                dbc.Switch(
+                    id="search-bridge-mode-toggle",
+                    label="Search: also list bridges (A–B–C) between directly linked nodes",
+                    value=True,
+                    className="small mb-1",
+                ),
+                dbc.Checklist(
+                    options=[
+                        {"label": "Show Communities (group nodes into detected communities)",
+                         "value": "community"},
+                    ],
+                    switch=True,
+                    id="cy-params",
+                    value=[],
+                    className="small",
+                ),
+                html.Div(id="community-toggle-status", className="small text-muted mt-1"),
+                fcose_repulsion,
+            ],
+            className="border rounded p-2 advanced-box",
         ),
     ],
 )
@@ -920,7 +917,7 @@ export_section = _graph_section(
     "graph-section-export",
     "bi-download",
     "Export",
-    "image, HTML, XGMML, PubTator, RIS, .pkl",
+    "HTML, XGMML, PubTator, RIS, .pkl",
     [export_buttons],
 )
 

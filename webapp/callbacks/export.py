@@ -25,6 +25,29 @@ def _safe_download_name(name: str, fallback: str) -> str:
 
 
 def callbacks(app):
+    # A graph loaded from a .pkl file has no PubTator/BioC data next to it; the
+    # button did nothing then. It is disabled and says why instead.
+    @app.callback(
+        Output("download-pubtator-btn", "disabled"),
+        Output("download-pubtator-btn", "title"),
+        Input("current-session-path", "data"),
+        Input("cy", "elements"),
+    )
+    def pubtator_available(session_data, _elements):
+        import os
+
+        savepath = _resolve_savepath(session_data) if session_data else None
+        if savepath is None:
+            return True, "Build or load a network first."
+        for key in ("biocjson", "pubtator"):
+            path = savepath.get(key, "")
+            if path and os.path.exists(path):
+                return False, "Download the annotated articles of this network (BioC-JSON or PubTator)."
+        return True, (
+            "Not available: this network was loaded from a .pkl file, which does not include "
+            "the PubTator article data. Use the .pkl export or rebuild the network from a search."
+        )
+
     @app.callback(
         Output("download-pubtator", "data"),
         Input("download-pubtator-btn", "n_clicks"),

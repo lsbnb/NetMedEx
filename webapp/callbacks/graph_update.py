@@ -218,7 +218,9 @@ def callbacks(app):
             return no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update
 
         # Default cut weight depends on weighting method
-        default_cut = [0.3, 1.0] if weighting_method == "npmi" else [0, 20]
+        # Full range: the cutoff is no longer shown (Edge strength replaces it),
+        # so it must not filter anything.
+        default_cut = [0.0, 1.0] if weighting_method == "npmi" else [0, 20]
 
         # Reset layout (run it again to recalculate positions and fit)
         layout_config = get_layout_config(layout_name, node_repulsion)
@@ -326,11 +328,9 @@ def callbacks(app):
         Output("pmid-citation-dict", "data", allow_duplicate=True),
         Output("pmid-title-dict", "data", allow_duplicate=True),
         Input("is-new-graph", "data"),
-        Input("graph-layout", "value"),
         Input("node-degree", "value"),
         Input("graph-cut-weight", "value"),
         Input("cy-params", "value"),
-        Input("fcose-node-repulsion", "value"),
         Input("confidence-threshold", "value"),
         Input("graph-view-mode", "value"),
         Input("graph-reset-view-btn", "n_clicks"),
@@ -347,15 +347,17 @@ def callbacks(app):
         State("twohop-highlight-paths", "data"),
         State("cy", "selectedNodeData"),
         State("focus-shown-nodes", "data"),
+        # The layout is applied by the Arrange toggle (in the browser), not by
+        # re-laying out the whole network on the server; rebuilds still use it.
+        State("graph-layout", "value"),
+        State("fcose-node-repulsion", "value"),
         prevent_initial_call=True,
     )
     def update_graph(
         is_new_graph,
-        graph_layout,
         new_node_degree,
         new_cut_weight,
         cy_params,
-        node_repulsion,
         new_confidence_threshold,
         view_mode,
         _reset_clicks,
@@ -371,7 +373,9 @@ def callbacks(app):
         graph_node_search,
         twohop_highlight_paths,
         selected_node_data,
-        focus_shown_nodes=None,
+        focus_shown_nodes,
+        graph_layout,
+        node_repulsion,
     ):
         triggered = [t["prop_id"] for t in callback_context.triggered]
         view_mode = view_mode or "focus"
@@ -424,7 +428,10 @@ def callbacks(app):
             or view_changed
             or reset_pressed
         )
-        layout_changed = graph_layout != old_layout or node_repulsion != old_repulsion
+        # Layout changes are applied in the browser by the Arrange toggle; a
+        # filter change must not re-lay out the network because the dropdown
+        # changed since the last rebuild.
+        layout_changed = False
 
         # Avoid redundant reset cycles
         if (
@@ -527,7 +534,11 @@ def callbacks(app):
                     graph_path=graph_path,
                     community=show_community,
                     weighting_method=weighting_method,
-                    confidence_threshold=new_confidence_threshold or 0.0,
+                    # The evidence slider hides the weakest share of the semantic
+                    # edges on screen in the browser. Removing edges here too (by
+                    # their rank in the whole network) filtered twice, with two
+                    # different bases, after every rebuild.
+                    confidence_threshold=0.0,
                     view=view_mode,
                     # A filter change keeps the nodes the user added; a new graph,
                     # a view switch or Reset starts again from the question.
@@ -684,6 +695,8 @@ def callbacks(app):
         Input("search-bridge-mode-toggle", "value"),
         Input("isolate-subnetwork-toggle", "value"),
         State("cy", "stylesheet"),
+        # Last batch added by Expand / Connect / Find Bridges / chat paths is marked.
+        State("expand-node-history", "data"),
         prevent_initial_call=False,
     )
 
@@ -762,6 +775,21 @@ def callbacks(app):
         Input("graph-layout", "value"),
         Input("fcose-node-repulsion", "value"),
         prevent_initial_call=True,
+    )
+
+    # The quick buttons show which preset (if any) the slider is on.
+    clientside_callback(
+        """
+        function(value) {
+            const base = "btn btn-sm py-0 px-2 mb-1 ";
+            const cls = (v, color, extra) => base + (value === v ? "btn-" + color + " active" : "btn-outline-" + color) + extra;
+            return [cls(1, "secondary", " me-1"), cls(2, "primary", " me-1"), cls(3, "success", "")];
+        }
+        """,
+        Output("btn-degree-all", "className"),
+        Output("btn-degree-backbone", "className"),
+        Output("btn-degree-hubs", "className"),
+        Input("node-degree", "value"),
     )
 
     @app.callback(

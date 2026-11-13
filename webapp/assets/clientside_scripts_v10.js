@@ -3,6 +3,34 @@ try {
   sessionStorage.removeItem("current-session-path");
 } catch (e) {}
 
+// Edge strength: the weakest `share` (0-1) of the edges among `elements`.
+// Semantic edges are ranked by evidence score (netmedex/edge_evidence.py: paper
+// support, LLM confidence, agreement, specificity; older elements fall back to
+// the global rank or the LLM confidence), co-occurrence edges by their weight
+// (frequency or NPMI). Each kind loses the same share; community edges are
+// never hidden. Ties are broken by id so the result is stable.
+function netmedexWeakestEdges(elements, share) {
+  const all = (elements || []).filter(
+    (el) => el && el.data && el.data.source && el.data.id && el.data.edge_type !== "community"
+  );
+  const semanticScore = (d) =>
+    typeof d.evidence_score === "number" ? d.evidence_score
+      : typeof d.evidence_rank === "number" ? d.evidence_rank
+        : typeof d.relation_confidence === "number" ? d.relation_confidence : 0;
+  const weakest = (edges, score) => {
+    const n = Math.floor(edges.length * (Number(share) || 0) + 1e-9);
+    if (n <= 0) return [];
+    return edges
+      .map((el) => [score(el.data), String(el.data.id)])
+      .sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
+      .slice(0, n)
+      .map((x) => x[1]);
+  };
+  const semantic = all.filter((el) => el.data.edge_type === "semantic");
+  const other = all.filter((el) => el.data.edge_type !== "semantic");
+  return weakest(semantic, semanticScore).concat(weakest(other, (d) => Number(d.weight) || 0));
+}
+
 // Shared graph access for both Cytoscape mounting conventions.
 function netmedexChatGraph() {
   const host = document.getElementById("cy");
@@ -570,7 +598,8 @@ window.dash_clientside.clientside = {
     edgeLabelToggle,
     bridgeModeToggle,
     isolateSubnetworkToggle,
-    current_stylesheet
+    current_stylesheet,
+    expandHistory
   ) {
     // Backward-compatibility support for variable call signatures
     if (arguments.length === 6) {
@@ -709,17 +738,12 @@ window.dash_clientside.clientside = {
     //    server-side over the full graph by netmedex/edge_evidence.py) combines
     //    paper support, LLM confidence, cross-paper agreement and relation
     //    specificity. Older elements without a rank fall back to confidence.
+    //    The share is taken of the semantic edges on screen: ranks over the
+    //    whole network made "hide 25%" hide 22% of a question-focus view.
     const numericThreshold = Number(threshold) || 0;
     if (numericThreshold > 0 && !justExitedCommunityMode) {
-      for (const edge of edgeElements) {
-        const data = edge.data || {};
-        if (data.edge_type !== "semantic" || !data.id) continue;
-        const rank = data.evidence_rank;
-        if (typeof rank === "number") {
-          if (rank < numericThreshold) hideEdgeIds.add(data.id);
-        } else if (typeof data.relation_confidence === "number" && data.relation_confidence < numericThreshold) {
-          hideEdgeIds.add(data.id);
-        }
+      for (const id of netmedexWeakestEdges(edgeElements, numericThreshold)) {
+        hideEdgeIds.add(id);
       }
     }
 
@@ -1299,6 +1323,29 @@ window.dash_clientside.clientside = {
 
     netmedexBindPathReset();
 
+    // 3b) Mark the last batch of nodes / links added to the network (Expand,
+    //     Connect, Find Bridges, chat paths) so new entries are easy to spot.
+    //     Earlier batches are unmarked; Undo moves the mark back a batch.
+    {
+      const last = Array.isArray(expandHistory) && expandHistory.length
+        ? expandHistory[expandHistory.length - 1] : null;
+      const present = new Set(nodeElements.map((n) => (n.data || {}).id).concat(edgeElements.map((e) => (e.data || {}).id)));
+      const newNodes = last ? (last.nodes || []).filter((id) => present.has(id)) : [];
+      const newEdges = last ? (last.edges || []).filter((id) => present.has(id)) : [];
+      if (newNodes.length) {
+        addChunkedIdRules(newNodes, "node", {
+          "border-width": 5, "border-style": "dashed", "border-color": "#059669", "border-opacity": 1,
+        });
+      }
+      if (newEdges.length) {
+        addChunkedIdRules(newEdges, "edge", { "line-style": "dashed", "line-dash-pattern": [8, 5] });
+      }
+      const legendNew = document.getElementById("legend-new-added");
+      if (legendNew) legendNew.classList.toggle("show", newNodes.length + newEdges.length > 0);
+      const undoBtn = document.getElementById("canvas-undo-btn");
+      if (undoBtn) undoBtn.classList.toggle("show", Boolean(last));
+    }
+
     // 4) 2-Hop & Topology Path Highlighting
     // Match by node label, name, or id so the lookup is immune to
     // community-suffix mismatches between the pickled graph and the displayed graph.
@@ -1598,19 +1645,18 @@ window.dash_clientside.clientside = {
   },
   evidence_filter_status: function (threshold, elements) {
     // Live "showing N of M" line under the evidence-strength slider.
-    const edges = (elements || []).filter((el) => el && el.data && el.data.source && el.data.edge_type === "semantic");
-    if (!edges.length) return "No semantic (LLM-extracted) edges in this graph.";
+    const edges = (elements || []).filter((el) => el && el.data && el.data.source && el.data.edge_type !== "community");
+    if (!edges.length) return "No edges in this graph.";
     const t = Number(threshold) || 0;
-    const kept = edges.filter((el) => {
-      const r = el.data.evidence_rank;
-      return typeof r === "number" ? r >= t : true;
-    });
-    const multi = kept.filter((el) => (el.data.evidence_support || 0) >= 2).length;
+    const hidden = new Set(netmedexWeakestEdges(elements, t));
+    const kept = edges.filter((el) => !hidden.has(el.data.id));
+    const semantic = kept.filter((el) => el.data.edge_type === "semantic");
+    const multi = semantic.filter((el) => (el.data.evidence_support || 0) >= 2).length;
     const pct = Math.round(t * 100);
     const head = t > 0
-      ? `Showing ${kept.length} of ${edges.length} semantic edges (weakest ${pct}% hidden)`
-      : `Showing all ${edges.length} semantic edges`;
-    return `${head} · ${multi} supported by ≥2 papers`;
+      ? `Showing ${kept.length} of ${edges.length} edges (weakest ${pct}% hidden)`
+      : `Showing all ${edges.length} edges`;
+    return semantic.length ? `${head} · ${multi} supported by ≥2 papers` : head;
   },
 
   filter_edges_by_confidence: function (threshold, elements, current_stylesheet) {
@@ -1699,8 +1745,10 @@ window.dash_clientside.clientside = {
     if (!cy) return window.dash_clientside.no_update;
     setTimeout(function () {
       const highlighted = (typeof netmedexGetHighlightedElements === "function") ? netmedexGetHighlightedElements() : null;
-      if (highlighted) {
-        netmedexArrange("relayout-subnetwork-btn", layoutName, repulsion);
+      // Choosing a layout re-arranges only while Arrange is on; otherwise it
+      // is the layout the next Arrange (and graph rebuilds) will use.
+      if (window._netmedexArrange && window._netmedexArrange.mode === "arrange-toggle-btn") {
+        netmedexArrange("arrange-toggle-btn", layoutName, repulsion);
       }
     }, 60);
     return window.dash_clientside.no_update;
@@ -2233,6 +2281,27 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     interaction: ["associated_with", "binds_to", "correlates_with", "co-occurs", "complex_with", "homolog_to", "interacts"],
     cooccurrence: ["co_mention", "co-mention", "cooccurrence", "node", "community", "semantic"]
   };
+  // Every relation belongs to exactly one category, so each chip hides all of
+  // its edges. Lists overlapped (prevents, triggers) and missed relations:
+  // related_to and interacts_with stayed visible with Association off, and
+  // phosphorylates, carries, metabolizes ... had no chip at all. Symmetric
+  // relations (netmedex/relation_types.py) are associations, as in Causal Only;
+  // any other directional relation counts as regulation.
+  const SYMMETRIC = new Set(["interacts_with", "associated_with", "co_occurs_with", "correlates_with",
+    "binds_to", "complexes_with", "complex_with", "related_to", "co_occurs", "correlated_with",
+    "homolog_to", "interacts"]);
+  const ORDER = ["cooccurrence", "inhibition", "activation", "treatment", "interaction", "regulation"];
+  const norm = (r) => String(r).toLowerCase().trim().replace(/[\s-]+/g, "_");
+  const CATEGORY_OF = new Map();
+  for (const cat of ORDER) {
+    for (const r of REL_CATEGORIES[cat]) if (!CATEGORY_OF.has(norm(r))) CATEGORY_OF.set(norm(r), cat);
+  }
+  function categoryOf(rel) {
+    const r = norm(rel);
+    if (SYMMETRIC.has(r)) return "interaction";
+    return CATEGORY_OF.get(r) || "regulation";
+  }
+  window.netmedexRelationCategory = categoryOf;
 
   document.addEventListener("click", function (e) {
     // 1) Category badge button click
@@ -2244,13 +2313,11 @@ function netmedexShowCausalNotice(anchorBtn, message) {
       const targetState = !isCurrentlyActive;
       catBtn.classList.toggle("active", targetState);
 
-      const rels = new Set((REL_CATEGORIES[cat] || []).map(r => r.toLowerCase().replace(/[\s-]+/g, "_")));
       const container = document.getElementById("graph-visible-edge-types");
       if (container) {
         const checkboxes = container.querySelectorAll('input[type="checkbox"]');
         checkboxes.forEach((cb) => {
-          const val = String(cb.value).toLowerCase().trim().replace(/[\s-]+/g, "_");
-          if (rels.has(val) && cb.checked !== targetState) {
+          if (categoryOf(cb.value) === cat && cb.checked !== targetState) {
             cb.click();
           }
         });
@@ -2280,13 +2347,10 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     const causalOnlyBtn = e.target.closest("#rel-causal-only-btn, #quick-causal-edges-btn");
     if (causalOnlyBtn) {
       e.preventDefault();
-      const nonCausalSet = new Set([
-        ...(REL_CATEGORIES.interaction || []),
-        // interacts_with is listed under "regulation" for the category toggles,
-        // but it carries no direction, so the causal preset drops it too.
-        "interacts_with", "related_to", "co_occurs_with", "correlated_with",
-        "co_mention", "co-mention", "cooccurrence", "node", "community"
-      ].map((r) => r.toLowerCase().replace(/[\s-]+/g, "_")));
+      // Same categories as the chips: associations and co-mentions are non-causal.
+      const nonCausalSet = {
+        has: (r) => ["interaction", "cooccurrence"].includes(categoryOf(r)),
+      };
 
       const container = document.getElementById("graph-visible-edge-types");
       const quickCausalBtn = document.getElementById("quick-causal-edges-btn");
@@ -2361,14 +2425,9 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     const container = document.getElementById("graph-visible-edge-types");
     if (!container) return;
     const checkboxes = Array.from(container.querySelectorAll('input[type="checkbox"]'));
-    const checkedValues = new Set(
-      checkboxes.filter(cb => cb.checked).map(cb => String(cb.value).toLowerCase().trim().replace(/[\s-]+/g, "_"))
-    );
-
     document.querySelectorAll(".rel-cat-btn").forEach((btn) => {
       const cat = btn.getAttribute("data-cat");
-      const rels = REL_CATEGORIES[cat] || [];
-      const hasAnyChecked = rels.some(r => checkedValues.has(r.toLowerCase().replace(/[\s-]+/g, "_")));
+      const hasAnyChecked = checkboxes.some((cb) => cb.checked && categoryOf(cb.value) === cat);
       btn.classList.toggle("active", hasAnyChecked);
     });
   });
@@ -2461,7 +2520,7 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     if (
       !activeDialog ||
       activeDialog.classList.contains("is-maximized") ||
-      activeDialog.classList.contains("is-strip")
+      activeDialog.classList.contains("is-assistant")
     ) {
       activeDialog = null;
       return;
@@ -2513,7 +2572,8 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     }
   });
 
-  // Strip (left column) vs floating window. The choice is remembered per browser.
+  // AI assistant (top right of the network) vs free floating window; the
+  // internal value "strip" is the assistant. Remembered per browser.
   const LAYOUT_KEY = "netmedex.chatLayout";
   function preferredLayout() {
     try {
@@ -2553,7 +2613,7 @@ function netmedexShowCausalNotice(anchorBtn, message) {
   document.addEventListener("mousedown", function (e) {
     if (!e.target.closest(".chat-strip-resizer")) return;
     const dialog = getModalDialog();
-    if (!dialog || !dialog.classList.contains("is-strip")) return;
+    if (!dialog || !dialog.classList.contains("is-assistant")) return;
     resizing = { dialog: dialog, right: dialog.getBoundingClientRect().right };
     document.body.classList.add("chat-strip-resizing");
     e.preventDefault();
@@ -2583,7 +2643,7 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     if (!dialog) return;
     applyStripWidth(dialog, storedStripWidth());
     const strip = layout === "strip";
-    dialog.classList.toggle("is-strip", strip);
+    dialog.classList.toggle("is-assistant", strip);
     // Clear positions and sizes left over from dragging / resizing the other mode.
     ["position", "left", "top", "right", "bottom", "margin", "width", "height"].forEach(
       function (prop) { dialog.style.removeProperty(prop); }
@@ -2593,8 +2653,8 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     const btn = document.getElementById("floating-chat-layout-btn");
     if (btn) {
       btn.title = strip
-        ? "Switch to a floating window / 切換為浮動視窗"
-        : "Dock as a strip on the right / 改為右側長條";
+        ? "Switch to a free floating window / 切換為浮動視窗"
+        : "Back to the AI assistant at the top right / 改回右上角 AI 助手";
     }
     refitGraph();
   }
@@ -2636,7 +2696,7 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     });
     if (typeof ResizeObserver === "function") {
       new ResizeObserver(function () {
-        if (dialog.classList.contains("is-strip")) refitGraph();
+        if (dialog.classList.contains("is-assistant")) refitGraph();
       }).observe(dialog);
     }
   }
@@ -2646,14 +2706,14 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     watchDialog();
   }
 
-  // Chat opens beside the network by default on wide screens, without
-  // pressing Pop out, once a network is on the canvas. "Dock to sidebar" turns
-  // this off (remembered); Pop out turns it back on. Closing the window (X)
-  // only stops it for this page load.
+  // The AI assistant is resident: it appears at the top right as soon as a
+  // network is on the canvas (open on wide screens, as the "AI Assistant"
+  // button below 1200 px), and closing it (X) only minimizes it. "Dock to
+  // sidebar" turns this off (remembered); Pop out turns it back on.
   const AUTO_KEY = "netmedex.chatAutoOpen";
-  const AUTO_MIN_WIDTH = 1400;
-  let closedThisLoad = false;
+  const OPEN_MIN_WIDTH = 1200;
   let lastAutoClick = 0;
+  let startMinimized = false;
   function autoOpenAllowed() {
     try {
       return localStorage.getItem(AUTO_KEY) !== "off";
@@ -2674,30 +2734,44 @@ function netmedexShowCausalNotice(anchorBtn, message) {
   function syncOpenClass() {
     const dialog = getModalDialog();
     document.body.classList.toggle(
-      "chat-strip-open",
-      Boolean(isOpen(dialog) && dialog.classList.contains("is-strip"))
+      "chat-assistant-on",
+      Boolean(isOpen(dialog) && dialog.classList.contains("is-assistant"))
     );
   }
   setInterval(function () {
     syncOpenClass();
     const dialog = getModalDialog();
+    if (dialog && isOpen(dialog) && startMinimized) {
+      startMinimized = false;
+      setMinimized(dialog, true);
+    }
     const btn = document.getElementById("expand-chat-btn");
-    if (!dialog || !btn || isOpen(dialog) || closedThisLoad || !autoOpenAllowed()) return;
-    if (window.innerWidth < AUTO_MIN_WIDTH) return;
+    if (!dialog || !btn || isOpen(dialog) || !autoOpenAllowed()) return;
     const cy = typeof netmedexChatGraph === "function" ? netmedexChatGraph() : null;
     if (!cy || cy.nodes().length === 0) return;
     // Pop out toggles; a second click before the first one is answered closed it.
     if (Date.now() - lastAutoClick < 8000) return;
     lastAutoClick = Date.now();
+    startMinimized = window.innerWidth < OPEN_MIN_WIDTH;
     btn.click();
   }, 1500);
+  function setMinimized(dialog, on) {
+    dialog.classList.toggle("is-minimized", on);
+    const icon = document.getElementById("floating-chat-minimize-icon");
+    if (icon) icon.className = on ? "bi bi-square" : "bi bi-dash-lg";
+  }
+  // X on the resident assistant minimizes it instead of closing it.
   document.addEventListener("click", function (e) {
-    if (e.target.closest("#close-modal-btn")) closedThisLoad = true;
+    if (!e.target.closest("#close-modal-btn")) return;
+    const dialog = getModalDialog();
+    if (!dialog || !dialog.classList.contains("is-assistant")) return;
+    e.stopPropagation();
+    e.preventDefault();
+    setMinimized(dialog, true);
+  }, true);
+  document.addEventListener("click", function (e) {
     if (e.target.closest("#floating-chat-dock-btn")) setAutoOpen(false);
-    if (e.target.closest("#expand-chat-btn") && e.isTrusted) {
-      setAutoOpen(true);
-      closedThisLoad = false;
-    }
+    if (e.target.closest("#expand-chat-btn") && e.isTrusted) setAutoOpen(true);
     setTimeout(syncOpenClass, 300);
   });
 
@@ -2708,7 +2782,7 @@ function netmedexShowCausalNotice(anchorBtn, message) {
       e.stopPropagation();
       const dialog = getModalDialog();
       if (!dialog) return;
-      const next = dialog.classList.contains("is-strip") ? "float" : "strip";
+      const next = dialog.classList.contains("is-assistant") ? "float" : "strip";
       try {
         localStorage.setItem(LAYOUT_KEY, next);
       } catch (err) {
@@ -3063,8 +3137,7 @@ window.netmedexRelayoutSubnetwork = netmedexRelayoutSubnetwork;
 // remembers where the nodes were; turning it off puts them back. A graph rebuild
 // (nodes or edges added/removed) draws fresh positions, so both go back to off.
 const NETMEDEX_ARRANGE_BUTTONS = {
-  "relayout-subnetwork-btn": null, // layout chosen under Layout & Display
-  "hierarchical-subnetwork-btn": "hierarchical",
+  "arrange-toggle-btn": null, // the layout chosen in the dropdown next to it
 };
 window._netmedexArrange = { mode: null, saved: null };
 
@@ -3093,7 +3166,7 @@ function netmedexWatchGraphRebuild(cy) {
 
 // Every automatic or manual re-arrangement goes through here, so the
 // positions from before the first one are kept and can be put back:
-//   relayout-subnetwork-btn / hierarchical-subnetwork-btn  - the toggle buttons
+//   arrange-toggle-btn - the Arrange toggle (layout from the dropdown next to it)
 //   "search"  - Enter in Search Nodes; clearing the search puts nodes back
 //   "isolate" - Isolate switched on; switching it off puts nodes back
 // A button mode takes precedence over an automatic one.
@@ -3143,7 +3216,7 @@ function netmedexRestoreArrange() {
 }
 
 document.addEventListener("click", function(e) {
-  const btn = e.target.closest("#relayout-subnetwork-btn, #hierarchical-subnetwork-btn");
+  const btn = e.target.closest("#arrange-toggle-btn");
   if (!btn) return;
   e.preventDefault();
   const cy = netmedexChatGraph();

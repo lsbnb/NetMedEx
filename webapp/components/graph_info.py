@@ -53,6 +53,7 @@ edge_bridge_controls = html.Div(
                     color="secondary",
                     outline=True,
                     title="Remove the bridge nodes added by the last expansion",
+                    style={"display": "none"},  # replaced by the canvas "Undo last addition"
                 ),
             ],
             className="d-flex gap-2 align-items-center flex-wrap",
@@ -126,6 +127,7 @@ node_expand_controls = html.Div(
                     color="secondary",
                     outline=True,
                     title="Remove the nodes added by the last expansion",
+                    style={"display": "none"},  # replaced by the canvas "Undo last addition"
                 ),
             ],
             className="d-flex gap-2 align-items-center",
@@ -175,6 +177,22 @@ legend = html.Div(
         create_legend_box("icon_dnamutation.svg", "DNAMutation"),
         create_legend_box("icon_proteinmutation.svg", "ProteinMutation"),
         create_legend_box("icon_snp.svg", "SNP"),
+        # Shown while the canvas has a marked last addition (clientside_scripts_v10.js).
+        html.Div(
+            [html.Span(className="legend-new-swatch"), html.P("Newly added")],
+            className="legend-box legend-new",
+            id="legend-new-added",
+            title="Nodes and links from the last Expand / Connect / bridge / chat-path addition "
+            "(dashed). Undo removes them.",
+        ),
+        # One Undo for every way of adding to the network (Expand, Connect,
+        # bridge paths, chat paths); shown while there is something to undo.
+        html.Button(
+            [html.I(className="bi bi-arrow-counterclockwise me-1"), "Undo last addition"],
+            id="canvas-undo-btn",
+            className="btn btn-sm btn-outline-success legend-undo",
+            title="Remove the nodes and links added last",
+        ),
     ],
     id="legend-container",
 )

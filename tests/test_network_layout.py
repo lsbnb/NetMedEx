@@ -92,7 +92,8 @@ def test_degree_filter_does_not_move_remaining_nodes(tmp_path):
     path = tmp_path / "g.pkl"
     path.write_bytes(pickle.dumps(g))
     full = rebuild_graph(1, [0, 20], "html", graph_path=str(path), with_layout=True)
-    hubs = rebuild_graph(5, [0, 20], "html", graph_path=str(path), with_layout=True)
+    # Degree is applied until stable (a 4-core here: 36 of 60 nodes; >= 5 leaves none).
+    hubs = rebuild_graph(4, [0, 20], "html", graph_path=str(path), with_layout=True)
     assert 0 < hubs.number_of_nodes() < full.number_of_nodes()
     assert all(np.allclose(hubs.nodes[n]["pos"], full.nodes[n]["pos"]) for n in hubs)
 

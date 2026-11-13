@@ -137,11 +137,22 @@ def get_anchor_nodes(graph: nx.Graph) -> set:
 
 
 def filter_node(G: nx.Graph, node_degree_threshold: int, protected_nodes: set | None = None):
-    if protected_nodes is None:
-        protected_nodes = set()
-    for node, degree in list(G.degree()):
-        if degree < node_degree_threshold and node not in protected_nodes:
-            G.remove_node(node)
+    """Keep nodes with at least `node_degree_threshold` links in G.
+
+    Repeated until stable: a single pass left nodes that dropped below the
+    threshold when their neighbours were removed, so "degree >= 3" still
+    showed degree-1 nodes."""
+    protected_nodes = protected_nodes or set()
+    if not node_degree_threshold or node_degree_threshold <= 1:
+        return
+    while True:
+        drop = [
+            n for n, degree in G.degree()
+            if degree < node_degree_threshold and n not in protected_nodes
+        ]
+        if not drop:
+            return
+        G.remove_nodes_from(drop)
 
 
 def rebuild_graph(
@@ -184,11 +195,10 @@ def rebuild_graph(
     # Recalculate edge weights and widths based on current method
     PubTatorGraphBuilder.recalculate_edge_weights(graph, weighting_method)
 
-    # Evidence-strength ranks are computed on the full graph, before any other
-    # filter, so a slider position ("hide the weakest X %") keeps the same meaning
-    # whatever the degree / weight filters do. The browser hides the same edges
-    # (evidence_rank < X) without a rebuild; removing them here as well keeps the
-    # degree filter consistent with what is shown.
+    # Evidence-strength scores and ranks are annotated on the full graph. The
+    # web view's slider hides the weakest share of the semantic edges on screen
+    # in the browser and passes confidence_threshold=0; other callers may still
+    # remove the globally weakest edges here.
     annotate_evidence_ranks(graph)
     if confidence_threshold and confidence_threshold > 0.0:
         remove_weak_evidence_edges(graph, confidence_threshold)
@@ -239,7 +249,11 @@ def rebuild_graph(
     # 2. Apply cuts and rank filters (standard behavior)
     PubTatorGraphBuilder._remove_edges_by_weight(graph, edge_weight_cutoff=cut_weight)
     PubTatorGraphBuilder._remove_isolated_nodes(graph)
-    filter_node(graph, node_degree, protected_nodes=anchor_nodes)
+    # The question focus view counts links on screen (applied after the focus
+    # below): filtering the whole network first kept view nodes with one link
+    # at "degree >= 16" and changed which neighbours were chosen.
+    if view != "focus":
+        filter_node(graph, node_degree, protected_nodes=anchor_nodes)
 
     # 3. Node Pruning (if still too big after edge filter)
     MAX_INTERACTIVE_NODES = 1500
@@ -291,8 +305,11 @@ def rebuild_graph(
         sub = apply_question_focus(graph, anchors, keep_nodes) if anchors else None
         if sub is not None:
             graph, focused = sub, True  # positions: radial layout around the anchors
+            # Question entities and nodes the user added always stay.
+            filter_node(graph, node_degree, protected_nodes=set(anchors) | set(keep_nodes or ()))
         else:
             graph.graph["focus_unavailable"] = True
+            filter_node(graph, node_degree, protected_nodes=anchor_nodes)
     if with_layout and not focused:
         PubTatorGraphBuilder._set_network_layout(
             graph, reference_pos=_safe_reference_layout(graph_path)

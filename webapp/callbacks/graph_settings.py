@@ -187,7 +187,7 @@ def callbacks(app):
                 1,
                 0.1,
                 {0: "0", 0.5: "0.5", 1: "1.0"},
-                [0.3, 1.0],
+                [0.0, 1.0],  # full range: the cutoff is hidden, Edge strength filters instead
                 "Edge Weight Cutoff (NPMI)",
                 tooltip_text,
             )
@@ -219,16 +219,5 @@ def callbacks(app):
             return display.block
         return display.hidden_panel
 
-    @app.callback(
-        Output("edge-weight-cutoff-wrapper", "style"),
-        Output("confidence-threshold-wrapper", "style"),
-        Input("edge-method", "value"),
-    )
-    def toggle_edge_filtering_visibility(edge_method):
-        """Show appropriate filter based on construction method."""
-        if edge_method == "semantic":
-            return display.hidden_panel, display.block
-        elif edge_method == "co-occurrence":
-            return display.block, display.hidden_panel
-        # Default (relation or mixed) -> hide both as they don't apply directly
-        return display.hidden_panel, display.hidden_panel
+    # Edge Weight Cutoff is hidden at the full range and Edge strength (one
+    # slider for every edge) is always shown -- see sidebar.py.

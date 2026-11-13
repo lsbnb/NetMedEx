@@ -95,3 +95,18 @@ def test_drug_names_starting_with_mir_are_not_mirnas():
         assert is_mirna_node(name), name
     for name in ("mirtazapine", "mirabegron", "mirror neurons", "miracle"):
         assert not is_mirna_node(name), name
+
+
+def test_minimal_degree_counts_links_on_screen_until_stable():
+    """A single pass left nodes below the threshold once their neighbours were gone."""
+    import networkx as nx
+
+    from webapp.callbacks.graph_utils import filter_node
+
+    G = nx.Graph([("a", "b"), ("a", "c"), ("b", "c"), ("c", "d"), ("d", "e"), ("q", "e")])
+    filter_node(G, 2, protected_nodes={"q"})
+    # e has 2 links only through q; d loses e... every survivor ends with >= 2 links
+    assert all(G.degree(n) >= 2 for n in G if n != "q")
+    assert "q" in G and set(G) >= {"a", "b", "c"}
+    filter_node(G, 1)
+    assert "q" in G  # degree 1 means no filtering

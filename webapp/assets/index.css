@@ -306,6 +306,9 @@ a:hover {
     height: 200px;
     align-items: flex-end;
     justify-content: flex-end;
+    /* Room for the legend (bottom right): it covered the right end of the
+       Edge / Node Info panels, including the edge CSV button. */
+    padding-right: 162px;
 }
 
 #edge-info-container,
@@ -1144,28 +1147,26 @@ a:hover {
     resize: none !important;
 }
 
-/* Strip mode: a full-height column at the right of the page. The chat window
-   is a child of the page's flex row, so in normal flow it narrows the graph
-   instead of covering it. Drag its left edge to change the width. */
-.independent-floating-chat.is-strip:not(.is-maximized) {
-    position: relative;
-    order: 99;
-    flex: 0 0 auto;
+/* AI assistant: a resident chat window at the top right of the network,
+   below the camera button. It floats over the canvas (the graph keeps its
+   width) and stops above the Edge / Node Info panels and the legend. Drag its
+   left edge to change the width; minimizing leaves an "AI Assistant" button. */
+.independent-floating-chat.is-assistant:not(.is-maximized) {
+    position: fixed;
+    top: 128px;
+    right: 18px;
     left: auto;
-    top: auto;
-    right: auto;
     bottom: auto;
-    width: var(--chat-strip-width, clamp(420px, 34vw, 640px));
+    width: var(--chat-strip-width, clamp(360px, 30vw, 480px));
     min-width: 320px;
     max-width: 70vw;
-    height: 100vh;
-    max-height: 100vh;
-    border-radius: 0;
-    border: none;
-    border-left: 1px solid rgba(0, 0, 0, 0.16);
-    box-shadow: -2px 0 12px rgba(15, 23, 42, 0.12);
+    height: calc(100vh - 128px - 232px);
+    min-height: 340px;
+    max-height: none;
+    margin: 0;
+    border-radius: 14px;
     resize: none;
-    z-index: 5;
+    z-index: 1060;
     transition: none;
 }
 
@@ -1175,7 +1176,7 @@ a:hover {
     display: none;
 }
 
-body.chat-strip-open .chat-strip-hint {
+body.chat-assistant-on .chat-strip-hint {
     display: flex;
     align-items: center;
     margin: 12px 0;
@@ -1186,10 +1187,67 @@ body.chat-strip-open .chat-strip-hint {
     font-size: 0.9rem;
 }
 
-body.chat-strip-open #chat-messages,
-body.chat-strip-open #chat-panel-container .chat-input-area,
-body.chat-strip-open #expand-chat-btn {
+body.chat-assistant-on #chat-messages,
+body.chat-assistant-on #chat-panel-container .chat-input-area,
+body.chat-assistant-on #expand-chat-btn {
     display: none !important;
+}
+
+/* Legend entry for the last addition to the network (dashed green). */
+.legend-new {
+    display: none !important;
+}
+
+.legend-new.show {
+    display: flex !important;
+}
+
+.legend-new-swatch {
+    display: inline-block;
+    width: 22px;
+    height: 22px;
+    margin: 0 2px;
+    border: 3px dashed #059669;
+    border-radius: 50%;
+    flex: 0 0 auto;
+}
+
+/* Canvas "Undo last addition" (inside the legend), shown while there is one. */
+.legend-undo {
+    display: none !important;
+    margin-top: 4px;
+    width: 100%;
+    font-size: 0.75rem;
+    padding: 2px 6px;
+}
+
+.legend-undo.show {
+    display: block !important;
+}
+
+/* Arrange row: layout dropdown + Arrange toggle */
+.arrange-row .Select,
+.arrange-row .dash-dropdown {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+/* "Causal only" preset among the relationship chips */
+.rel-cat-btn ~ .causal-chip,
+.causal-chip {
+    border: 1px solid #f59e0b;
+    color: #fde68a;
+    background: transparent;
+}
+
+.causal-chip.active {
+    background: #f59e0b;
+    color: #1f2937;
+    font-weight: 600;
+}
+
+.advanced-box {
+    border-color: rgba(255, 255, 255, 0.25) !important;
 }
 
 /* First-question choice in the chat window */
@@ -1218,7 +1276,7 @@ body.chat-strip-open #expand-chat-btn {
     display: none;
 }
 
-.independent-floating-chat.is-strip:not(.is-maximized):not(.is-minimized) .chat-strip-resizer {
+.independent-floating-chat.is-assistant:not(.is-maximized):not(.is-minimized) .chat-strip-resizer {
     display: block;
     position: absolute;
     top: 0;
@@ -1329,39 +1387,42 @@ body.chat-strip-resizing {
     margin-right: 0;
 }
 
-.independent-floating-chat.is-strip .drag-handle-icon {
+.independent-floating-chat.is-assistant .drag-handle-icon {
     display: none;
 }
 
-.independent-floating-chat.is-strip .floating-chat-header {
+.independent-floating-chat.is-assistant .floating-chat-header {
     cursor: default;
 }
 
-/* Minimized strip: a thin column with only the chat icon; click to restore. */
-.independent-floating-chat.is-strip.is-minimized:not(.is-maximized) {
-    width: 46px !important;
-    min-width: 46px !important;
-    height: 100vh !important;
-    max-height: 100vh !important;
+/* Minimized assistant: an "AI Assistant" button at the same corner. */
+.independent-floating-chat.is-assistant.is-minimized:not(.is-maximized) {
+    width: 190px !important;
+    min-width: 0 !important;
+    height: 44px !important;
+    min-height: 0 !important;
+    border-radius: 22px !important;
+    box-shadow: 0 6px 18px rgba(13, 148, 136, 0.35) !important;
 }
 
-.independent-floating-chat.is-strip.is-minimized .floating-chat-header {
+.independent-floating-chat.is-assistant.is-minimized .floating-chat-header {
     height: 100%;
-    border-radius: 0;
-    padding: 12px 0;
+    border-radius: 22px;
+    border-bottom: none;
+    padding: 0 16px;
     cursor: pointer;
-    align-items: flex-start;
+    background: #0f766e;
+    color: #ffffff;
 }
 
-.independent-floating-chat.is-strip.is-minimized .floating-chat-header .col-auto,
-.independent-floating-chat.is-strip.is-minimized .floating-chat-header .modal-title-text,
-.independent-floating-chat.is-strip.is-minimized .floating-chat-header .badge {
+.independent-floating-chat.is-assistant.is-minimized .floating-chat-header .col-auto,
+.independent-floating-chat.is-assistant.is-minimized .floating-chat-header .badge {
     display: none !important;
 }
 
-.independent-floating-chat.is-strip.is-minimized .floating-chat-header .bi-chat-dots-fill {
-    margin: 0 auto !important;
-    font-size: 1.25rem;
+.independent-floating-chat.is-assistant.is-minimized .floating-chat-header .modal-title-text,
+.independent-floating-chat.is-assistant.is-minimized .floating-chat-header .bi-chat-dots-fill {
+    color: #ffffff !important;
 }
 
 /* Paths named in a chat reply ("A —[inhibits]→ B", "A → B → C") are
