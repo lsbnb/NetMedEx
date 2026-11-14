@@ -1387,12 +1387,8 @@ body.chat-strip-resizing {
     margin-right: 0;
 }
 
-.independent-floating-chat.is-assistant .drag-handle-icon {
-    display: none;
-}
-
 .independent-floating-chat.is-assistant .floating-chat-header {
-    cursor: default;
+    cursor: move;
 }
 
 /* Minimized assistant: an "AI Assistant" button at the same corner. */

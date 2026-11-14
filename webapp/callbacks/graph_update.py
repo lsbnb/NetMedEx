@@ -63,13 +63,13 @@ def get_layout_config(layout_name, node_repulsion=45000, node_count=0, has_compo
             quality = "default"
             include_labels = False
         elif node_count > 100:
-            separation = 90
-            iterations = 400
+            separation = 110
+            iterations = 450
             quality = "default"
             include_labels = True
         else:
-            separation = 75
-            iterations = 500
+            separation = 115
+            iterations = 600
             quality = "default"
             include_labels = True
 
@@ -81,8 +81,8 @@ def get_layout_config(layout_name, node_repulsion=45000, node_count=0, has_compo
             "fit": True,
             "padding": 60,
             "nodeSeparation": separation,
-            "nodeRepulsion": max(node_repulsion, 5000) if node_repulsion else 45000,
-            "idealEdgeLength": 120,
+            "nodeRepulsion": max(node_repulsion, 5000) if node_repulsion else 65000,
+            "idealEdgeLength": 145 if node_count <= 250 else 120,
             "edgeElasticity": 0.45,
             "nestingFactor": 0.8,
             "gravity": 0.1,
@@ -98,14 +98,14 @@ def get_layout_config(layout_name, node_repulsion=45000, node_count=0, has_compo
     if layout_name == "cose":
         return {
             "name": "cose",
-            "idealEdgeLength": 80,
-            "nodeOverlap": 4,
+            "idealEdgeLength": 140,
+            "nodeOverlap": 24,
             "refresh": 20,
             "fit": True,
             "padding": 60,
             "randomize": False,
-            "componentSpacing": 60,
-            "nodeRepulsion": node_repulsion if node_repulsion else 10000,
+            "componentSpacing": 90,
+            "nodeRepulsion": node_repulsion if node_repulsion else 35000,
             "edgeElasticity": 100,
             "nestingFactor": 1.2,
             "gravity": 0.25,
@@ -113,6 +113,7 @@ def get_layout_config(layout_name, node_repulsion=45000, node_count=0, has_compo
             "initialTemp": 200,
             "coolingFactor": 0.95,
             "minTemp": 1.0,
+            "nodeDimensionsIncludeLabels": True,
         }
     if layout_name == "circle":
         spacing = (

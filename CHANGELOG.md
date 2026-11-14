@@ -121,6 +121,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed & Hardened
 
+- **Layouts leave more room between nodes and labels.**
+  - **Server layouts** (`webapp/callbacks/graph_update.py`): fcose and cose use larger node separation, repulsion and edge length, and cose counts labels.
+  - **Arrange** (`netmedexRelayoutSubnetwork`): higher repulsion, and subnetworks of up to 80 nodes start from a fresh random layout with wider spacing. Every layout counts labels and uses larger spacing.
+- **The AI Assistant can be dragged by its header.** A drag starts after 3 px of movement, and releasing a drag no longer restores a minimized assistant.
 - **Graph tab simplified (merged controls).**
   - **Find & Focus:** the layout dropdown and one **Arrange** toggle replace Re-layout and A→B→C Flow. Arrange re-lays out the highlighted nodes (or the whole view) with the chosen layout; another layout re-arranges them while Arrange is on, and Arrange off puts every node back. Choosing a layout no longer re-lays out the whole network on the server.
   - **Relationship Types:** **Causal only** is now a preset chip next to the relation categories.

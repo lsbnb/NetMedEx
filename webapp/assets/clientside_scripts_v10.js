@@ -2498,6 +2498,8 @@ function netmedexShowCausalNotice(anchorBtn, message) {
 // Floating Draggable Chat Window Controller
 (function () {
   let isDragging = false;
+  let hasMoved = false;
+  let justDragged = false;
   let startX = 0;
   let startY = 0;
   let startLeft = 0;
@@ -2508,7 +2510,7 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     return document.getElementById("chat-modal");
   }
 
-  // Handle Dragging via Header
+  // Handle Dragging via Header (works in both AI Assistant and free-floating modes)
   document.addEventListener("mousedown", function (e) {
     const header = e.target.closest("#chat-modal-header, .floating-chat-header");
     if (!header) return;
@@ -2517,30 +2519,18 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     if (e.target.closest("button, .btn, a, input, textarea")) return;
 
     activeDialog = getModalDialog();
-    if (
-      !activeDialog ||
-      activeDialog.classList.contains("is-maximized") ||
-      activeDialog.classList.contains("is-assistant")
-    ) {
+    if (!activeDialog || activeDialog.classList.contains("is-maximized")) {
       activeDialog = null;
       return;
     }
 
     const rect = activeDialog.getBoundingClientRect();
     isDragging = true;
+    hasMoved = false;
     startX = e.clientX;
     startY = e.clientY;
     startLeft = rect.left;
     startTop = rect.top;
-
-    // Switch from right/bottom CSS position to explicit left/top coordinates
-    activeDialog.style.position = "fixed";
-    activeDialog.style.right = "auto";
-    activeDialog.style.bottom = "auto";
-    activeDialog.style.margin = "0";
-    activeDialog.style.left = startLeft + "px";
-    activeDialog.style.top = startTop + "px";
-    activeDialog.classList.add("is-dragging");
 
     e.preventDefault();
   });
@@ -2550,6 +2540,17 @@ function netmedexShowCausalNotice(anchorBtn, message) {
 
     const dx = e.clientX - startX;
     const dy = e.clientY - startY;
+
+    if (!hasMoved) {
+      if (Math.abs(dx) <= 3 && Math.abs(dy) <= 3) return;
+      hasMoved = true;
+      // Switch from right/bottom CSS position to explicit left/top coordinates
+      activeDialog.style.position = "fixed";
+      activeDialog.style.right = "auto";
+      activeDialog.style.bottom = "auto";
+      activeDialog.style.margin = "0";
+      activeDialog.classList.add("is-dragging");
+    }
 
     let newLeft = startLeft + dx;
     let newTop = startTop + dy;
@@ -2569,6 +2570,11 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     if (isDragging && activeDialog) {
       isDragging = false;
       activeDialog.classList.remove("is-dragging");
+      if (hasMoved) {
+        justDragged = true;
+        setTimeout(function () { justDragged = false; }, 60);
+      }
+      hasMoved = false;
     }
   });
 
@@ -2624,6 +2630,9 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     const width = Math.max(320, Math.min(max, Math.round(resizing.right - e.clientX)));
     resizing.width = width;
     applyStripWidth(resizing.dialog, width);
+    if (resizing.dialog.style.left && resizing.dialog.style.left !== "auto") {
+      resizing.dialog.style.left = Math.max(0, Math.round(resizing.right - width)) + "px";
+    }
   });
   document.addEventListener("mouseup", function () {
     if (!resizing) return;
@@ -2840,9 +2849,10 @@ function netmedexShowCausalNotice(anchorBtn, message) {
       return;
     }
 
-    // If user clicks the header while minimized, restore it
+    // If user clicks the header while minimized, restore it (unless they just dragged it)
     const header = e.target.closest("#chat-modal-header, .floating-chat-header");
     if (header && !e.target.closest("button, .btn, a, input, textarea")) {
+      if (justDragged) return;
       const dialog = getModalDialog();
       if (dialog && dialog.classList.contains("is-minimized")) {
         dialog.classList.remove("is-minimized");
@@ -2967,7 +2977,8 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
     window._netmedexCurrentLayout = layoutName;
   }
   const name = (layoutName || window._netmedexCurrentLayout || "fcose").toLowerCase();
-  const rep = (typeof repulsion === "number" && repulsion > 0) ? repulsion : 35000;
+  const rep = (typeof repulsion === "number" && repulsion > 0) ? repulsion : 90000;
+  const isSmallSubnetwork = targetNodes.length <= 80;
 
   cy.stop();
 
@@ -2976,14 +2987,15 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
     animate: true,
     animationDuration: 650,
     fit: true,
-    padding: 70,
-    randomize: false,
-    componentSpacing: 80,
-    nodeRepulsion: 15000,
-    nodeOverlap: 25,
-    idealEdgeLength: 80,
+    padding: 80,
+    randomize: isSmallSubnetwork,
+    componentSpacing: 110,
+    nodeRepulsion: rep,
+    nodeOverlap: 40,
+    idealEdgeLength: 160,
     edgeElasticity: 100,
-    gravity: 60,
+    gravity: 0.25,
+    nodeDimensionsIncludeLabels: true,
   };
 
   if (name === "circle") {
@@ -2992,9 +3004,10 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
       animate: true,
       animationDuration: 650,
       fit: true,
-      padding: 70,
+      padding: 80,
       avoidOverlap: true,
-      spacingFactor: 1.2,
+      spacingFactor: 1.45,
+      nodeDimensionsIncludeLabels: true,
     };
   } else if (name === "concentric") {
     layoutOptions = {
@@ -3002,9 +3015,11 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
       animate: true,
       animationDuration: 650,
       fit: true,
-      padding: 70,
-      minNodeSpacing: 50,
+      padding: 80,
+      minNodeSpacing: 80,
+      spacingFactor: 1.3,
       avoidOverlap: true,
+      nodeDimensionsIncludeLabels: true,
     };
   } else if (name === "hierarchical") {
     // Infer upstream root nodes (A in A -> B -> C) for top-down biological cascade
@@ -3033,11 +3048,12 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
       animate: true,
       animationDuration: 650,
       fit: true,
-      padding: 70,
+      padding: 80,
       directed: true,
       circle: false,
       avoidOverlap: true,
-      spacingFactor: 1.35,
+      spacingFactor: 1.75,
+      nodeDimensionsIncludeLabels: true,
       roots: rootNodes,
     };
   } else if (name === "breadthfirst") {
@@ -3046,10 +3062,12 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
       animate: true,
       animationDuration: 650,
       fit: true,
-      padding: 70,
+      padding: 80,
       directed: false,
       circle: false,
-      spacingFactor: 1.2,
+      avoidOverlap: true,
+      spacingFactor: 1.6,
+      nodeDimensionsIncludeLabels: true,
     };
   } else if (name === "grid") {
     layoutOptions = {
@@ -3057,9 +3075,11 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
       animate: true,
       animationDuration: 650,
       fit: true,
-      padding: 70,
+      padding: 80,
       avoidOverlap: true,
-      condense: true,
+      condense: false,
+      spacingFactor: 1.35,
+      nodeDimensionsIncludeLabels: true,
     };
   } else if (name === "random") {
     layoutOptions = {
@@ -3067,34 +3087,41 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
       animate: true,
       animationDuration: 650,
       fit: true,
-      padding: 70,
+      padding: 80,
     };
   } else if (name === "preset") {
     cy.animate({
       fit: {
         eles: targetNodes,
-        padding: 70
+        padding: 80
       },
       duration: 500
     });
     return true;
+  } else if (name === "cose") {
+    // Keep the cose layoutOptions defined above
   } else {
-    // fcose or cose
+    // fcose (default)
     const hasFcose = typeof cy.layout({ name: "fcose" }) !== "undefined";
     layoutOptions = {
       name: hasFcose ? "fcose" : "cose",
       animate: true,
       animationDuration: 650,
       fit: true,
-      padding: 70,
-      randomize: false,
+      padding: 80,
+      randomize: isSmallSubnetwork,
       quality: "default",
-      nodeSeparation: 75,
-      idealEdgeLength: 85,
+      nodeSeparation: isSmallSubnetwork ? 140 : 100,
+      idealEdgeLength: isSmallSubnetwork ? 180 : 130,
       nodeRepulsion: rep,
-      edgeElasticity: 0.5,
-      gravity: 0.2,
+      edgeElasticity: 0.45,
+      gravity: isSmallSubnetwork ? 0.08 : 0.15,
+      gravityRange: 3.8,
+      numIter: isSmallSubnetwork ? 2500 : 1000,
       tile: true,
+      tilingPaddingVertical: 70,
+      tilingPaddingHorizontal: 70,
+      nodeDimensionsIncludeLabels: true,
     };
   }
 
