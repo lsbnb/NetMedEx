@@ -44,8 +44,39 @@ function netmedexFocusCollection(cy, targets, padding) {
     complete: function () { if (cy.zoom() > 3.0) { cy.zoom(3.0); cy.center(targets); } }
   });
 }
+// Path label with each hop's real direction on the canvas: "→" / "←" for a
+// directional relation, "—" for symmetric relations and co-mention edges.
+function netmedexChainLabel(cy, ids, names) {
+  names = names || [];
+  let out = String(names[0] != null ? names[0] : (ids[0] || ""));
+  for (let i = 1; i < Math.max(ids.length, names.length); i++) {
+    let arrow = " — ";
+    if (cy && ids[i - 1] != null && ids[i] != null) {
+      const a = String(ids[i - 1]), b = String(ids[i]);
+      const e = cy.edges().filter((x) =>
+        (x.data("source") === a && x.data("target") === b) || (x.data("source") === b && x.data("target") === a))[0];
+      if (e && e.data("is_directional")) arrow = e.data("source") === a ? " → " : " ← ";
+    }
+    out += arrow + String(names[i] != null ? names[i] : ids[i]);
+  }
+  return out;
+}
+
+// Pan/zoom out only when some of the given nodes are outside the viewport.
+function netmedexEnsureVisible(cy, ids) {
+  if (!cy || !ids || !ids.length) return;
+  const want = new Set(ids.map(String));
+  const nodes = cy.nodes().filter((n) => want.has(String(n.id())));
+  if (!nodes.length) return;
+  const ext = cy.extent();
+  const bb = nodes.boundingBox();
+  if (bb.x1 >= ext.x1 && bb.x2 <= ext.x2 && bb.y1 >= ext.y1 && bb.y2 <= ext.y2) return;
+  cy.stop();
+  cy.animate({ fit: { eles: cy.nodes(":visible"), padding: 60 }, duration: 400 });
+}
 function netmedexClearPathFocus() {
   window._netmedexActivePathJson = null;
+  document.querySelectorAll(".entity-focus-btn.active, .chat-path-line.active").forEach((b) => b.classList.remove("active"));
   document.querySelectorAll(".path-focus-btn").forEach((button) => {
     button.classList.remove("active");
     button.setAttribute("aria-pressed", "false");
@@ -54,11 +85,18 @@ function netmedexClearPathFocus() {
     window.dash_clientside.set_props("twohop-highlight-paths", { data: [] });
   }
 }
+function netmedexIsolateOn() {
+  const el = document.getElementById("isolate-subnetwork-toggle");
+  const input = el && (el.matches("input") ? el : el.querySelector("input"));
+  return !!(input && input.checked);
+}
 function netmedexBindPathReset() {
   const cy = netmedexChatGraph();
   if (cy && !cy._netmedexPathResetBound) {
     cy._netmedexPathResetBound = true;
-    cy.on("tap", function () { netmedexClearPathFocus(); });
+    // With Isolate on, the path is the focus being isolated: a stray tap must
+    // not clear it (that would show the whole network and move nodes back).
+    cy.on("tap", function () { if (!netmedexIsolateOn()) netmedexClearPathFocus(); });
   }
   return cy;
 }
@@ -947,6 +985,9 @@ window.dash_clientside.clientside = {
       }
     }
 
+    // A cleared search zooms again the next time the same term is searched.
+    if (regularTerms.length === 0) window._netmedexSearchZoomKey = null;
+
     // Expansion mode: keyword terms exist OR any @Type has a name filter
     const isExpansionMode = regularTerms.length > 0 || typeTerms.some((t) => t.nameFilter !== null);
     // Pure-highlight set: only populated when @Type used alone (no keywords, no name filter)
@@ -1208,7 +1249,7 @@ window.dash_clientside.clientside = {
               btn.style.fontSize = "0.72rem";
               btn.style.borderRadius = "999px";
               btn.dataset.pathJson = JSON.stringify(p);
-              btn.textContent = p.names.join(" → ");
+              btn.textContent = netmedexChainLabel(netmedexChatGraph(), p.path || [], p.names);
               pillWrap.appendChild(btn);
             }
             const activeJson = window._netmedexActivePathJson;
@@ -1287,8 +1328,13 @@ window.dash_clientside.clientside = {
         addChunkedIdRules(Array.from(focusEdgeIds), "edge", { opacity: 0.95 });
       }
 
-      // Smoothly animate & focus Cytoscape view on searched or connected anchor + bridge nodes
-      if (anchorNodeIds.size > 0 && regularTerms.length > 0) {
+      // Smoothly animate & focus Cytoscape view on searched or connected anchor + bridge nodes.
+      // Only when the search itself changes: filters re-run on every tap, and
+      // zooming each time pulled the camera back to the search on any click.
+      const searchZoomKey = regularTerms.join("|") + "#" + Array.from(anchorNodeIds).sort().join("|");
+      const searchChanged = window._netmedexSearchZoomKey !== searchZoomKey;
+      window._netmedexSearchZoomKey = searchZoomKey;
+      if (anchorNodeIds.size > 0 && regularTerms.length > 0 && searchChanged) {
         setTimeout(function() {
           try {
             const cyEl = document.getElementById('cy');
@@ -1335,10 +1381,16 @@ window.dash_clientside.clientside = {
       if (newNodes.length) {
         addChunkedIdRules(newNodes, "node", {
           "border-width": 5, "border-style": "dashed", "border-color": "#059669", "border-opacity": 1,
+          // Background glow so a fresh addition stands out on the full network.
+          "underlay-color": "#34d399", "underlay-opacity": 0.45, "underlay-padding": 10,
+          "underlay-shape": "ellipse",
         });
       }
       if (newEdges.length) {
-        addChunkedIdRules(newEdges, "edge", { "line-style": "dashed", "line-dash-pattern": [8, 5] });
+        addChunkedIdRules(newEdges, "edge", {
+          "line-style": "dashed", "line-dash-pattern": [8, 5],
+          "underlay-color": "#34d399", "underlay-opacity": 0.4, "underlay-padding": 5,
+        });
       }
       const legendNew = document.getElementById("legend-new-added");
       if (legendNew) legendNew.classList.toggle("show", newNodes.length + newEdges.length > 0);
@@ -1350,13 +1402,14 @@ window.dash_clientside.clientside = {
     // Match by node label, name, or id so the lookup is immune to
     // community-suffix mismatches between the pickled graph and the displayed graph.
     const pathData = Array.isArray(twohopPaths) ? twohopPaths : [];
+    // Find Bridges paths are added to the network and emphasised in place: the
+    // rest of the graph stays as it is and the camera does not zoom to the path.
+    const keepContext = pathData.length > 0 && pathData.every((p) => p && p.keep_context);
     const pathGraph = netmedexChatGraph();
-    if (pathGraph) {
-      if (pathGraph._netmedexHadPaths && pathData.length === 0) {
-        netmedexFocusCollection(pathGraph, pathGraph.nodes(), 70);
-      }
-      pathGraph._netmedexHadPaths = pathData.length > 0;
-    }
+    // Clearing a path highlight (any tap does) leaves the camera where it is.
+    const pathZoomKey = JSON.stringify(pathData.map((p) => (p && (p.path || p.names)) || p));
+    const pathChanged = window._netmedexPathZoomKey !== pathZoomKey;
+    window._netmedexPathZoomKey = pathZoomKey;
     if (pathData.length === 0) {
       document.querySelectorAll(".path-focus-btn.active").forEach((b) => { b.classList.remove("active"); b.setAttribute("aria-pressed", "false"); });
     }
@@ -1447,9 +1500,13 @@ window.dash_clientside.clientside = {
       }
 
       if (pathNodeIds.size > 0) {
-        // Deeply dim all non-path nodes and edges so the focused path pops off the screen
-        addRule("node", { opacity: 0.06, "text-opacity": 0.04 });
-        addRule("edge", { opacity: 0.015 });
+        // Deeply dim all non-path nodes and edges so the focused path pops off the
+        // screen, except for paths added in place (Find Bridges), which keep the
+        // network around them.
+        if (!keepContext) {
+          addRule("node", { opacity: 0.06, "text-opacity": 0.04 });
+          addRule("edge", { opacity: 0.015 });
+        }
 
         // Restore full opacity, visibility, and prominent typography for all path nodes
         addChunkedIdRules(Array.from(pathNodeIds), "node", {
@@ -1544,7 +1601,12 @@ window.dash_clientside.clientside = {
         focusedPathEdges = new Set([...twohopSemanticEdgeIds, ...twohopCooccurEdgeIds]);
 
         // Smoothly animate & focus Cytoscape view on the highlighted topology
-        if (pathNodeIds.size > 0) {
+        // (in-place paths: only bring them into view if they are off screen)
+        if (pathNodeIds.size > 0 && keepContext && pathChanged) {
+          setTimeout(function() {
+            try { netmedexEnsureVisible(netmedexChatGraph(), Array.from(pathNodeIds)); } catch (err) {}
+          }, 120);
+        } else if (pathNodeIds.size > 0 && pathChanged) {
           setTimeout(function() {
             try {
               const cyEl = document.getElementById('cy');
@@ -1876,10 +1938,14 @@ document.addEventListener("click", function (event) {
     parsed = JSON.parse(button.dataset.pathJson || "{}");
   } catch (error) { return; }
   const pathsArray = Array.isArray(parsed) ? parsed : [parsed];
-  const validPaths = pathsArray.filter(
+  let validPaths = pathsArray.filter(
     (p) => p && (Array.isArray(p.path) || Array.isArray(p.names))
   );
   if (validPaths.length === 0) return;
+  // Every path pill (Find Bridges, Chat "Focus Network Path", search paths)
+  // highlights its path on the network as it is: nothing else is dimmed.
+  const inPlace = true;
+  validPaths = validPaths.map((p) => Object.assign({}, p, { keep_context: true }));
 
   // Find Bridges pills carry graph ids: a path with nodes not on the canvas is
   // added next to its neighbours (no re-layout) and then highlighted.
@@ -1889,6 +1955,14 @@ document.addEventListener("click", function (event) {
     const present = new Set(cyNow.nodes().map((n) => String(n.data("raw_node_id"))));
     if (rawPaths.some((p) => p.some((r) => !present.has(r)))) {
       window.netmedexRequestPath({ raw_paths: rawPaths }, button);
+      return;
+    }
+  } else if (cyNow && typeof window.netmedexRequestPath === "function") {
+    // Chat paths name their entities: add the ones not on the canvas first.
+    const missing = validPaths.some((p) => (p.names || []).some((nm) => !netmedexFindByName(cyNow, nm).length));
+    const names = validPaths.length === 1 ? (validPaths[0].names || []) : [];
+    if (missing && names.length) {
+      window.netmedexRequestPath({ names: names.map(String) }, button);
       return;
     }
   }
@@ -1906,6 +1980,7 @@ document.addEventListener("click", function (event) {
     dash.set_props("twohop-highlight-paths", { data: validPaths });
     // In floating window mode, do NOT close the window so the user can see both chat and the focused path simultaneously!
   }
+  if (inPlace) return;  // apply_graph_visual_filters keeps the path in view
   const focus = function () {
     const cy = netmedexBindPathReset();
     if (!cy) return;
@@ -1938,55 +2013,51 @@ document.addEventListener("input", function (event) {
   }
 });
 
-// Entity Focus Button in Chat — Directly jump to, unhide, and highlight entity on canvas
-document.addEventListener("click", function (event) {
-  const button = event.target.closest(".entity-focus-btn");
-  if (!button) return;
-  const entityName = button.getAttribute("data-entity");
-  if (!entityName) return;
-
-  const cy = netmedexBindPathReset();
-  if (!cy) return;
-  cy.resize();
-
-  const q = entityName.toLowerCase().trim();
+// Entity button in Chat: highlight the entity on the network as it is; if it is
+// not on the canvas yet, add it next to its neighbours first (like a path).
+function netmedexFindByName(cy, entityName) {
+  const q = String(entityName || "").toLowerCase().trim();
+  if (!cy || !q) return cy ? cy.collection() : null;
   const SYNONYM_MAP = {
     "阿茲海默症": "alzheimer", "阿茲海默": "alzheimer",
     "神經炎症": "neuroinflammation", "神經發炎": "neuroinflammation",
     "三甲胺氧化物": "tmao", "氧化三甲胺": "tmao", "膽鹼": "choline"
   };
   const normQ = SYNONYM_MAP[q] || q;
-
-  const targets = cy.nodes().filter(node => {
+  return cy.nodes().filter(node => {
+    if (node.isParent()) return false;
     const d = node.data() || {};
-    const nId = String(node.id()).toLowerCase();
-    const name = String(d.name || "").toLowerCase();
-    const label = String(d.label || "").toLowerCase();
-    const stdId = String(d.standardized_id || "").toLowerCase();
-    const rawId = String(d.raw_node_id || "").toLowerCase();
+    const vals = [node.id(), d.name, d.label, d.standardized_id].map(v => String(v || "").toLowerCase().trim());
     const aliases = (d.aliases || []).map(a => String(a).toLowerCase());
-
-    return nId === q || nId === normQ ||
-           name === q || name === normQ ||
-           label === q || label === normQ ||
-           stdId === q || stdId === normQ ||
-           rawId.includes(q) || rawId.includes(normQ) ||
-           aliases.includes(q) || aliases.includes(normQ);
+    return vals.includes(q) || vals.includes(normQ) || aliases.includes(q) || aliases.includes(normQ);
   });
+}
 
-  if (targets.length > 0) {
-    // Unhide and highlight using graph-node-search
-    const searchInput = document.getElementById("graph-node-search");
-    if (searchInput) {
-      if (window.dash_clientside && typeof window.dash_clientside.set_props === "function") {
-        window.dash_clientside.set_props("graph-node-search", { value: entityName });
-      } else {
-        searchInput.value = entityName;
-        searchInput.dispatchEvent(new Event("input", { bubbles: true }));
-      }
-    }
-    netmedexFocusCollection(cy, targets, 80);
+document.addEventListener("click", function (event) {
+  const button = event.target.closest(".entity-focus-btn");
+  if (!button) return;
+  const entityName = button.getAttribute("data-entity");
+  if (!entityName) return;
+  if (button.classList.contains("active")) {
+    netmedexClearPathFocus();
+    return;
   }
+  const cy = netmedexBindPathReset();
+  if (!cy) return;
+  const targets = netmedexFindByName(cy, entityName);
+  if (!targets.length) {
+    if (typeof window.netmedexRequestPath === "function") {
+      window.netmedexRequestPath({ names: [entityName] }, button);
+    }
+    return;
+  }
+  document.querySelectorAll(".path-focus-btn.active, .entity-focus-btn.active, .chat-path-line.active")
+    .forEach((b) => { b.classList.remove("active"); b.setAttribute("aria-pressed", "false"); });
+  button.classList.add("active");
+  const node = targets[0];
+  window.dash_clientside.set_props("twohop-highlight-paths", { data: [{
+    path: [node.id()], names: [node.data("name") || entityName], keep_context: true, source: "chat_entity",
+  }] });
 });
 
 // Global initialization and cleanup
@@ -3505,7 +3576,7 @@ document.addEventListener("click", function(e) {
       line.classList.remove("pending");
       if (result.ok) line.classList.add("active");
       toast(result.message || "", line);
-      if (result.ok && Array.isArray(result.ids)) {
+      if (result.ok && Array.isArray(result.ids) && !result.keep_context) {
         setTimeout(function () {
           const cy = netmedexBindPathReset();
           if (!cy) return;

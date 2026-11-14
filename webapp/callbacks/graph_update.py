@@ -28,6 +28,13 @@ def build_pmid_citation_dict(graph_obj):
     }
 
 
+def run_layout(config):
+    """A layout Dash always applies: the cy component diffs the layout prop
+    shallowly and no longer re-runs it on element changes (autoRefreshLayout
+    off), so every rebuild sends a fresh object."""
+    return {**config, "_run": time.time()}
+
+
 def get_layout_config(layout_name, node_repulsion=45000, node_count=0, has_compound=False):
     """
     Get optimized layout configuration based on layout name.
@@ -265,7 +272,7 @@ def callbacks(app):
         ]
 
         return (
-            layout_config,
+            run_layout(layout_config),
             1,  # node-degree
             default_cut,  # graph-cut-weight
             0.0,  # confidence-threshold
@@ -493,7 +500,7 @@ def callbacks(app):
                 )
                 return (
                     no_update,
-                    layout_config,
+                    run_layout(layout_config),
                     False,
                     new_node_degree,
                     new_cut_weight,
@@ -590,7 +597,7 @@ def callbacks(app):
 
                 return (
                     elements,
-                    layout_config,
+                    run_layout(layout_config),
                     False,
                     new_node_degree,
                     new_cut_weight,

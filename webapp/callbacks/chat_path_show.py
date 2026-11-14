@@ -380,9 +380,12 @@ def callbacks(app):
                 id_of[d["raw_node_id"]] = d["id"]
         path = [id_of.get(n) for n in nodes if id_of.get(n)]
         name = lambda n: G.nodes[n].get("name", str(n))  # noqa: E731
+        # Paths and entities are added to the network and emphasised in place
+        # (Find Bridges, chat paths, chat entities); nothing else is dimmed.
+        keep_context = True
         highlight = [
             {"path": [id_of[n] for n in chain if n in id_of], "names": [name(n) for n in chain],
-             "source": "chat_text"}
+             "source": "chat_text", "keep_context": keep_context}
             for chain in chains
         ]
 
@@ -394,7 +397,8 @@ def callbacks(app):
             parts.append("linked through intermediate nodes")
         if missing:
             parts.append("not in this network: " + ", ".join(missing))
-        result = {"nonce": nonce, "ok": True, "ids": path, "message": "; ".join(parts)}
+        result = {"nonce": nonce, "ok": True, "ids": path, "message": "; ".join(parts),
+                  "keep_context": keep_context}
 
         if not new_elements:
             return no_update, highlight, no_update, result

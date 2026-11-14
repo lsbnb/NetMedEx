@@ -110,3 +110,15 @@ def test_minimal_degree_counts_links_on_screen_until_stable():
     assert "q" in G and set(G) >= {"a", "b", "c"}
     filter_node(G, 1)
     assert "q" in G  # degree 1 means no filtering
+
+
+def test_core_nodes_include_question_entities_of_a_chinese_question():
+    """Connect to Core Nodes found none when the question was in Chinese."""
+    from webapp.callbacks.graph_utils import get_anchor_nodes
+
+    g = nx.Graph(query="中草藥對失智的效果？",
+                 build_provenance={"pubtator_query": '"Chinese herbal medicine" AND dementia'})
+    g.add_node("a", name="chinese herbal medicine", type="Chemical")
+    g.add_node("b", name="dementia", type="Disease")
+    g.add_node("c", name="curcumin", type="Chemical")
+    assert get_anchor_nodes(g) == {"a", "b"}

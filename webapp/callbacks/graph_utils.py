@@ -133,7 +133,11 @@ def get_anchor_nodes(graph: nx.Graph) -> set:
     declared = graph.graph.get("anchor_nodes")
     if declared:
         return {n for n in declared if n in graph}
-    return PubTatorGraphBuilder.find_query_anchor_nodes(graph, graph.graph.get("query"))
+    # The question entities of the Question focus view count too: a question in
+    # Chinese names no English node, but the PubTator query built from it does.
+    return PubTatorGraphBuilder.find_query_anchor_nodes(
+        graph, graph.graph.get("query")
+    ) | find_question_anchors(graph)
 
 
 def filter_node(G: nx.Graph, node_degree_threshold: int, protected_nodes: set | None = None):

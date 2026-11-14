@@ -69,3 +69,24 @@ def test_unrecoverable_source_draws_no_arrow():
     edge = ("MESH:D1_Disease", "se nanoparticle_chemical", G.edges["MESH:D1_Disease", "se nanoparticle_chemical"])
     assert edge_source_node(G, edge[0], edge[1]) is None
     assert "is_directional" not in create_cytoscape_edge(edge, G)["data"]
+
+
+def test_bridge_path_labels_follow_edge_direction():
+    """Pills read A ← B → C when B acts on both ends, as the canvas arrows do."""
+    from webapp.callbacks.node_connect import chain_label
+
+    G = nx.Graph()
+    _node(G, "ad", "alzheimer's disease", "Disease", "MESH:D1")
+    _node(G, "pc", "phytocannabinoid", "Chemical", "MESH:C1")
+    _node(G, "nd", "neurodegeneration", "Disease", "MESH:D2")
+    _node(G, "ni", "neuroinflammation", "Disease", "MESH:D3")
+    _edge(G, "ad", "pc", "pc", "treats")
+    _edge(G, "pc", "nd", "pc", "treats")
+    _edge(G, "ad", "ni", "ad", "associated_with")
+    G.add_edge("ni", "nd", pmids={"1"}, edge_width=1)  # co-mention only
+    label, tip = chain_label(G, ["ad", "pc", "nd"])
+    assert label == "alzheimer's disease ← phytocannabinoid → neurodegeneration"
+    assert tip.startswith("phytocannabinoid treats alzheimer's disease")
+    assert chain_label(G, ["ad", "ni", "nd"])[0] == (
+        "alzheimer's disease — neuroinflammation — neurodegeneration"
+    )

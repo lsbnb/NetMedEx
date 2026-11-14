@@ -18,7 +18,13 @@ import time
 import networkx as nx
 from dash import Input, Output, State, html, no_update
 
-from netmedex.cytoscape_js import create_cytoscape_edge, create_cytoscape_node
+from netmedex.cytoscape_js import (
+    _extract_primary_relation,
+    create_cytoscape_edge,
+    create_cytoscape_node,
+)
+from netmedex.edge_direction import edge_source_node
+from netmedex.relation_types import get_relation_display_name, is_directional_relation
 from netmedex.utils import generate_stable_id
 from webapp.callbacks.graph_update import get_layout_config
 from webapp.callbacks.graph_utils import get_anchor_nodes, load_graph_cached
@@ -224,6 +230,33 @@ def build_path_elements(G, paths: dict, shown_ids: dict, shown_pairs: set):
     return elements, new_nodes
 
 
+def hop_arrow(G, u, v) -> tuple[str, str]:
+    """Arrow between consecutive path nodes as the canvas draws the edge, and a
+    short description: "→" / "←" for a directional relation (u acts on v / v on
+    u), "—" for symmetric relations and co-mention edges."""
+    data = G.edges[u, v] if G.has_edge(u, v) else {}
+    name = lambda n: str(G.nodes[n].get("name", n))  # noqa: E731
+    relation, _ = _extract_primary_relation(data) if data.get("relations") else ("", 0.0)
+    shown = get_relation_display_name(relation) if relation else "co-mentioned with"
+    if relation and is_directional_relation(relation):
+        src = edge_source_node(G, u, v, data)
+        if src == u:
+            return " → ", f"{name(u)} {shown} {name(v)}"
+        if src == v:
+            return " ← ", f"{name(v)} {shown} {name(u)}"
+    return " — ", f"{name(u)} {shown} {name(v)}"
+
+
+def chain_label(G, path) -> tuple[str, str]:
+    """Path label with each hop's real direction, and its relations for a tooltip."""
+    label, hops = str(G.nodes[path[0]].get("name", path[0])), []
+    for u, v in zip(path, path[1:]):  # noqa: B905
+        arrow, desc = hop_arrow(G, u, v)
+        label += arrow + str(G.nodes[v].get("name", v))
+        hops.append(desc)
+    return label, "; ".join(hops)
+
+
 def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: list[dict], shown_ids: dict,
                                     all_active: bool = True):
     """Build structured ``twohop-highlight-paths`` payloads and clickable ``.path-focus-btn`` pills."""
@@ -237,6 +270,7 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
             pair = frozenset((str(d["source"]), str(d["target"])))
             edge_id_by_cy_pair[pair] = d["id"]
 
+    by_str = {str(n): n for bp in raw_paths for n in bp}
     highlight_paths = []
     seen_sigs = set()
     for bp in raw_paths:
@@ -281,15 +315,16 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
             )
         )
     for item in highlight_paths:
-        chain_label = " → ".join(item["names"])
+        raw_path = [by_str.get(r, r) for r in item["raw"]]
+        label, relations = chain_label(G, raw_path)
         pills.append(
             html.Button(
                 [
                     html.I(className="bi bi-diagram-3 me-1 text-warning"),
-                    chain_label,
+                    label,
                 ],
                 className="btn btn-light btn-sm me-1 mb-1 px-2 py-0 path-focus-btn rounded-pill border shadow-sm",
-                title=f"Click to spotlight path on canvas: {chain_label}",
+                title=f"{relations}\nClick to add the path to the network and highlight it.",
                 **{
                     "aria-pressed": "false",
                     "data-path-json": json.dumps(item),
@@ -364,7 +399,11 @@ def callbacks(app):
             return no_update, no_update, f"Graph unavailable: {e}", no_update, no_update, no_update
         anchors = get_anchor_nodes(G)
         if not anchors:
-            return no_update, no_update, "This graph declares no core nodes.", no_update, no_update, no_update
+            return no_update, no_update, (
+                "No core nodes: core nodes are the entities named in the graph's question or "
+                "search query, and none of them is in this graph (or no question was recorded, "
+                "e.g. an uploaded file). Use Expand neighbors or Find Bridges instead."
+            ), no_update, no_update, no_update
         name = lambda n: G.nodes[n].get("name", n)  # noqa: E731
         hops = int(max_hops or 3)
         use_bridges = bool(include_bridges) if include_bridges is not None else True

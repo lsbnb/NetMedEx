@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Search History in the Search tab** (replaces the "Recent:" query chips). It lists this browser's finished searches and graph uploads, newest first, up to 30. Each entry shows the query, the time, articles and nodes, and the edge method.
+  - **View** reopens the saved network without searching again.
+  - **Re-run** restores the query and its search settings, then submits.
+  - **Delete** asks for confirmation, then removes the entry and its saved results on the server.
+  - The network on screen is marked and cannot be deleted. Entries whose results were removed show "results expired".
+  - Each search saves a small `history.json` record next to its graph. Sessions with a record are kept for 30 days (`NETMEDEX_HISTORY_RETENTION_DAYS`) instead of 24 hours.
+  - The list lives in the browser, and each entry carries the session's signed token, so a browser can only open or delete its own searches.
+  - Checked in the browser on the test server: two searches, View of the older one, Delete of the other (its folder removed), Re-run (a new entry), and the list after a page reload.
 - **The last addition to the network is marked.** Nodes and links added by the most recent Expand / Connect / bridge-path / chat-path action get a dashed green outline or dashed line, and a "Newly added" legend entry. The mark moves with each new addition, and Undo clears it.
 - **Chat is a resident AI Assistant at the top right of the network** (replaces the right-hand strip). It floats over the canvas below the camera button, so the graph keeps its width. It stops above the Edge / Node Info panels and the legend.
   - **When it appears:** as soon as a network is shown. It is open on screens 1200 px or wider, and starts as an "AI Assistant" button below that.
@@ -121,6 +129,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed & Hardened
 
+- **Clicking a node no longer zooms the network.** With text in Search Nodes (for example after a chat entity button filled it in), every click re-applied the filters and zoomed back to the searched nodes; the first click after a chat path highlight zoomed out to the whole network. The camera now moves only when the search or the highlighted path changes.
+- **Chat "Focus Network Path" and "Highlight Entity" buttons work like Find Bridges paths.** The first click adds the missing nodes next to their neighbours, marks them as newly added, and highlights the path or entity on the network as it is, with nothing dimmed. Clicking again turns the highlight off.
+- **Path labels show each link's real direction.** Bridge and search path buttons always used "→", so "alzheimer's disease → phytocannabinoid → neurodegeneration" contradicted the canvas, where phytocannabinoid treats both. The labels now read "alzheimer's disease ← phytocannabinoid → neurodegeneration".
+  - "—" marks symmetric relations and co-mention links.
+  - Hovering a button shows the relations, for example "phytocannabinoid treats alzheimer's disease".
+- **Connect to Core Nodes found no core nodes for questions in Chinese.** Core nodes were matched against the question text only. They now also include the question entities of the Question focus view, which come from the PubTator query. On the test graph, the core nodes went from 0 to 6, including chinese herbal medicine, dementia and neurodegeneration. When there are still none, the message explains why.
+- **Find Bridges paths are added to the network, not shown alone.** Clicking a path pill (or All paths) used to dim everything else to 6% and zoom onto the path. Now:
+  - The rest of the network stays as it was. The path's nodes and links are highlighted in place: amber bridge nodes, cyan endpoints, red links.
+  - Nodes and links the click added get a green background glow as well as the dashed "Newly added" outline.
+  - The camera only zooms out when part of the path is off screen.
+  - Checked on the test network: adding sirtuin 1 → atg7 → autophagy left 0 of 28 nodes dimmed, moved 0 existing nodes, and put the glow on atg7. Toggling the pill off and on, and the All pill, kept the network visible too.
+  - Chat reply paths keep the spotlight (everything else dimmed).
+- **The network no longer moves on clicks that are not layout actions.** Measured on a 443-node test network in the browser:
+  - **Adding or removing nodes re-ran the layout on the whole graph.** dash-cytoscape's `autoRefreshLayout` (on by default) re-runs the current layout whenever elements are added or removed. In the full network view that layout is fcose, so Expand moved all 157 existing nodes on a Hubs view, and Undo moved them all again; chat and bridge paths did the same.
+    - It is now off. A layout runs only when a rebuild sends one (`run_layout` gives every rebuild a fresh layout object, so the component's shallow diff still applies it).
+    - Expand, Undo, chat paths and bridge paths now move 0 existing nodes. View switch, Hubs, All and Reset still run one layout each.
+  - **With Isolate on, any tap cleared the isolated path.** The whole network came back and nodes were moved back to their earlier positions. A tap no longer clears the path while Isolate is on; turn off the path pill or Isolate instead.
 - **Layouts leave more room between nodes and labels.**
   - **Server layouts** (`webapp/callbacks/graph_update.py`): fcose and cose use larger node separation, repulsion and edge length, and cose counts labels.
   - **Arrange** (`netmedexRelayoutSubnetwork`): higher repulsion, and subnetworks of up to 80 nodes start from a fresh random layout with wider spacing. Every layout counts labels and uses larger spacing.

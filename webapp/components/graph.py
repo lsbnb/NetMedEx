@@ -107,6 +107,10 @@ graph = html.Div(
                             style={"width": "100%", "height": "100%"},
                             stylesheet=CYTO_STYLESHEET,
                             boxSelectionEnabled=True,
+                            # Adding or removing elements (Expand, Undo, chat and
+                            # bridge paths) must not re-run the whole-graph layout;
+                            # a layout runs only when a callback sends a new one.
+                            autoRefreshLayout=False,
                             minZoom=0.1,
                             maxZoom=20,
                         ),

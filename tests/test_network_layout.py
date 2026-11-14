@@ -115,3 +115,23 @@ def test_small_components_are_packed_next_to_the_main_network():
     span = main.max(axis=0) - main.min(axis=0)
     total = np.array(list(pos.values()))
     assert np.all(total.max(axis=0) - total.min(axis=0) <= span * 1.5)
+
+
+def test_layout_runs_only_when_sent():
+    """Adding/removing elements must not re-run the whole-graph layout; rebuilds
+    send a fresh layout object so the shallow prop diff still applies it."""
+    import ast
+    from pathlib import Path
+
+    from webapp.callbacks.graph_update import get_layout_config, run_layout
+
+    src = Path(__file__).resolve().parents[1] / "webapp" / "components" / "graph.py"
+    calls = [
+        n for n in ast.walk(ast.parse(src.read_text()))
+        if isinstance(n, ast.Call) and any(k.arg == "id" and getattr(k.value, "value", None) == "cy" for k in n.keywords)
+    ]
+    (cy,) = calls
+    assert {k.arg: getattr(k.value, "value", None) for k in cy.keywords}["autoRefreshLayout"] is False
+    cfg = get_layout_config("fcose", 45000, node_count=50)
+    a, b = run_layout(cfg), run_layout(cfg)
+    assert a["name"] == "fcose" and "_run" in a and a is not b and "_run" not in cfg

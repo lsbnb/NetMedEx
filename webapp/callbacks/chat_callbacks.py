@@ -3513,15 +3513,17 @@ def callbacks(app):
         Input("cy", "tapNodeData"),
         Input("cy", "tapEdgeData"),
         State("twohop-highlight-paths", "data"),
+        State("isolate-subnetwork-toggle", "value"),
         prevent_initial_call=True,
     )
-    def clear_twohop_on_graph_tap(tap_node, tap_edge, current_paths):
+    def clear_twohop_on_graph_tap(tap_node, tap_edge, current_paths, isolate_on=False):
         """Clear 2-hop path highlighting when user taps any node/edge in the graph.
 
         This allows users to 'unlock' the sub-network after a chat response has
         applied the 2-hop path highlight without requiring a full chat clear.
         """
-        if not current_paths:
+        if not current_paths or isolate_on:
+            # Isolate keeps the path as its focus until the pill or Isolate is turned off.
             raise dash.exceptions.PreventUpdate
         logger.debug("Graph tap detected — clearing twohop-highlight-paths")
         return []

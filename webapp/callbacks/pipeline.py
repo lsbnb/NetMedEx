@@ -37,6 +37,7 @@ from webapp.llm import (
     llm_client,
     strip_cjk_glosses,
 )
+from webapp.search_history import write_session_meta
 from webapp.upload_limits import (
     MAX_GRAPH_UPLOAD_BYTES,
     MAX_PMID_UPLOAD_BYTES,
@@ -314,6 +315,13 @@ def callbacks(app):
                     if isinstance(meta, dict)
                 }
                 set_progress((4, 4, "100%", "Graph restored from file!"))
+                write_session_meta(
+                    savepath,
+                    kind="graph_file",
+                    query=str(G.graph.get("query") or "").strip() or None,
+                    label=pubtator_filename or "Graph file (.pkl)",
+                    stats={"articles": num_articles, "nodes": num_nodes, "edges": num_edges},
+                )
                 logger.info(
                     f"Graph file loaded: {num_articles} articles, "
                     f"{num_nodes} nodes, {num_edges} edges"
@@ -1193,6 +1201,25 @@ def callbacks(app):
                 for pmid, meta in G.graph.get("pmid_metadata", {}).items()
                 if isinstance(meta, dict)
             }
+            write_session_meta(
+                savepath,
+                kind="search" if source == "api" else "file",
+                query=(data_input or "").strip() or None,
+                label=None if source == "api" else (pubtator_filename or "Uploaded file"),
+                pubtator_query=pubtator_query,
+                language=detected_language,
+                source=source,
+                input_type=input_type,
+                sort_by=sort_by,
+                max_articles=max_articles,
+                edge_method=edge_method,
+                weighting_method=weighting_method,
+                node_type=node_type,
+                ai_search=ai_search_toggle,
+                semantic_threshold=semantic_threshold,
+                max_edges=max_edges,
+                stats={"articles": num_articles, "nodes": num_nodes, "edges": num_edges},
+            )
             return (
                 cy_container_visibility.visible,
                 weight,

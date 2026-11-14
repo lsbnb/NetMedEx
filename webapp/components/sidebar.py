@@ -184,7 +184,6 @@ api_params = html.Div(
             id="input-type",
             className="param",
         ),
-        html.Div(id="search-history-panel"),
     ],
     id="api-wrapper",
 )
@@ -534,12 +533,27 @@ network_section = collapsible_section(
     [network_params],
 )
 
+# Earlier searches of this browser (webapp/callbacks/search_history.py).
+history_section = collapsible_section(
+    "search-section-history",
+    "bi-clock-history",
+    "Search History",
+    [html.Span(id="search-history-count", className="me-1"), "view, re-run or delete"],
+    [
+        html.Div(id="search-history-panel"),
+        dcc.ConfirmDialog(id="search-history-delete-confirm"),
+        dcc.Store(id="search-history-delete-pending"),
+        dcc.Store(id="search-history-rerun"),
+    ],
+)
+
 search_panel = html.Div(
     [
         source_section,
         search_options_section,
         network_section,
         html.Div(progress, className="search-run-block"),
+        history_section,
     ],
     id="search-panel",
 )

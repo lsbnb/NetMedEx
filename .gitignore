@@ -266,6 +266,7 @@ tests/*
 !tests/test_provenance.py
 !tests/test_npmi.py
 !tests/test_entity_coverage.py
+!tests/test_search_history.py
 !tests/test_question_focus.py
 !tests/test_reply_language.py
 !tests/test_chat_path_show.py

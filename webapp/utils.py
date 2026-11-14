@@ -314,9 +314,15 @@ def cleanup_tempdir():
 
         for item in BASE_SAVEDIR.iterdir():
             if item.is_dir():
-                # Check modification time of the directory
+                # Check modification time of the directory. Searches listed in a
+                # browser's Search History are kept longer (webapp/search_history.py).
                 mtime = item.stat().st_mtime
-                if (current_time - mtime) > retention_seconds:
+                keep = retention_seconds
+                if (item / "history.json").exists():
+                    from webapp.search_history import retention_seconds as history_retention
+
+                    keep = history_retention()
+                if (current_time - mtime) > keep:
                     print(f"Cleaning up old session directory: {item.name}")
                     shutil.rmtree(item, ignore_errors=True)
             elif item.is_file() and item.name != ".gitignore":
