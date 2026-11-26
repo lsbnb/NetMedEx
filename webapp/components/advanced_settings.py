@@ -395,26 +395,34 @@ llm_config = html.Div(
     [
         dcc.Store(id="llm-settings-store", storage_type="local"),
         html.Div(id="active-llm-banner", className="mb-3"),
-        generate_param_title(
-            "LLM Provider",
-            "Choose your LLM provider for AI-powered features",
-        ),
-        dbc.RadioItems(
-            id="llm-provider-selector",
-            options=[
-                {"label": "OpenAI", "value": "openai"},
-                {"label": "Google Gemini", "value": "google"},
-                {"label": "OpenRouter", "value": "openrouter"},
-                {"label": "NVIDIA NIM", "value": "nvidia"},
-                {"label": "Groq", "value": "groq"},
-                {"label": "Anthropic Claude", "value": "anthropic"},
-                {"label": "Local Ollama", "value": "local"},
+        html.Div(
+            [
+                html.Div("LLM Provider", className="settings-section-title"),
+                generate_param_title(
+                    "Provider",
+                    "Choose your LLM provider for AI-powered features",
+                ),
+                dbc.RadioItems(
+                    id="llm-provider-selector",
+                    options=[
+                        {"label": "OpenAI", "value": "openai"},
+                        {"label": "Google Gemini", "value": "google"},
+                        {"label": "OpenRouter", "value": "openrouter"},
+                        {"label": "NVIDIA NIM", "value": "nvidia"},
+                        {"label": "Groq", "value": "groq"},
+                        {"label": "Anthropic Claude", "value": "anthropic"},
+                        {"label": "Local Ollama", "value": "local"},
+                    ],
+                    value="openai",  # Default to OpenAI
+                    inline=False,
+                    className="mb-1",
+                ),
             ],
-            value="openai",  # Default to OpenAI
-            inline=False,
-            className="mb-3",
+            className="settings-section-card",
         ),
-        html.H6("Connectivity", className="mt-2"),
+        html.Div(
+            [
+                html.Div("Connectivity & Model", className="settings-section-title"),
         # OpenAI Configuration (shown by default)
         html.Div(
             [
@@ -1001,9 +1009,12 @@ llm_config = html.Div(
             id="local-llm-config",
             style={"display": "none"},
         ),
-        html.H6("Parameters", className="mt-3"),
+            ],
+            className="settings-section-card",
+        ),
         html.Div(
             [
+                html.Div("Parameters", className="settings-section-title"),
                 generate_param_title(
                     "Gemini Model",
                     (
@@ -1055,46 +1066,43 @@ llm_config = html.Div(
                 ),
             ],
             id="google-params-config",
+            className="settings-section-card",
             style={"display": "none"},
         ),
         html.Div(
             [
+                html.Div("Connection & Save", className="settings-section-title"),
                 dbc.Button(
                     "Verify Connection",
                     id="verify-llm-connection-btn",
                     color="primary",
                     outline=True,
                     size="sm",
-                    className="mt-3",
                 ),
-            ]
-        ),
-        # Unified status message and connection light
-        html.Div(
-            [
-                html.Span(
-                    id="llm-status-light",
-                    className="status-indicator status-offline",
-                    style={"marginTop": "0"},
+                # Unified status message and connection light
+                html.Div(
+                    [
+                        html.Span(
+                            id="llm-status-light",
+                            className="status-indicator status-offline",
+                            style={"marginTop": "0"},
+                        ),
+                        html.Span(id="llm-config-status", className="small ms-1"),
+                    ],
+                    className="d-flex align-items-center mt-2",
+                    style={"minHeight": "20px"},
                 ),
-                html.Span(id="llm-config-status", className="small ms-1"),
-            ],
-            className="d-flex align-items-center mt-2",
-            style={"minHeight": "20px"},
-        ),
-        # Save LLM Settings button
-        html.Div(
-            [
+                # Save LLM Settings button
                 dbc.Button(
                     "💾 Save LLM Settings to .env",
                     id="save-llm-config-btn",
                     color="success",
                     size="sm",
-                    className="mt-3 w-100",
+                    className="mt-2 w-100",
                 ),
                 html.Div(id="llm-save-status", className="small mt-1 text-success"),
             ],
-            className="mt-2",
+            className="settings-section-card",
         ),
     ],
     className="param",
@@ -1134,14 +1142,61 @@ advanced_settings = html.Div(
                     ],
                     className="d-flex justify-content-between align-items-center mb-2",
                 ),
-                llm_config,
-                max_articles,
-                max_edges,
-                normalization_toggle,
-                relation_verification_toggle,
-                chat_model_override,
-                strict_pmid_grounding,
-                network_profile,
+                dbc.Tabs(
+                    [
+                        dbc.Tab(
+                            html.Div(llm_config, className="pt-2"),
+                            label="LLM & Model",
+                            tab_id="tab-llm",
+                        ),
+                        dbc.Tab(
+                            html.Div(
+                                [
+                                    html.Div(
+                                        [
+                                            html.Div(
+                                                "Literature & Graph Limits",
+                                                className="settings-section-title",
+                                            ),
+                                            max_articles,
+                                            max_edges,
+                                            network_profile,
+                                        ],
+                                        className="settings-section-card",
+                                    ),
+                                    html.Div(
+                                        [
+                                            html.Div(
+                                                "Quality & Grounding",
+                                                className="settings-section-title",
+                                            ),
+                                            normalization_toggle,
+                                            relation_verification_toggle,
+                                            strict_pmid_grounding,
+                                        ],
+                                        className="settings-section-card",
+                                    ),
+                                    html.Div(
+                                        [
+                                            html.Div(
+                                                "Chat Model Override",
+                                                className="settings-section-title",
+                                            ),
+                                            chat_model_override,
+                                        ],
+                                        className="settings-section-card",
+                                    ),
+                                ],
+                                className="pt-2",
+                            ),
+                            label="Search & Graph",
+                            tab_id="tab-graph",
+                        ),
+                    ],
+                    id="advanced-settings-tabs",
+                    active_tab="tab-llm",
+                    className="settings-tabs mb-2",
+                ),
                 dbc.Button(
                     "Close",
                     id="close-advanced-settings-btn-bottom",

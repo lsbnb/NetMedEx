@@ -552,9 +552,12 @@ active effector/regulator, target is what's affected), based on the quoted evide
 whether the evidence actually supports that direction -- not whether some relationship exists.
 
 Set direction_correct=0 if: the evidence describes the reverse direction (target acts on source);
-the evidence is passive-voice or purely observational and doesn't establish who acts on whom; or
-the evidence doesn't support a directional claim at all. Set direction_correct=1 only when the
-evidence clearly shows source actively causing/regulating/affecting target.
+the evidence is passive-voice or purely observational and doesn't establish who acts on whom;
+the active effector/subject in the evidence quote is a DIFFERENT entity (e.g., an unannotated
+drug, herbal formula, or gene not equal to source — never allow a disease or study topic to
+stand in for an unannotated treatment); or the evidence doesn't support a directional claim at all.
+Set direction_correct=1 only when the evidence clearly shows source itself actively
+causing/regulating/affecting target.
 
 Edges:
 {json.dumps(records, ensure_ascii=False)}
@@ -676,6 +679,7 @@ with exactly one entry per edge index above."""
 4. For each relationship, determine:
 -   - The two entities involved (use their IDs)
 -   - **Directionality Rule**: For directional relations (e.g., activates, inhibits), `entity1_id` MUST be the source (effector/regulator) and `entity2_id` MUST be the target (effectee).
+-   - **Subject Grounding Rule**: Do NOT substitute a disease or study-topic entity from the Entities list as `entity1_id` when the actual active effector in the sentence (e.g., an unannotated drug, herbal formula, or abbreviation) is missing from the Entities list. If the true subject is not in the Entities list, omit the directional relation.
 -   - **Passive Voice Rule**: When the text uses passive voice ("gene X is downregulated in disease Y", "protein Z was found decreased in condition W"), this does NOT establish who is the active effector. Use `associated_with` or `correlates_with` for such observations. Only use directional relation types (downregulates, inhibits, activates, etc.) for ACTIVE VOICE statements where one entity directly acts on another (e.g., "miRNA-155 directly targets SOST", "TNF-α activates NF-κB signaling").
 -   - The relationship type (must be one of: {allowed_relations})
 -   - Confidence score (0-1): How confident are you this relationship is explicitly stated? **Do not reuse the sample value; personalize it for each edge.**
@@ -825,6 +829,7 @@ Title: {title}
 1. Identify relationships only from the list: {allowed}.
 2. For each relationship, provide: entity1_id, entity2_id, relation_type, confidence (0-1), evidence, and study_type (Human, Animal, or Cell-line).
    *CRITICAL: For directional relations (e.g. activates), entity1_id MUST be the source/effector and entity2_id MUST be the target/effectee.*
+   *SUBJECT GROUNDING RULE: Never substitute a disease/topic entity as entity1_id when the true active subject in the quote (e.g., an unannotated drug or formula) is missing from the Entities list.*
    *PASSIVE VOICE RULE: "X is downregulated/inhibited in Y" → use `associated_with`. Only use directional types for active voice: "A inhibits B".*
 3. Be EXTREMELY thorough. Extract every mentioned interaction.
 4. Output ONLY a JSON array of objects. No preamble.

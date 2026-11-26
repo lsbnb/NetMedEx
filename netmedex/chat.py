@@ -1052,7 +1052,8 @@ Each question MUST:
             return False
         # "⚠️ [Text-Only ...]" is a fixed marker the prompt prescribes in English.
         body = re.sub(r"\[PMID[^\]]*\]|https?://\S+|`[^`\n]*`|⚠️\s*\[[^\]\n]*\]", " ", text)
-        body = re.sub(r'\*"[^"\n]*"\*|"[^"\n]{20,}"|“[^”\n]{20,}”', " ", body)
+        # Quoted evidence (ASCII, curly or CJK corner brackets) may stay in English.
+        body = re.sub(r'\*"[^"\n]*"\*|"[^"\n]{20,}"|“[^”\n]{20,}”|「[^」\n]*」|『[^』\n]*』', " ", body)
         body = re.sub(r"\*\*[^*\n]{1,40}\*\*", " ", body)
         cjk = re.compile(r"[぀-ヿ㐀-鿿가-힯]")
         wrong = 0
@@ -1074,7 +1075,9 @@ Each question MUST:
     # the graph to highlight the answer's paths ("Focus Network Path"), and
     # models translate them ("Resveratrol" -> "白藜蘆醇") even when told not to.
     _PROTECTED_SPAN = re.compile(
-        r"\[PMID[^\]\n]*\]"                                   # citations
+        # Quoted evidence stays verbatim, in the abstract's language.
+        r'(?<=\*)"[^"\n]*"(?=\*)|"[^"\n]{20,}"|“[^”\n]{20,}”|「[^」\n]*」|『[^』\n]*』'
+        r"|\[PMID[^\]\n]*\]"                                   # citations
         r"|\[Cited PMIDs:[^\]\n]*\]"
         r"|https?://\S+"
         r"|`[^`\n]+`"                                          # code-formatted names
@@ -1122,7 +1125,7 @@ Each question MUST:
         """Translate a reply that came back (partly) in another language.
 
         One extra LLM call, only on a mismatch; on any failure the original
-        reply is kept. Entity names, PMIDs and URLs are swapped for ⟦n⟧ tokens
+        reply is kept. Quoted evidence, entity names, PMIDs and URLs are swapped for ⟦n⟧ tokens
         first and put back afterwards, so they come back unchanged."""
         if not self._reply_language_mismatch(content, language):
             return content
@@ -1140,7 +1143,7 @@ Each question MUST:
                 messages=[
                     {"role": "system", "content": (
                         f"Rewrite the response below entirely in {language}. Translate every "
-                        "heading, label, sentence, table cell and quoted evidence. Copy every "
+                        "heading, label, sentence and table cell. Copy every "
                         "token of the form ⟦n⟧ exactly once and unchanged, in the right place "
                         "in the sentence. Keep the markdown structure (headings, bullets, "
                         "tables, bold, arrows), numbers, and markers such as [Q1: ...] "
@@ -1833,8 +1836,8 @@ Each question MUST:
         system_content += (
             f"\nFor this turn, write all final prose, headings, table labels and "
             f"suggested questions in {session_language}. Do not append translations "
-            "or parenthetical explanations in a different language. Translate "
-            "quoted evidence into the response language. Preserve necessary gene "
+            "or parenthetical explanations in a different language. Keep quoted "
+            "evidence verbatim in the original language of the abstract. Preserve necessary gene "
             "symbols, proper names, established abbreviations, PMID and URLs. "
             "Earlier conversation languages do not override this turn's language."
             + _ENTITY_NAME_RULE

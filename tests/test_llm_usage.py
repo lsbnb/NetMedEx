@@ -141,3 +141,25 @@ def test_modifier_qualified_phrase_decomposed_and_zero_hit_relaxation():
     )
     assert any('("sorafenib" AND "hepatocellular carcinoma")' in r for r in relaxed)
     assert any('"Acute Liver Failure" OR ' in r for r in relaxed)
+
+
+def test_anthropic_reply_skips_thinking_blocks():
+    """Claude models with thinking put a thinking block before the text block; the
+    reply text must come from the text block, not content[0]."""
+    llm = LLMClient()
+    llm.provider = "anthropic"
+    llm.model = "claude-sonnet-5-5"
+    llm.anthropic_client = MagicMock()
+    llm.anthropic_client.messages.create.return_value = SimpleNamespace(
+        content=[
+            SimpleNamespace(type="thinking", thinking="let me think"),
+            SimpleNamespace(type="text", text=" final answer "),
+        ],
+        usage=SimpleNamespace(input_tokens=3, output_tokens=5),
+        stop_reason="end_turn",
+    )
+
+    out = llm._anthropic_chat_completion(
+        [{"role": "user", "content": "hi"}], temperature=0, max_tokens=50
+    )
+    assert out == "final answer"

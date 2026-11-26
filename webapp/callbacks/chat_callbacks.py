@@ -2398,6 +2398,26 @@ def callbacks(app):
 
     @app.callback(
         [
+            Output("chat-use-graph-network", "value"),
+            Output("modal-chat-use-graph-network", "value"),
+        ],
+        [
+            Input("chat-use-graph-network", "value"),
+            Input("modal-chat-use-graph-network", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def sync_use_graph_network(main_val, modal_val):
+        """Keep the sidebar and popped-out chat graph-network checkboxes in sync."""
+        triggered = dash.callback_context.triggered_id
+        if triggered == "chat-use-graph-network":
+            return no_update, bool(main_val)
+        if triggered == "modal-chat-use-graph-network":
+            return bool(modal_val), no_update
+        raise dash.exceptions.PreventUpdate
+
+    @app.callback(
+        [
             Output("chat-messages", "children", allow_duplicate=True),
             Output("modal-chat-content", "children", allow_duplicate=True),
             Output("chat-input-box", "value", allow_duplicate=True),
@@ -2451,6 +2471,8 @@ def callbacks(app):
             State("chat-override-base-url", "value"),
             State("strict-pmid-grounding-toggle", "value"),
             State("chat-visible-subnetwork", "data"),
+            State("chat-use-graph-network", "value"),
+            State("modal-chat-use-graph-network", "value"),
         ],
         running=[
             (Output("chat-reset-scope-btn", "disabled", allow_duplicate=True), True, False),
@@ -2500,6 +2522,8 @@ def callbacks(app):
         chat_override_base_url,
         strict_pmid_grounding_toggle,
         visible_subnetwork=None,
+        main_use_graph_network=True,
+        modal_use_graph_network=True,
     ):
         """
         Process user message and get AI response.
@@ -2669,12 +2693,26 @@ def callbacks(app):
             # Pass focus_nodes=None so find_relevant_nodes() runs fresh on each
             # user question — reusing the initial selection caused every follow-up
             # to receive identical graph context, producing repetitive responses.
+            use_graph_network = (
+                True
+                if (
+                    (modal_use_graph_network if trigger_id == "modal-chat-send-btn" else main_use_graph_network)
+                    is None
+                )
+                else bool(
+                    modal_use_graph_network if trigger_id == "modal-chat-send-btn" else main_use_graph_network
+                )
+            )
             response = session.send_message(
                 user_input,
                 session_language=effective_language,
                 focus_nodes=None,
                 strict_pmid_grounding="enabled" in (strict_pmid_grounding_toggle or []),
-                view_nodes=visible_subnetwork if isinstance(visible_subnetwork, dict) else None,
+                view_nodes=(
+                    visible_subnetwork
+                    if (use_graph_network and isinstance(visible_subnetwork, dict))
+                    else None
+                ),
             )
 
             if response["success"]:

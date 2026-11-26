@@ -109,3 +109,37 @@ def test_matching_reply_is_not_translated_and_failures_keep_the_original():
     assert llm.calls == []
     for bad in (_FakeLLM(fail=True), _FakeLLM(reply="短"), _FakeLLM(drop_tokens=True)):
         assert _session(bad)._ensure_reply_language(MIXED, "Traditional Chinese") == MIXED
+
+
+CORNER_QUOTES = """## 直接文獻證據
+
+• **Adrenal insufficiency** —[associated_with]→ **Cortisol deficiency**
+ - **文獻來源**：[PMID:12345678]
+ - **關鍵發現**：原發性腎上腺功能不全會造成所有腎上腺皮質激素缺乏。
+ - **原文引述**：*「Primary adrenal insufficiency, which involves deficiency of all adrenocortical hormones」*
+ - **原文引述**：「Stress is a key factor in the development and progress of many diseases.」
+
+## 整合摘要
+1. 文獻指出壓力是多種疾病發展與惡化的關鍵因素 [PMID:12345678]。
+"""
+
+
+def test_english_quotes_in_corner_brackets_do_not_trigger_a_rewrite():
+    assert not ChatSession._reply_language_mismatch(CORNER_QUOTES, "Traditional Chinese")
+
+
+def test_english_prose_outside_corner_brackets_is_still_detected():
+    text = CORNER_QUOTES + (
+        "2. Stress hormones regulate the immune response in patients with this disease.\n"
+        "3. Cortisol replacement therapy improves the outcome of these patients in trials.\n"
+    )
+    assert ChatSession._reply_language_mismatch(text, "Traditional Chinese")
+
+
+def test_rewrite_keeps_quoted_evidence_verbatim():
+    out = _session(_FakeLLM())._ensure_reply_language(
+        MIXED + " - **原文引述**：「Stress is a key factor in many diseases.」\n", "Traditional Chinese"
+    )
+    assert '*"All six systematic and meta-analysis reviews concluded that RV can be effective."*' in out
+    assert "「Stress is a key factor in many diseases.」" in out
+    assert "Key Finding" not in out  # the rest is still translated

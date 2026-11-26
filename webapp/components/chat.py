@@ -443,6 +443,12 @@ chat_input = html.Div(
             ],
             className="mb-2",
         ),
+        dbc.Checkbox(
+            id="chat-use-graph-network",
+            label="Use Graph window network",
+            value=True,
+            className="small mb-1 chat-graph-network-toggle",
+        ),
         html.Div(
             [
                 html.Small(
@@ -694,40 +700,48 @@ chat_modal = html.Div(
         ),
         # Window Footer
         html.Div(
-            dbc.Row(
-                [
-                    dbc.Col(
-                        dbc.Textarea(
-                            id="modal-chat-input",
-                            placeholder="Ask a question about the network...",
-                            rows=2,
-                            style={"resize": "vertical", "overflowY": "auto"},
-                        ),
-                        className="flex-grow-1",
-                    ),
-                    dbc.Col(
-                        dbc.Button(
-                            html.I(className="bi bi-arrow-up"),
-                            id="modal-chat-send-btn",
-                            color="primary",
-                            className="chat-send-button",
-                            style={"height": "44px", "width": "44px"},
-                        ),
-                        width="auto",
-                    ),
-                    dbc.Col(
-                        dcc.Loading(
-                            id="modal-chat-loading",
-                            type="dot",
-                            children=html.Div(
-                                id="modal-chat-processing-status", className="small text-muted"
+            [
+                dbc.Row(
+                    [
+                        dbc.Col(
+                            dbc.Textarea(
+                                id="modal-chat-input",
+                                placeholder="Ask a question about the network...",
+                                rows=3,
+                                style={"resize": "vertical", "overflowY": "auto"},
                             ),
+                            className="flex-grow-1",
                         ),
-                        width="auto",
-                    ),
-                ],
-                className="w-100 align-items-center g-2",
-            ),
+                        dbc.Col(
+                            dbc.Button(
+                                html.I(className="bi bi-arrow-up"),
+                                id="modal-chat-send-btn",
+                                color="primary",
+                                className="chat-send-button",
+                                style={"height": "44px", "width": "44px"},
+                            ),
+                            width="auto",
+                        ),
+                        dbc.Col(
+                            dcc.Loading(
+                                id="modal-chat-loading",
+                                type="dot",
+                                children=html.Div(
+                                    id="modal-chat-processing-status", className="small text-muted"
+                                ),
+                            ),
+                            width="auto",
+                        ),
+                    ],
+                    className="w-100 align-items-center g-2",
+                ),
+                dbc.Checkbox(
+                    id="modal-chat-use-graph-network",
+                    label="Use Graph window network",
+                    value=True,
+                    className="small mt-1 mb-0 text-muted chat-graph-network-toggle",
+                ),
+            ],
             id="chat-modal-footer",
             className="floating-chat-footer py-2 px-3",
         ),

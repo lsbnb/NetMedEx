@@ -41,6 +41,8 @@ _SEARCH_FILLER_WORDS = frozenset(
     regulate regulates regulated regulating regulation modulate modulates modulating modulation
     mediate mediates mediated mediating influence influences influencing affect affects affecting
     role roles effect effects mechanism mechanisms relationship relationships relation relations
+    function functions symptom symptoms level levels activity activities expression expressions
+    pathway pathways study studies analysis analyses
     involved involve involves involving associated association contribute contributes contributing
     exert exerts exerting lead leads leading result results resulting provide provides providing
     explain describe discuss please tell show give list find
@@ -622,7 +624,12 @@ class LLMClient:
             )
         else:
             logger.debug(f"Anthropic response stop_reason={stop_reason}")
-        return response.content[0].text.strip() if response.content else ""
+        # Models with (adaptive) thinking put a thinking block before the text block.
+        return "".join(
+            getattr(block, "text", "") or ""
+            for block in (response.content or [])
+            if getattr(block, "type", "") == "text"
+        ).strip()
 
     def chat_completion_text(
         self,
@@ -855,14 +862,19 @@ class LLMClient:
             "for PubMed/PubTator3.\n"
             "Rules:\n"
             "1. Keep every English term the user already wrote exactly as written "
-            "(e.g. 'Resveratrol（白藜蘆醇）' -> 'Resveratrol'); drop the bracketed translation.\n"
-            "2. Translate the remaining concepts into standard English biomedical terms "
-            "(disease, chemical, gene, process names). Do not add synonyms or new concepts.\n"
-            "3. Drop question words and connectives (how, does, through, via, to achieve, role of).\n"
-            "4. Output ONE line of space-separated keywords: no boolean operators, no quotes, "
+            "(e.g. 'Resveratrol（白藜蘆醇）' or 'Resveratrol（レスベラトロール）' -> 'Resveratrol'); drop the bracketed translation.\n"
+            "2. Translate the remaining core concepts into standard English biomedical terms "
+            "(disease, chemical/drug, gene/miRNA, organism). Do not add synonyms or new concepts.\n"
+            "3. Drop question words, connectives, and generic nouns (how, does, through, via, "
+            "role, effect, function, symptom, mechanism, pathway, activity, level, expression).\n"
+            "4. Keep at most 2-3 of the most specific biological entities so PubTator3 free-text "
+            "search (implicit AND) does not over-constrain and return too few articles.\n"
+            "5. Output ONE line of space-separated keywords: no boolean operators, no quotes, "
             "no explanation.\n"
-            "Example: 淫羊藿苷 (Icariin) 如何透過 miR-21 調控成骨細胞分化？ -> "
-            "Icariin miR-21 osteoblast differentiation\n\n"
+            "Example (Chinese): 淫羊藿苷 (Icariin) 如何透過 miR-21 調控成骨細胞分化？ -> "
+            "Icariin miR-21 osteoblast\n"
+            "Example (Japanese): アルツハイマー病におけるレスベラトロールの神経炎症への効果は？ -> "
+            "Resveratrol Alzheimer's disease neuroinflammation\n\n"
             f"Query: {text}"
         )
         try:
@@ -983,6 +995,8 @@ class LLMClient:
             '\'Curcumin regulates apoptosis via lncRNA in breast cancer\' -> \'"Curcumin" AND "apoptosis" AND ("breast cancer" OR "breast neoplasms") AND (@GENE OR "lncRNA")\' '
             '\'Anaerostipes hadrus inflammatory regulation\' -> \'"Anaerostipes hadrus" AND ("inflammation" OR "butyrate" OR "gut microbiota")\' '
             "'pathway linking Anaerostipes hadrus to inflammation' -> '\"Anaerostipes hadrus\"' "
+            "'アルツハイマー病におけるレスベラトロールの神経炎症への効果' -> '\"Resveratrol\" AND \"Alzheimer\\'s disease\" AND (\"neuroinflammation\" OR \"inflammation\")' "
+            "'알츠하이머병에서 레스베라트롤의 신경염증 조절 기능' -> '\"Resveratrol\" AND \"Alzheimer\\'s disease\" AND (\"neuroinflammation\" OR \"inflammation\")' "
             "'covid 19 treatment with aspirin' -> '\"COVID-19\" AND \"Aspirin\"' "
             "Return ONLY the English boolean query string. Do not include explanations, quotes around the result, or markdown blocks."
         )

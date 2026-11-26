@@ -1694,3 +1694,46 @@ def test_named_mirna_question_does_not_expand_to_the_whole_family():
 
     generic = retriever.find_relevant_nodes("Which microRNAs are linked to liver cancer?")
     assert {"m155", "m21", "m122", "m214", "m375"} <= set(generic)
+
+
+def test_subject_grounding_rule_in_extraction_and_verifier_prompts():
+    """Extraction and direction-verification prompts must forbid substituting a
+    disease/topic entity when the actual active subject (e.g., an unannotated
+    herbal formula) is missing from the entity list."""
+    extractor = SemanticRelationshipExtractor(SimpleNamespace(provider="openai"))
+    article = SimpleNamespace(
+        pmid="34193681",
+        title="NYT prevents neurodegeneration",
+        abstract="Pre-administration of NYT prevents Abeta1-42-mediated neurodegeneration.",
+    )
+    nodes = {
+        "MESH:D000544_Disease": SimpleNamespace(name="alzheimer's disease"),
+        "MESH:D019636_Disease": SimpleNamespace(name="neurodegeneration"),
+    }
+    captured_prompts: list[str] = []
+
+    def _fake_call_llm(prompt, **kwargs):
+        captured_prompts.append(prompt)
+        return json.dumps({"verifications": [{"index": 0, "direction_correct": 0}]})
+
+    extractor._call_llm = _fake_call_llm
+    edge = SimpleNamespace(
+        node1_id="MESH:D000544_Disease",
+        node2_id="MESH:D019636_Disease",
+        relation_type="prevents",
+        confidence=0.9,
+        evidence="Pre-administration of NYT prevents Abeta1-42-mediated neurodegeneration.",
+    )
+    out = extractor._verify_directional_edges([edge], article, nodes)
+    assert out[0].relation_type == "associated_with"
+    assert "DIFFERENT entity" in captured_prompts[0]
+    prompt = extractor._build_llm_prompt(
+        title=article.title,
+        abstract=article.abstract,
+        entity_list=[
+            {"id": "MESH:D000544_Disease", "name": "alzheimer's disease", "type": "Disease"},
+            {"id": "MESH:D019636_Disease", "name": "neurodegeneration", "type": "Disease"},
+        ],
+    )
+    assert "Subject Grounding Rule" in prompt
+

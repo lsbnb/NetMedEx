@@ -118,3 +118,24 @@ def test_empty_length_truncation_is_retried_for_any_model():
     assert llm.chat_completion_text([{"role": "user", "content": "x"}], max_tokens=200) == "Resveratrol microRNA"
     second_call = llm.client.chat.completions.create.call_args_list[1].kwargs
     assert second_call["max_tokens"] >= 2048
+
+
+def test_keywordize_drops_cjk_translated_nominal_scaffolding():
+    q = "What is the function and symptom pathway of Resveratrol activity in Alzheimer's disease?"
+    assert keywordize_search_query(q) == "Resveratrol Alzheimer's disease"
+
+
+def test_japanese_and_korean_search_queries_translated_and_stripped():
+    ja = "Resveratrol（レスベラトロール）の神経炎症における機能と症状への効果は？"
+    ko = "알츠하이머병에서 Resveratrol（레스베라트롤）의 신경염증 조절 기능은?"
+    assert strip_cjk_glosses(ja) == "Resveratrol"
+    assert keywordize_search_query(ko) == "Resveratrol"
+
+    llm_ja = _client("Resveratrol neuroinflammation")
+    assert llm_ja.translate_search_query_to_english(ja) == "Resveratrol neuroinflammation"
+    assert llm_ja.last_translation_status == "ok"
+
+    llm_ko = _client("Resveratrol Alzheimer's disease neuroinflammation")
+    assert llm_ko.translate_search_query_to_english(ko) == "Resveratrol Alzheimer's disease neuroinflammation"
+    assert llm_ko.last_translation_status == "ok"
+

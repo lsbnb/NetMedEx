@@ -38,5 +38,10 @@ app.clientside_callback(
     Input("post-js-scripts", "id"),
 )
 
+# Pre-populate Dash's registered_paths in every Gunicorn worker before any
+# request arrives; otherwise a worker that receives /_dash-component-suites/...
+# before serving GET / raises DependencyException (HTTP 500).
+app.index()
+
 # Expose the Flask server for WSGI runners like Gunicorn
 application = app.server

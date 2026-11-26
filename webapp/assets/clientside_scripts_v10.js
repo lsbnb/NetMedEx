@@ -1,7 +1,7 @@
 // Purge any stale sessionStorage from previous versions
 try {
   sessionStorage.removeItem("current-session-path");
-} catch (e) {}
+} catch (e) { }
 
 // Edge strength: the weakest `share` (0-1) of the edges among `elements`.
 // Semantic edges are ranked by evidence score (netmedex/edge_evidence.py: paper
@@ -40,7 +40,7 @@ function netmedexFocusCollection(cy, targets, padding) {
   if (!cy || !targets || !targets.length) return;
   cy.stop();
   cy.animate({
-    fit: {eles: targets, padding: padding || 80}, duration: 450, easing: "ease-in-out",
+    fit: { eles: targets, padding: padding || 80 }, duration: 450, easing: "ease-in-out",
     complete: function () { if (cy.zoom() > 3.0) { cy.zoom(3.0); cy.center(targets); } }
   });
 }
@@ -169,7 +169,7 @@ function netmedexBindComponentPacking() {
     if (opts.eles && opts.eles.nodes().length < cy.nodes().length) return;
     try {
       if (netmedexPackComponents(cy) && opts.fit !== false) cy.fit(undefined, opts.padding || 60);
-    } catch (e) {}
+    } catch (e) { }
   });
 }
 setInterval(netmedexBindComponentPacking, 500);
@@ -684,7 +684,7 @@ window.dash_clientside.clientside = {
       // these rules are always stripped before the next re-render — otherwise
       // they survive as "base rules" and the sub-network stays frozen.
       if (style.opacity === 0.06 || style.opacity === 0.1 || style.opacity === 0.15 ||
-          style.opacity === 0.2 || style.opacity === 0.95 || style.opacity === 0.05) return true;
+        style.opacity === 0.2 || style.opacity === 0.95 || style.opacity === 0.05) return true;
       if (style["border-color"] === "#ff6b00") return true;
       // 2-hop path endpoint/bridge node borders
       if (style["border-color"] === "#ffd700" || style["border-color"] === "#2271b3") return true;
@@ -1335,12 +1335,12 @@ window.dash_clientside.clientside = {
       const searchChanged = window._netmedexSearchZoomKey !== searchZoomKey;
       window._netmedexSearchZoomKey = searchZoomKey;
       if (anchorNodeIds.size > 0 && regularTerms.length > 0 && searchChanged) {
-        setTimeout(function() {
+        setTimeout(function () {
           try {
             const cyEl = document.getElementById('cy');
             if (cyEl && netmedexChatGraph()) {
               const focusIds = pathMode && allPathNodes.size > 0 ? Array.from(allPathNodes) : Array.from(anchorNodeIds);
-              const selector = focusIds.map(function(nid) {
+              const selector = focusIds.map(function (nid) {
                 return 'node[id = "' + String(nid).replace(/"/g, '\\"') + '"]';
               }).join(', ');
               if (selector) {
@@ -1350,7 +1350,7 @@ window.dash_clientside.clientside = {
                 }
               }
             }
-          } catch (err) {}
+          } catch (err) { }
         }, 120);
       }
     } else {
@@ -1603,15 +1603,15 @@ window.dash_clientside.clientside = {
         // Smoothly animate & focus Cytoscape view on the highlighted topology
         // (in-place paths: only bring them into view if they are off screen)
         if (pathNodeIds.size > 0 && keepContext && pathChanged) {
-          setTimeout(function() {
-            try { netmedexEnsureVisible(netmedexChatGraph(), Array.from(pathNodeIds)); } catch (err) {}
+          setTimeout(function () {
+            try { netmedexEnsureVisible(netmedexChatGraph(), Array.from(pathNodeIds)); } catch (err) { }
           }, 120);
         } else if (pathNodeIds.size > 0 && pathChanged) {
-          setTimeout(function() {
+          setTimeout(function () {
             try {
               const cyEl = document.getElementById('cy');
               if (cyEl && netmedexChatGraph()) {
-                const selector = Array.from(pathNodeIds).map(function(nid) {
+                const selector = Array.from(pathNodeIds).map(function (nid) {
                   return 'node[id = "' + String(nid).replace(/"/g, '\\"') + '"]';
                 }).join(', ');
                 if (selector) {
@@ -1621,7 +1621,7 @@ window.dash_clientside.clientside = {
                   }
                 }
               }
-            } catch (err) {}
+            } catch (err) { }
           }, 120);
         }
       }
@@ -1632,8 +1632,8 @@ window.dash_clientside.clientside = {
     const activeFocusedNodes = (focusedPathNodes && focusedPathNodes.size > 0)
       ? focusedPathNodes
       : ((searchSubnetworkNodes && searchSubnetworkNodes.size > 0)
-          ? searchSubnetworkNodes
-          : (typeHighlightIds.size > 0 ? typeHighlightIds : null));
+        ? searchSubnetworkNodes
+        : (typeHighlightIds.size > 0 ? typeHighlightIds : null));
     const activeFocusedEdges = (focusedPathEdges && focusedPathEdges.size > 0)
       ? focusedPathEdges
       : ((searchSubnetworkEdges && searchSubnetworkEdges.size > 0) ? searchSubnetworkEdges : null);
@@ -1679,18 +1679,18 @@ window.dash_clientside.clientside = {
       const isolateKey = Array.from(activeFocusedNodes).sort().join("|");
       if (window._netmedexIsolateKey !== isolateKey) {
         window._netmedexIsolateKey = isolateKey;
-        setTimeout(function() {
+        setTimeout(function () {
           try {
             if (typeof netmedexArrange === "function") netmedexArrange("isolate");
-          } catch (e) {}
+          } catch (e) { }
         }, 140);
       }
     } else if (window._netmedexIsolateKey) {
       window._netmedexIsolateKey = null;
-      setTimeout(function() {
+      setTimeout(function () {
         try {
           if (typeof netmedexEndAutoArrange === "function") netmedexEndAutoArrange("isolate");
-        } catch (e) {}
+        } catch (e) { }
       }, 0);
     }
 
@@ -2055,9 +2055,11 @@ document.addEventListener("click", function (event) {
     .forEach((b) => { b.classList.remove("active"); b.setAttribute("aria-pressed", "false"); });
   button.classList.add("active");
   const node = targets[0];
-  window.dash_clientside.set_props("twohop-highlight-paths", { data: [{
-    path: [node.id()], names: [node.data("name") || entityName], keep_context: true, source: "chat_entity",
-  }] });
+  window.dash_clientside.set_props("twohop-highlight-paths", {
+    data: [{
+      path: [node.id()], names: [node.data("name") || entityName], keep_context: true, source: "chat_entity",
+    }]
+  });
 });
 
 // Global initialization and cleanup
@@ -2198,9 +2200,10 @@ document.addEventListener("click", function (event) {
 
       const autoResize = () => {
         input.style.height = 'auto';
+        const minHeight = 92; // ~3 lines including vertical padding
         const maxHeight = 220;
         const next = Math.min(input.scrollHeight, maxHeight);
-        input.style.height = `${Math.max(next, 52)}px`;
+        input.style.height = `${Math.max(next, minHeight)}px`;
         input.style.overflowY = input.scrollHeight > maxHeight ? 'auto' : 'hidden';
       };
 
@@ -2278,14 +2281,14 @@ document.addEventListener("click", function (event) {
       emptyState.style.display = (isHidden && !isRunning) ? 'flex' : 'none';
 
       if (!isHidden) {
-        setTimeout(function() {
+        setTimeout(function () {
           window.dispatchEvent(new Event('resize'));
           const cyEl = document.getElementById('cy');
           if (cyEl && netmedexChatGraph()) {
             try {
               netmedexChatGraph().resize();
               netmedexChatGraph().fit(undefined, 60);
-            } catch (e) {}
+            } catch (e) { }
           }
         }, 150);
       }
@@ -2786,28 +2789,9 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     watchDialog();
   }
 
-  // The AI assistant is resident: it appears at the top right as soon as a
-  // network is on the canvas (open on wide screens, as the "AI Assistant"
-  // button below 1200 px), and closing it (X) only minimizes it. "Dock to
-  // sidebar" turns this off (remembered); Pop out turns it back on.
-  const AUTO_KEY = "netmedex.chatAutoOpen";
-  const OPEN_MIN_WIDTH = 1200;
-  let lastAutoClick = 0;
-  let startMinimized = false;
-  function autoOpenAllowed() {
-    try {
-      return localStorage.getItem(AUTO_KEY) !== "off";
-    } catch (err) {
-      return true;
-    }
-  }
-  function setAutoOpen(on) {
-    try {
-      localStorage.setItem(AUTO_KEY, on ? "on" : "off");
-    } catch (err) {
-      /* private mode: lasts until reload */
-    }
-  }
+  // Keep body.chat-assistant-on in sync with the floating chat modal state;
+  // do not auto-open the floating chat modal when a graph is on the canvas,
+  // so users stay undisturbed in the Graph panel until they explicitly pop it out.
   function isOpen(dialog) {
     return dialog && dialog.style.display && dialog.style.display !== "none";
   }
@@ -2818,27 +2802,20 @@ function netmedexShowCausalNotice(anchorBtn, message) {
       Boolean(isOpen(dialog) && dialog.classList.contains("is-assistant"))
     );
   }
-  setInterval(function () {
-    syncOpenClass();
-    const dialog = getModalDialog();
-    if (dialog && isOpen(dialog) && startMinimized) {
-      startMinimized = false;
-      setMinimized(dialog, true);
-    }
-    const btn = document.getElementById("expand-chat-btn");
-    if (!dialog || !btn || isOpen(dialog) || !autoOpenAllowed()) return;
-    const cy = typeof netmedexChatGraph === "function" ? netmedexChatGraph() : null;
-    if (!cy || cy.nodes().length === 0) return;
-    // Pop out toggles; a second click before the first one is answered closed it.
-    if (Date.now() - lastAutoClick < 8000) return;
-    lastAutoClick = Date.now();
-    startMinimized = window.innerWidth < OPEN_MIN_WIDTH;
-    btn.click();
-  }, 1500);
+  setInterval(syncOpenClass, 1500);
   function setMinimized(dialog, on) {
+    if (on && dialog.classList.contains("is-maximized")) {
+      dialog.classList.remove("is-maximized");
+      const maxIcon = document.getElementById("floating-chat-maximize-icon");
+      if (maxIcon) maxIcon.className = "bi bi-arrows-fullscreen";
+      const maxBtn = document.getElementById("floating-chat-maximize-btn");
+      if (maxBtn) maxBtn.title = "Maximize Window";
+    }
     dialog.classList.toggle("is-minimized", on);
     const icon = document.getElementById("floating-chat-minimize-icon");
     if (icon) icon.className = on ? "bi bi-square" : "bi bi-dash-lg";
+    const minBtn = document.getElementById("floating-chat-minimize-btn");
+    if (minBtn) minBtn.title = on ? "Restore Window" : "Minimize Window";
   }
   // X on the resident assistant minimizes it instead of closing it.
   document.addEventListener("click", function (e) {
@@ -2850,9 +2827,9 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     setMinimized(dialog, true);
   }, true);
   document.addEventListener("click", function (e) {
-    if (e.target.closest("#floating-chat-dock-btn")) setAutoOpen(false);
-    if (e.target.closest("#expand-chat-btn") && e.isTrusted) setAutoOpen(true);
-    setTimeout(syncOpenClass, 300);
+    if (e.target.closest("#floating-chat-dock-btn") || e.target.closest("#expand-chat-btn")) {
+      setTimeout(syncOpenClass, 300);
+    }
   });
 
   // Minimize, Maximize & Popout Actions
@@ -2882,12 +2859,7 @@ function netmedexShowCausalNotice(anchorBtn, message) {
       e.stopPropagation();
       const dialog = getModalDialog();
       if (!dialog) return;
-      const isMin = dialog.classList.toggle("is-minimized");
-      const icon = document.getElementById("floating-chat-minimize-icon");
-      if (icon) {
-        icon.className = isMin ? "bi bi-square" : "bi bi-dash-lg";
-      }
-      minBtn.title = isMin ? "Restore Window" : "Minimize Window";
+      setMinimized(dialog, !dialog.classList.contains("is-minimized"));
       return;
     }
 
@@ -2915,6 +2887,7 @@ function netmedexShowCausalNotice(anchorBtn, message) {
       // Do not stop propagation so Dash receives the click and updates sidebar tab
       const dialog = getModalDialog();
       if (dialog) {
+        setMinimized(dialog, false);
         dialog.style.display = "none";
       }
       return;
@@ -2954,7 +2927,7 @@ function netmedexGetHighlightedElements() {
   const cy = netmedexChatGraph();
   if (!cy) return null;
 
-  const totalVisibleNodes = cy.nodes().filter(function(node) {
+  const totalVisibleNodes = cy.nodes().filter(function (node) {
     return !node.isParent() && node.style("display") !== "none";
   });
 
@@ -2964,7 +2937,7 @@ function netmedexGetHighlightedElements() {
   const selectedNodes = totalVisibleNodes.filter(":selected");
 
   // 2. Nodes with opacity > 0.5 (dimmed background nodes have opacity 0.2 or 0.06)
-  const highOpacityNodes = totalVisibleNodes.filter(function(node) {
+  const highOpacityNodes = totalVisibleNodes.filter(function (node) {
     const op = parseFloat(node.style("opacity"));
     return !isNaN(op) && op > 0.5;
   });
@@ -2976,7 +2949,7 @@ function netmedexGetHighlightedElements() {
     targetNodes = highOpacityNodes;
   } else if (Array.isArray(window._netmedexFocusedNodeIds) && window._netmedexFocusedNodeIds.length > 0) {
     const focusedSet = new Set(window._netmedexFocusedNodeIds.map(String));
-    const focusedNodes = totalVisibleNodes.filter(function(node) {
+    const focusedNodes = totalVisibleNodes.filter(function (node) {
       return focusedSet.has(String(node.id()));
     });
     if (focusedNodes.length > 0) {
@@ -2989,7 +2962,7 @@ function netmedexGetHighlightedElements() {
   }
 
   // Find edges exclusively connecting between the targetNodes
-  const connectedEdges = targetNodes.connectedEdges().filter(function(edge) {
+  const connectedEdges = targetNodes.connectedEdges().filter(function (edge) {
     if (edge.style("display") === "none") return false;
     const op = parseFloat(edge.style("opacity"));
     if (!isNaN(op) && op <= 0.15) return false;
@@ -3020,12 +2993,12 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
     targetElements = highlighted.all;
   } else {
     // Fallback: all visible non-parent nodes if called explicitly
-    const allVis = cy.nodes().filter(function(n) {
+    const allVis = cy.nodes().filter(function (n) {
       return !n.isParent() && n.style("display") !== "none";
     });
     if (!allVis || allVis.length === 0) return false;
     targetNodes = allVis;
-    const allEdges = allVis.connectedEdges().filter(function(e) {
+    const allEdges = allVis.connectedEdges().filter(function (e) {
       return e.style("display") !== "none";
     });
     targetElements = allVis.union(allEdges);
@@ -3097,13 +3070,13 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
     const candidateRootIds = Array.isArray(window._netmedexActiveSubnetworkRoots)
       ? window._netmedexActiveSubnetworkRoots.map(String)
       : [];
-    let rootNodes = targetNodes.filter(function(n) {
+    let rootNodes = targetNodes.filter(function (n) {
       return candidateRootIds.includes(String(n.id()));
     });
     if (!rootNodes || rootNodes.length === 0) {
       // Fallback: nodes in targetNodes with zero incoming edges within targetElements
-      const inDegreeZero = targetNodes.filter(function(n) {
-        const inc = n.incomers("edge").filter(function(e) {
+      const inDegreeZero = targetNodes.filter(function (n) {
+        const inc = n.incomers("edge").filter(function (e) {
           return targetElements.contains(e);
         });
         return inc.length === 0;
@@ -3199,7 +3172,7 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
   try {
     const layout = targetElements.layout(layoutOptions);
     layout.run();
-    setTimeout(function() {
+    setTimeout(function () {
       try {
         cy.animate({
           fit: {
@@ -3208,7 +3181,7 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
           },
           duration: 350
         });
-      } catch (e) {}
+      } catch (e) { }
     }, 700);
     return true;
   } catch (err) {
@@ -3255,7 +3228,7 @@ function netmedexResetArrange() {
 function netmedexWatchGraphRebuild(cy) {
   if (!cy || cy._netmedexArrangeHooked) return;
   cy._netmedexArrangeHooked = true;
-  cy.on("add remove", function() {
+  cy.on("add remove", function () {
     if (window._netmedexArrange.mode) netmedexResetArrange();
     // New positions: Isolate arranges the new graph again.
     window._netmedexIsolateKey = null;
@@ -3276,7 +3249,7 @@ function netmedexArrange(mode, layoutName, repulsion) {
   let saved = state.saved;
   if (!saved) {
     saved = {};
-    cy.nodes().forEach(function(n) {
+    cy.nodes().forEach(function (n) {
       if (!n.isParent()) saved[n.id()] = { x: n.position("x"), y: n.position("y") };
     });
   }
@@ -3300,20 +3273,20 @@ function netmedexRestoreArrange() {
   const saved = window._netmedexArrange.saved;
   if (cy && saved) {
     cy.stop();
-    cy.batch(function() {
-      cy.nodes().forEach(function(n) {
+    cy.batch(function () {
+      cy.nodes().forEach(function (n) {
         const p = saved[n.id()];
         if (p && !n.isParent()) n.animate({ position: p }, { duration: 500 });
       });
     });
-    setTimeout(function() {
-      try { cy.animate({ fit: { eles: cy.nodes(":visible"), padding: 60 }, duration: 350 }); } catch (e) {}
+    setTimeout(function () {
+      try { cy.animate({ fit: { eles: cy.nodes(":visible"), padding: 60 }, duration: 350 }); } catch (e) { }
     }, 550);
   }
   netmedexResetArrange();
 }
 
-document.addEventListener("click", function(e) {
+document.addEventListener("click", function (e) {
   const btn = e.target.closest("#arrange-toggle-btn");
   if (!btn) return;
   e.preventDefault();
@@ -3331,14 +3304,14 @@ document.addEventListener("click", function(e) {
 });
 
 // Also trigger subnetwork relayout when user presses Enter in Search Nodes input
-document.addEventListener("keydown", function(e) {
+document.addEventListener("keydown", function (e) {
   if (e.key === "Enter" && e.target && e.target.id === "graph-node-search") {
-    setTimeout(function() {
+    setTimeout(function () {
       if (e.target.value.trim()) netmedexArrange("search");
     }, 300);
   }
 });
-document.addEventListener("input", function(e) {
+document.addEventListener("input", function (e) {
   if (e.target && e.target.id === "graph-node-search" && !e.target.value.trim()) {
     netmedexEndAutoArrange("search");
   }
@@ -3407,7 +3380,7 @@ function netmedexSaveGraphImage(opts) {
     "-" + pad(stamp.getHours()) + pad(stamp.getMinutes()) + (full ? "" : "_view") + "." + format;
 
   const img = new Image();
-  img.onload = function() {
+  img.onload = function () {
     const margin = Math.round(30 * scale);
     const canvas = document.createElement("canvas");
     canvas.width = img.width + 2 * margin;
@@ -3418,7 +3391,7 @@ function netmedexSaveGraphImage(opts) {
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     }
     ctx.drawImage(img, margin, margin);
-    canvas.toBlob(function(blob) {
+    canvas.toBlob(function (blob) {
       if (!blob) return;
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -3427,7 +3400,7 @@ function netmedexSaveGraphImage(opts) {
       document.body.appendChild(a);
       a.click();
       a.remove();
-      setTimeout(function() { URL.revokeObjectURL(url); }, 2000);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
     }, format === "jpg" ? "image/jpeg" : "image/png", 0.95);
   };
   img.src = uri;
@@ -3435,7 +3408,7 @@ function netmedexSaveGraphImage(opts) {
 }
 window.netmedexSaveGraphImage = netmedexSaveGraphImage;
 
-document.addEventListener("click", function(e) {
+document.addEventListener("click", function (e) {
   const item = e.target.closest(
     "#snapshot-png-full, #snapshot-png-view, #snapshot-png-transparent, #snapshot-jpg-full, #export-btn-png"
   );
@@ -3477,7 +3450,7 @@ document.addEventListener("click", function(e) {
       if (i === parts.length - 1) s = s.split(/[:：\[,;，；]/)[0]; // "B: [PMID:..], relation: x"
       s = s.replace(/^[•\-\s]+/, "").replace(/[*`]/g, "").trim();
       return s;
-    // A segment longer than ~40 characters is a sentence around an arrow, not a name.
+      // A segment longer than ~40 characters is a sentence around an arrow, not a name.
     }).filter((s) => s.length >= 2 && s.length <= 40 && !/^[A-Z]$/.test(s));
     return names.length >= 2 ? names : null;
   }

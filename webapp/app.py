@@ -48,7 +48,12 @@ from netmedex.utils import config_logger
 from webapp.callbacks import collect_callbacks
 from webapp.utils import cleanup_tempdir
 
-config_logger(is_debug=(os.getenv("LOGGING_DEBUG") == "true"), filename="webapp.log")
+config_logger(
+    is_debug=(os.getenv("LOGGING_DEBUG") == "true"),
+    filename="webapp.log",
+    log_dir=Path(__file__).resolve().parents[1] / "logs",
+    keep=10,
+)
 logger = logging.getLogger(__name__)
 
 # Load external layout extensions (fCose, CoSE-Bilkent, etc.)

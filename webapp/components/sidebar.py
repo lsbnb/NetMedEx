@@ -426,19 +426,19 @@ progress = html.Div(
         html.Div(
             [
                 dbc.Button(
-                    "Submit",
+                    [html.I(className="bi bi-search me-2"), "Submit"],
                     id="submit-button",
                     color="primary",
                     size="lg",
-                    className="mb-2",
+                    className="mb-2 d-inline-flex align-items-center justify-content-center",
                     style={"borderRadius": "8px", "flex": "2"},
                 ),
                 dbc.Button(
-                    "Reset",
+                    [html.I(className="bi bi-arrow-counterclockwise me-2"), "Reset"],
                     id="reset-button",
                     color="danger",
                     size="lg",
-                    className="mb-2",
+                    className="mb-2 d-inline-flex align-items-center justify-content-center",
                     style={"borderRadius": "8px", "flex": "1"},
                 ),
             ],
@@ -749,18 +749,18 @@ filter_section = _graph_section(
                                             **{"data-cat": "interaction"},
                                         ),
                                         html.Button(
-                                            [html.I(className="bi bi-lightning-charge-fill me-1"), "Causal only"],
-                                            id="quick-causal-edges-btn",
-                                            className="btn btn-sm arrange-toggle causal-chip me-1 mb-1 px-2 py-0",
-                                            title="Show only directional relations (activates, inhibits, regulates, treats…); "
-                                            "hide associations and co-mentions. Click again to show all.",
-                                        ),
-                                        html.Button(
                                             [html.I(className="bi bi-file-text me-1"), "Co-mention"],
                                             id="btn-rel-cat-cooccurrence",
                                             className="btn btn-sm rel-cat-btn cat-cooccurrence active me-1 mb-1 px-2 py-0",
                                             title="Toggle Co-mention and other edges (co-mention, node, community)",
                                             **{"data-cat": "cooccurrence"},
+                                        ),
+                                        html.Button(
+                                            [html.I(className="bi bi-lightning-charge-fill me-1"), "Causal only"],
+                                            id="quick-causal-edges-btn",
+                                            className="btn btn-sm arrange-toggle causal-chip me-1 mb-1 px-2 py-0",
+                                            title="Show only directional relations (activates, inhibits, regulates, treats…); "
+                                            "hide associations and co-mentions. Click again to show all.",
                                         ),
                                     ],
                                     className="d-flex flex-wrap gap-1 mb-1",
