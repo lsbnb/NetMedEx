@@ -65,6 +65,7 @@ SYMMETRIC_RELATIONS = {
     "complexes_with",
     "related_to",
     "co-mention",  # Default for co-occurrence edges
+    "no_effect",  # Explicit negative / null experimental finding (distinct from inhibits)
 }
 
 # Map common variations to canonical forms
@@ -118,6 +119,11 @@ RELATION_NORMALIZATIONS = {
     "association": "associated_with",
     "bind": "binds_to",
     "binding": "binds_to",
+    "no_effect": "no_effect",
+    "does_not_affect": "no_effect",
+    "did_not_affect": "no_effect",
+    "unaffected": "no_effect",
+    "not_associated": "no_effect",
     "target": "targets",
     "targeting": "targets",
     "targeted": "targets",

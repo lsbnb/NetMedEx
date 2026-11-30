@@ -3,19 +3,83 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
 import aiohttp
 import aiometer
+import requests
 
 logger = logging.getLogger(__name__)
 
-# OpenCitations Index API base URL
+# NIH iCite batch API (fast: up to 200 PMIDs in ~0.4s)
+ICITE_BASE_URL = "https://icite.od.nih.gov/api/pubs"
+ICITE_BATCH_SIZE = 200
+_NUMERIC_PMID_RE = re.compile(r"^\d{1,10}$")
+
+# OpenCitations Index API base URL (per-PMID fallback if iCite is unavailable)
 OPENCITATIONS_BASE_URL = "https://api.opencitations.net/index/v2"
 # Rate limit: 180 requests per minute (3 per second)
 MAX_PER_SECOND = 3
 MAX_AT_ONCE = 3
+
+
+def _fetch_citation_counts_icite(
+    pmid_list: list[str],
+    progress_callback=None,
+    timeout: float = 10.0,
+) -> tuple[dict[str, int], list[str]]:
+    """Fast batch citation lookup via NIH iCite API.
+
+    Returns ``(resolved_counts, unresolved_pmids)``.
+    """
+    unique = list(dict.fromkeys(str(p).strip() for p in pmid_list if str(p).strip()))
+    valid = [p for p in unique if _NUMERIC_PMID_RE.match(p)]
+    if not valid:
+        return {}, []
+
+    results: dict[str, int] = {}
+    unresolved: list[str] = []
+    total = len(valid)
+    done = 0
+
+    for i in range(0, total, ICITE_BATCH_SIZE):
+        batch = valid[i : i + ICITE_BATCH_SIZE]
+        try:
+            resp = requests.get(
+                ICITE_BASE_URL,
+                params={"pmids": ",".join(batch), "fl": "pmid,citation_count"},
+                timeout=timeout,
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+            rows = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(rows, list):
+                unresolved.extend(batch)
+                continue
+            found_in_batch = set()
+            for row in rows:
+                if not isinstance(row, dict) or row.get("pmid") is None:
+                    continue
+                pid = str(row["pmid"]).strip()
+                cnt = row.get("citation_count")
+                results[pid] = int(cnt) if isinstance(cnt, (int, float)) and cnt >= 0 else 0
+                found_in_batch.add(pid)
+            for pid in batch:
+                if pid not in found_in_batch:
+                    results[pid] = 0
+            done += len(batch)
+            if progress_callback:
+                try:
+                    progress_callback(done, total)
+                except Exception:
+                    logger.exception("Error in citation progress_callback")
+        except Exception as exc:
+            logger.warning(f"NIH iCite batch fetch failed ({len(batch)} PMIDs), falling back: {exc}")
+            unresolved.extend(batch)
+
+    return results, unresolved
 
 
 async def fetch_citation_count(session: aiohttp.ClientSession, pmid: str) -> int:
@@ -110,15 +174,28 @@ def fetch_citation_counts(
     pmid_list: list[str],
     progress_callback=None,
 ) -> dict[str, int]:
-    """Synchronous wrapper to fetch citation counts for a list of PMIDs."""
+    """Synchronous wrapper to fetch citation counts for a list of PMIDs.
+
+    Uses NIH iCite batch API first (~0.4s for up to 200 PMIDs), falling back to
+    OpenCitations only for any batch where iCite fails.
+    """
+    if not pmid_list:
+        return {}
+
+    results, unresolved = _fetch_citation_counts_icite(pmid_list, progress_callback=progress_callback)
+    if not unresolved:
+        return results
+
     try:
         asyncio.get_running_loop()
         # A running loop exists (e.g. inside a Dash background callback).
         # Calling asyncio.run() here would raise RuntimeError or deadlock.
         # Dispatch to a dedicated thread with its own fresh loop instead.
         with ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(_run_async_in_new_loop, pmid_list, progress_callback)
-            return future.result()
+            future = executor.submit(_run_async_in_new_loop, unresolved, progress_callback)
+            fallback = future.result()
     except RuntimeError:
         # No running loop — safe to call asyncio.run() directly.
-        return asyncio.run(_fetch_citation_counts_async(pmid_list, progress_callback))
+        fallback = asyncio.run(_fetch_citation_counts_async(unresolved, progress_callback))
+    results.update(fallback)
+    return results

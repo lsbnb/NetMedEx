@@ -258,7 +258,7 @@ def chain_label(G, path) -> tuple[str, str]:
 
 
 def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: list[dict], shown_ids: dict,
-                                    all_active: bool = True):
+                                    all_active: bool = True, bridge_addition: bool = False):
     """Build structured ``twohop-highlight-paths`` payloads and clickable ``.path-focus-btn`` pills."""
     cy_id_for = lambda n: (  # noqa: E731
         shown_ids.get(n) or shown_ids.get(str(n)) or generate_stable_id(f"node_{n}")
@@ -287,7 +287,7 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
             eid = edge_id_by_cy_pair.get(frozenset((u_cy, v_cy)))
             if eid:
                 edge_ids.append(eid)
-        highlight_paths.append({
+        item = {
             "path": cy_ids,
             "names": names,
             "edge_ids": edge_ids,
@@ -295,22 +295,32 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
             # Graph ids: a pill whose nodes are not on the canvas asks the server
             # to add them (chat_path_show.py) instead of highlighting nothing.
             "raw": [str(n) for n in bp],
-        })
+        }
+        if bridge_addition:
+            item["is_bridge_addition"] = True
+            item["source"] = "edge_bridge"
+        highlight_paths.append(item)
 
+    extra_attrs = {"data-bridge-addition": "true"} if bridge_addition else {}
     pills = []
     if len(highlight_paths) > 1:
         pills.append(
             html.Button(
                 [
                     html.I(className="bi bi-stars me-1 text-warning"),
-                    f"All ({len(highlight_paths)}) Paths",
+                    f"Add All ({len(highlight_paths)}) Bridges" if bridge_addition else f"All ({len(highlight_paths)}) Paths",
                 ],
                 className="btn btn-warning btn-sm me-1 mb-1 px-2 py-0 path-focus-btn rounded-pill border shadow-sm"
                 + (" active" if all_active else ""),
-                title="Highlight all discovered paths on canvas",
+                title=(
+                    "Add and highlight all discovered bridge paths on top of the current network (click again to remove)"
+                    if bridge_addition
+                    else "Highlight all discovered paths on canvas"
+                ),
                 **{
                     "aria-pressed": "true" if all_active else "false",
                     "data-path-json": json.dumps(highlight_paths),
+                    **extra_attrs,
                 },
             )
         )
@@ -324,10 +334,15 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
                     label,
                 ],
                 className="btn btn-light btn-sm me-1 mb-1 px-2 py-0 path-focus-btn rounded-pill border shadow-sm",
-                title=f"{relations}\nClick to add the path to the network and highlight it.",
+                title=(
+                    f"{relations}\nClick to add this bridge into the current network (click again to remove)."
+                    if bridge_addition
+                    else f"{relations}\nClick to add the path to the network and highlight it."
+                ),
                 **{
                     "aria-pressed": "false",
                     "data-path-json": json.dumps(item),
+                    **extra_attrs,
                 },
             )
         )
@@ -371,6 +386,94 @@ def callbacks(app):
         return found
 
     @app.callback(
+        Output("search-full-graph-hint", "children"),
+        Input("graph-node-search", "value"),
+        State("cy", "elements"),
+        State("current-session-path", "data"),
+        prevent_initial_call=True,
+    )
+    def suggest_full_graph_nodes_for_search(query, elements, session_data):
+        """When Search Nodes finds no match on the current Focus canvas, check the
+        full G.pkl and offer one-click '+ Add <node> to canvas' buttons."""
+        q = str(query or "").strip()
+        if len(q) < 2 or q.startswith("@") or "->" in q or "→" in q or "," in q:
+            return ""
+        q_low = q.lower()
+        shown_ids: set[str] = set()
+        for el in (elements or []):
+            d = el.get("data", {})
+            if "source" in d:
+                continue
+            if "raw_node_id" in d:
+                shown_ids.add(str(d["raw_node_id"]))
+            aliases = d.get("aliases") or []
+            hay = " ".join(
+                str(x).lower()
+                for x in [d.get("label", ""), d.get("name", ""), d.get("standardized_id", ""), *aliases]
+                if x
+            )
+            if q_low in hay:
+                return ""
+        try:
+            G = load_graph_cached(resolve_session_savepath(session_data)["graph"])
+        except (SessionPathError, OSError):
+            return ""
+        matches = search_nodes(G, q, shown_ids=shown_ids)[:4]
+        off_canvas = [m for m in matches if str(m["value"]) not in shown_ids]
+        is_fuzzy = False
+        if not off_canvas and len(q_low) >= 4:
+            import difflib
+
+            scored: list[tuple[float, str, str]] = []
+            for nid, ndata in G.nodes(data=True):
+                if str(nid) in shown_ids:
+                    continue
+                nm = str(ndata.get("name") or nid)
+                cands = [nm, *(str(a) for a in (ndata.get("aliases") or ()) if a)]
+                best = max(
+                    (difflib.SequenceMatcher(None, q_low, c.lower()).ratio() for c in cands if c),
+                    default=0.0,
+                )
+                if best >= 0.78:
+                    scored.append((best, str(nid), nm))
+            scored.sort(key=lambda t: (-t[0], -G.degree(t[1]), t[2].lower()))
+            off_canvas = [{"value": nid, "label": nm} for _, nid, nm in scored[:3]]
+            is_fuzzy = bool(off_canvas)
+        if not off_canvas:
+            return ""
+        btns = []
+        for m in off_canvas:
+            nid = m["value"]
+            nm = str(G.nodes[nid].get("name", nid)) if nid in G else m["label"].split(" · ")[0]
+            deg = G.degree(nid) if nid in G else 0
+            btns.append(
+                html.Button(
+                    [html.I(className="bi bi-plus-circle me-1"), f"Add {nm} ({deg} links)"],
+                    className="btn btn-sm btn-warning text-dark rounded-pill py-0 px-2 me-1 mb-1 js-add-search-node-btn",
+                    style={"fontSize": "0.75rem", "fontWeight": "600"},
+                    title=f"Add {nm} from the full graph onto the current canvas (without reshuffling layout)",
+                    **{"data-node-name": nm, "data-raw-id": str(nid)},
+                )
+            )
+        header_msg = (
+            f"ℹ️ No exact match for '{q}'. Did you mean (from full graph) — click to add:"
+            if is_fuzzy
+            else f"ℹ️ '{q}' is in the full graph (not yet on this Focus canvas) — click to add:"
+        )
+        return html.Div(
+            [
+                html.Div(
+                    header_msg,
+                    className="small text-warning mb-1",
+                    style={"fontSize": "0.75rem"},
+                ),
+                html.Div(btns, className="d-flex flex-wrap"),
+            ],
+            className="p-2 rounded mt-1",
+            style={"backgroundColor": "rgba(255, 193, 7, 0.14)", "border": "1px solid rgba(255, 193, 7, 0.45)"},
+        )
+
+    @app.callback(
         Output("cy", "elements", allow_duplicate=True),
         Output("cy", "layout", allow_duplicate=True),
         Output("connect-node-status", "children"),
@@ -386,10 +489,11 @@ def callbacks(app):
         State("graph-layout", "value"),
         State("fcose-node-repulsion", "value"),
         State("expand-node-history", "data"),
+        State("twohop-highlight-paths", "data"),
         prevent_initial_call=True,
     )
     def connect_node(_n, sources, max_hops, include_bridges, elements, session_data, layout_name,
-                     repulsion, history):
+                     repulsion, history, existing_highlights):
         sources = [sources] if isinstance(sources, str) else (sources or [])
         if not sources:
             return no_update, no_update, "Choose one or more entities first.", no_update, no_update, no_update
@@ -490,11 +594,16 @@ def callbacks(app):
                     el["selected"] = True
 
         n_nodes = sum(1 for el in all_elements if "source" not in el.get("data", {}))
-        layout = get_layout_config(layout_name or "fcose", repulsion, node_count=n_nodes)
-        if layout.get("name") != "preset":
-            # Re-run from current positions so the new paths settle in; the
-            # timestamp makes Dash see a changed layout and run it again.
-            layout = {**layout, "randomize": False, "animate": True, "_run": time.time()}
+        if new_nodes_count == 0 or (layout_name in ("preset", "pathway_lr")):
+            # Preserve the user's arranged node positions when no new nodes were added
+            # or when client-side Pathway Flow / preset layout is active.
+            layout = no_update
+        else:
+            layout = get_layout_config(layout_name or "fcose", repulsion, node_count=n_nodes)
+            if layout.get("name") != "preset":
+                # Re-run from current positions so the new paths settle in; the
+                # timestamp makes Dash see a changed layout and run it again.
+                layout = {**layout, "randomize": False, "animate": True, "_run": time.time()}
 
         if new_nodes_count == 0 and new_edges_count == 0:
             if already_in_view:
@@ -507,12 +616,32 @@ def callbacks(app):
 
         multi_hop_paths = [p for p in all_paths.values() if len(p) >= 3]
         paths_to_highlight = multi_hop_paths if multi_hop_paths else list(all_paths.values())
+        existing = list(existing_highlights) if isinstance(existing_highlights, list) else []
+        has_existing = len(existing) > 0
         highlight_paths, pills_div = _build_highlight_paths_and_pills(
-            G, paths_to_highlight, all_elements, shown_ids
+            G, paths_to_highlight, all_elements, shown_ids, bridge_addition=has_existing
         )
         status_children = [html.Div(status_text)]
         if pills_div is not None:
             status_children.append(pills_div)
+
+        if has_existing:
+            # Additive merge: add newly connected nodes/paths into the existing
+            # highlighted network in violet without wiping the user's current view.
+            inherit_keep = all(isinstance(p, dict) and p.get("keep_context") for p in existing)
+            seen_keys = {
+                tuple(str(x) for x in (p.get("path") or []))
+                for p in existing
+                if isinstance(p, dict)
+            }
+            merged_highlights = list(existing)
+            for item in highlight_paths:
+                item["keep_context"] = inherit_keep
+                key = tuple(str(x) for x in (item.get("path") or []))
+                if key and key not in seen_keys:
+                    seen_keys.add(key)
+                    merged_highlights.append(item)
+            return all_elements, layout, status_children, history, no_update, merged_highlights
 
         search_query = ", ".join(name(s) for s in sources)
         return all_elements, layout, status_children, history, search_query, highlight_paths
@@ -608,20 +737,19 @@ def callbacks(app):
                 no_update,
             )
 
-        # Nothing is added and nothing is re-laid out here: adding every path's
-        # nodes and re-running the force layout moved the whole network on each
-        # search. A path is added next to its neighbours when its pill is clicked.
+        # Nothing is added, nothing is re-laid out, and existing highlighted paths are
+        # preserved: clicking a pill below merges that bridge into the current network
+        # in violet without overwriting or reshuffling the user's arranged diagram.
         highlight_paths, pills_div = _build_highlight_paths_and_pills(
-            G, bridge_paths, elements, shown_ids, all_active=False
+            G, bridge_paths, elements, shown_ids, all_active=False, bridge_addition=True
         )
         missing = {n for bp in bridge_paths for n in bp if str(n) not in shown_ids}
-        on_canvas = [p for p in highlight_paths if all(r in shown_ids for r in p["raw"])]
         status_text = (
             f"✓ Found {len(bridge_paths)} bridge path(s) between {name(u)} and {name(v)}"
             + (f"; {len(missing)} node(s) are not on the canvas yet" if missing else "")
-            + ". Click a path to add it to the graph and highlight it:"
+            + ". Click a bridge to overlay it onto the current network (violet):"
         )
         status_children = [html.Div(status_text)]
         if pills_div is not None:
             status_children.append(pills_div)
-        return no_update, no_update, _for_edge(status_children, edge), no_update, (on_canvas or no_update)
+        return no_update, no_update, _for_edge(status_children, edge), no_update, no_update

@@ -20,12 +20,19 @@ logger = logging.getLogger(__name__)
 
 
 def build_pmid_citation_dict(graph_obj):
+    import re as _re
+
     pmid_metadata = graph_obj.graph.get("pmid_metadata", {}) if graph_obj is not None else {}
-    return {
-        pmid: meta.get("citation_count")
-        for pmid, meta in pmid_metadata.items()
-        if isinstance(meta, dict)
-    }
+    out = {}
+    for pmid, meta in pmid_metadata.items():
+        if not isinstance(meta, dict):
+            continue
+        m_yr = _re.search(r"(\d{4})", str(meta.get("date") or ""))
+        out[str(pmid)] = {
+            "year": m_yr.group(1) if m_yr else None,
+            "citations": meta.get("citation_count"),
+        }
+    return out
 
 
 def run_layout(config):
@@ -146,6 +153,13 @@ def get_layout_config(layout_name, node_repulsion=45000, node_count=0, has_compo
             "spacingFactor": spacing,
             "animate": False,
             "nodeDimensionsIncludeLabels": True,
+        }
+    if layout_name == "pathway_lr":
+        return {
+            "name": "preset",
+            "fit": True,
+            "padding": 80,
+            "animate": True,
         }
     if layout_name == "hierarchical":
         spacing = 0.8 if node_count > 200 else 1.25
@@ -702,9 +716,23 @@ def callbacks(app):
         Input("edge-label-toggle", "value"),
         Input("search-bridge-mode-toggle", "value"),
         Input("isolate-subnetwork-toggle", "value"),
+        Input("graph-timeline-mode", "value"),
+        Input("graph-year-range", "value"),
+        Input("edge-recency-color-toggle", "value"),
         State("cy", "stylesheet"),
         # Last batch added by Expand / Connect / Find Bridges / chat paths is marked.
         State("expand-node-history", "data"),
+        prevent_initial_call=False,
+    )
+
+    clientside_callback(
+        ClientsideFunction(namespace="clientside", function_name="sync_year_range_slider"),
+        Output("graph-year-range", "min"),
+        Output("graph-year-range", "max"),
+        Output("graph-year-range", "value"),
+        Output("graph-year-range", "marks"),
+        Output("graph-year-range", "disabled"),
+        Input("cy", "elements"),
         prevent_initial_call=False,
     )
 

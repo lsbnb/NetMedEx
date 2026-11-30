@@ -11,7 +11,8 @@ graph_layout = dcc.Dropdown(
     options=[
         {"label": "Preset", "value": "preset"},
         {"label": "fCose", "value": "fcose"},
-        {"label": "Hierarchical Flow (A → B → C)", "value": "hierarchical"},
+        {"label": "Pathway Flow (A → … → B)", "value": "pathway_lr"},
+        {"label": "Hierarchical Flow (Top-Down)", "value": "hierarchical"},
         {"label": "Cose", "value": "cose"},
         {"label": "Circle", "value": "circle"},
         {"label": "Grid", "value": "grid"},

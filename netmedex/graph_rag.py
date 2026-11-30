@@ -71,6 +71,155 @@ class GraphRetriever:
 
     DEFAULT_CLAIM_CONFIDENCE_THRESHOLD = 0.8
 
+    # --- Path specificity, cross-paper bridges and evidence weighting --------------------
+    # Measured on the BioASQ v2 graphs (48 questions, 2026-11-27): 75% of traversal start
+    # nodes were "background" entities mentioned in >= 25% of the articles (e.g. "eating
+    # disorders" in an eating-disorder pool), 2-hop middles averaged 46% document frequency,
+    # and only 0.85 cross-paper 2-hop bridges per question reached the selected paths.
+    # Off by default; NETMEDEX_ENABLE_PATH_SPECIFICITY=1 turns all of the following on.
+    BACKGROUND_DOC_FREQUENCY = 0.25  # node in >= 25% of articles: anchor only, not a start node
+    SPECIFICITY_MIN_ARTICLES = 8  # below this, document frequency says nothing useful
+    MIDDLE_SPECIFICITY_FLOOR = 0.5  # 2-hop score multiplier for a middle node in >= 50% of articles
+    BRIDGE_LIMIT = 5  # slots among the selected paths reserved for cross-paper bridges
+    BRIDGE_TAIL = 10  # cross-paper bridges kept past the top-k cut so they reach the gate
+    RELATION_INTENT_BONUS = 0.03
+    HUMAN_EVIDENCE_FACTOR = 1.05
+    RECENT_EVIDENCE_FACTOR = 1.03
+    RECENT_YEARS = 5
+    # Question cue -> relation types that answer it (stage-1 relation-aware traversal).
+    RELATION_INTENT_CUES = (
+        (("treat", "therap", "drug for", "治療", "療效", "治疗", "疗效"),
+         {"treats", "ameliorates", "prevents", "cures"}),
+        (("target", "bind", "標靶", "靶向", "结合", "結合"),
+         {"targets", "binds_to", "inhibits", "activates", "interacts_with"}),
+        (("inhibit", "suppress", "block", "reduce", "decrease", "downregulat",
+          "抑制", "阻斷", "降低", "减少", "減少"),
+         {"inhibits", "suppresses", "blocks", "decreases", "downregulates", "represses", "prevents"}),
+        (("activat", "induc", "increase", "promot", "upregulat", "enhanc", "stimulat",
+          "活化", "誘導", "诱导", "增加", "促進", "促进"),
+         {"activates", "induces", "increases", "promotes", "upregulates", "enhances", "stimulates"}),
+        (("regulat", "modulat", "調控", "调控"),
+         {"regulates", "upregulates", "downregulates", "activates", "inhibits", "increases", "decreases"}),
+        (("cause", "risk", "lead to", "導致", "导致", "風險", "风险"),
+         {"causes", "leads_to", "results_in", "triggers", "increases"}),
+    )
+
+    @staticmethod
+    def _specificity_enabled() -> bool:
+        """Off by default (opt in with NETMEDEX_ENABLE_PATH_SPECIFICITY=1). Measured on the 48
+        BioASQ v2 questions (evaluation/nov2026/product_bridge_test, 2026-11-28): with the
+        bridge-paper injection and support-count prompt it left P1 unchanged (+0.2 pp) and
+        lowered citation support (-2.1 pp; -6.1 pp on cross-document questions), so the
+        default product path keeps the previous behaviour. NETMEDEX_DISABLE_PATH_SPECIFICITY=1
+        still forces it off."""
+        on = {"1", "true", "yes"}
+        if os.getenv("NETMEDEX_DISABLE_PATH_SPECIFICITY", "").strip().lower() in on:
+            return False
+        return os.getenv("NETMEDEX_ENABLE_PATH_SPECIFICITY", "").strip().lower() in on
+
+    def _document_frequencies(self) -> dict[str, float]:
+        """Share of the graph's articles mentioning each node (empty for small graphs)."""
+        cached = getattr(self, "_df_cache", None)
+        if cached is not None:
+            return cached
+        n_docs = len(self.graph.graph.get("pmid_title") or {})
+        if not n_docs:
+            pmids: set[str] = set()
+            for _, data in self.graph.nodes(data=True):
+                pmids.update(str(p) for p in (data.get("pmids") or []))
+            n_docs = len(pmids)
+        frequencies: dict[str, float] = {}
+        if n_docs >= self.SPECIFICITY_MIN_ARTICLES:
+            for node_id, data in self.graph.nodes(data=True):
+                count = data.get("num_articles")
+                if not isinstance(count, int | float):
+                    count = len(data.get("pmids") or [])
+                frequencies[node_id] = min(1.0, float(count) / n_docs)
+        self._df_cache = frequencies
+        return frequencies
+
+    def _is_background_node(self, node_id: str) -> bool:
+        return self._document_frequencies().get(node_id, 0.0) >= self.BACKGROUND_DOC_FREQUENCY
+
+    def _middle_specificity(self, node_id: str) -> float:
+        """Score multiplier for a 2-hop middle node: 1.0 up to 10% of articles, falling linearly
+        to MIDDLE_SPECIFICITY_FLOOR at 50% (a hub such as "patients" explains little)."""
+        df = self._document_frequencies().get(node_id, 0.0)
+        return max(self.MIDDLE_SPECIFICITY_FLOOR, min(1.0, 1.0 - (df - 0.1) * 1.25))
+
+    def _edge_papers(self, u: str, v: str) -> set[str]:
+        if not self.graph.has_edge(u, v):
+            return set()
+        data = self.graph.edges[u, v]
+        relations = data.get("relations")
+        if isinstance(relations, dict) and relations:
+            return {str(p) for p in relations}
+        return {str(p) for p in (data.get("pmids") or [])}
+
+    def _is_cross_paper_bridge(self, path: list[str]) -> bool:
+        """A 2-hop path whose hops are reported by disjoint sets of papers: no single article
+        states both hops, so the chain links findings across papers."""
+        if len(path) != 3:
+            return False
+        first, second = self._edge_papers(path[0], path[1]), self._edge_papers(path[1], path[2])
+        return bool(first and second and first.isdisjoint(second))
+
+    @staticmethod
+    def _edge_relation_types(edge_data: dict) -> set[str]:
+        types: set[str] = set()
+        relations = edge_data.get("relations")
+        if isinstance(relations, dict):
+            for value in relations.values():
+                if isinstance(value, set | list | tuple):
+                    types.update(str(t).casefold() for t in value)
+                elif value:
+                    types.add(str(value).casefold())
+        return types
+
+    @classmethod
+    def _requested_relation_types(cls, query: str | None) -> set[str]:
+        text = (query or "").casefold()
+        requested: set[str] = set()
+        for cues, relations in cls.RELATION_INTENT_CUES:
+            if any(cue in text for cue in cues):
+                requested |= relations
+        return requested
+
+    def _graph_latest_year(self) -> int | None:
+        cached = getattr(self, "_latest_year_cache", "unset")
+        if cached != "unset":
+            return cached
+        years = [self._pmid_year(p) for p in (self.graph.graph.get("pmid_metadata") or {})]
+        years = [y for y in years if y]
+        self._latest_year_cache = max(years) if years else None
+        return self._latest_year_cache
+
+    def _pmid_year(self, pmid: str) -> int | None:
+        meta = (self.graph.graph.get("pmid_metadata") or {}).get(str(pmid)) or {}
+        match = re.match(r"\s*(\d{4})", str(meta.get("date") or meta.get("year") or ""))
+        return int(match.group(1)) if match else None
+
+    def _edge_evidence_factor(self, edge_data: dict) -> float:
+        """Stage-3 evidence weighting, a mild multiplier that never removes an edge: human
+        evidence and recent evidence (when publication years are known) rank slightly higher.
+        The number of supporting papers is already rewarded by score_edge_components."""
+        factor = 1.0
+        events = edge_data.get("mechanism_events") or {}
+        if isinstance(events, dict) and any(
+            str((event or {}).get("study_type") or "").casefold().startswith("human")
+            for by_relation in events.values() if isinstance(by_relation, dict)
+            for event in by_relation.values() if isinstance(event, dict)
+        ):
+            factor *= self.HUMAN_EVIDENCE_FACTOR
+        latest = self._graph_latest_year()
+        if latest:
+            relations = edge_data.get("relations")
+            papers = relations.keys() if isinstance(relations, dict) else (edge_data.get("pmids") or [])
+            years = [y for y in (self._pmid_year(p) for p in papers) if y]
+            if years and max(years) >= latest - self.RECENT_YEARS:
+                factor *= self.RECENT_EVIDENCE_FACTOR
+        return factor
+
     def __init__(
         self,
         graph: nx.Graph,
@@ -331,7 +480,10 @@ class GraphRetriever:
             ]
             self.last_candidate_audit = candidate_paths
             structured_paths, rescue_triggered, rescue_outcome = (
-                self._select_gated_candidate_paths(candidate_paths)
+                self._select_gated_candidate_paths(
+                    candidate_paths,
+                    bridge_limit=self.BRIDGE_LIMIT if self._specificity_enabled() else 0,
+                )
             )
 
             has_directional_edges = any(
@@ -366,9 +518,14 @@ class GraphRetriever:
                     usage = "CLAIM-SAFE" if path["claim_safe"] else "RETRIEVAL-ONLY"
                     rescue_label = " RESCUED" if path["rescue_added"] else ""
                     diversity_label = " DIVERSITY" if path.get("diversity_added") else ""
+                    bridge_label = (
+                        "; CROSS-PAPER BRIDGE"
+                        if path.get("cross_paper_bridge") and self._specificity_enabled()
+                        else ""
+                    )
                     context_lines.append(
                         f"- [GATE TIER {path['gate_tier']}; "
-                        f"{usage}{rescue_label}{diversity_label}] "
+                        f"{usage}{rescue_label}{diversity_label}{bridge_label}] "
                         f"{self._format_path(path['node_ids'])} (Score: {path['score']:.2f})"
                     )
             context_lines[0] = f"[DIRECTIONAL MECHANISTIC EDGES: {dir_flag}]"
@@ -391,6 +548,7 @@ class GraphRetriever:
         strict_limit: int = 20,
         diversity_limit: int = 3,
         mechanism_diversity_limit: int = 2,
+        bridge_limit: int = 0,
     ) -> tuple[list[dict], bool, str]:
         """Select strict/rescued paths and add bounded, claim-safe bridge diversity."""
         strict_paths = list(candidate_paths[:strict_limit])
@@ -536,7 +694,66 @@ class GraphRetriever:
                 if mechanism_diversity_count >= mechanism_diversity_limit:
                     break
 
-        if diversity_ids:
+        # Cross-paper bridge quota: a 2-hop chain whose hops come from different papers is
+        # what the graph adds beyond reading abstracts one at a time, but min-link scoring
+        # ranks it below the many 1-hop facts. Reserve up to bridge_limit slots for
+        # retrieval-safe bridges through a specific (non-hub) middle node, displacing tier C,
+        # then tier B non-bridges, then 1-hop paths that do not span several query anchors.
+        bridge_ids: set[int] = set()
+
+        def is_bridge(path: dict) -> bool:
+            return bool(
+                path.get("cross_paper_bridge")
+                and path.get("retrieval_safe")
+                and path.get("middle_node_specific", True)
+            )
+
+        if bridge_limit > 0:
+            have = sum(is_bridge(path) for path in selected)
+            selected_ids = {id(path) for path in selected}
+            for candidate in candidate_paths:
+                if have >= bridge_limit:
+                    break
+                if id(candidate) in selected_ids or not is_bridge(candidate):
+                    continue
+                protected = diversity_ids | bridge_ids
+                if len(selected) < strict_limit:
+                    replacement_index = len(selected)
+                    selected.append(candidate)
+                else:
+                    replacement_index = next(
+                        (
+                            index
+                            for tier in ("C", "B")
+                            for index in range(len(selected) - 1, -1, -1)
+                            if selected[index].get("gate_tier") == tier
+                            and not is_bridge(selected[index])
+                            and id(selected[index]) not in protected
+                        ),
+                        None,
+                    )
+                    if replacement_index is None:
+                        replacement_index = next(
+                            (
+                                index
+                                for index in range(len(selected) - 1, -1, -1)
+                                if len(selected[index].get("node_ids", [])) == 2
+                                and not selected[index]
+                                .get("anchor_features", {})
+                                .get("path_spans_multiple_anchor_types")
+                                and id(selected[index]) not in protected
+                            ),
+                            None,
+                        )
+                    if replacement_index is None:
+                        break
+                    selected_ids.discard(id(selected[replacement_index]))
+                    selected[replacement_index] = candidate
+                selected_ids.add(id(candidate))
+                bridge_ids.add(id(candidate))
+                have += 1
+
+        if diversity_ids or bridge_ids:
             selected.sort(key=lambda path: int(path.get("candidate_rank", 0) or 0))
 
         for path in selected:
@@ -544,6 +761,7 @@ class GraphRetriever:
             path["rescue_added"] = rescue_triggered and path["candidate_rank"] > strict_limit
             path["rescue_outcome"] = rescue_outcome
             path["diversity_added"] = id(path) in diversity_ids
+            path["bridge_added"] = id(path) in bridge_ids
         return selected, rescue_triggered, rescue_outcome
 
     def _build_structured_path_entry(self, path_record: dict, candidate_rank: int) -> dict:
@@ -597,6 +815,16 @@ class GraphRetriever:
                 support["support_tier"] == "A" for support in edge_supports
             ],
             "edge_supports": edge_supports,
+            # Every paper behind each hop (edge_pmids keeps only the one selected for the
+            # quote), so a multi-paper consensus can be told apart from a single finding.
+            "edge_pmid_sets": [
+                sorted(self._edge_papers(path[i], path[i + 1])) for i in range(len(path) - 1)
+            ],
+            "edge_support_counts": [
+                len(self._edge_papers(path[i], path[i + 1])) for i in range(len(path) - 1)
+            ],
+            "cross_paper_bridge": self._is_cross_paper_bridge(path),
+            "middle_node_specific": len(path) != 3 or not self._is_background_node(path[1]),
             "score": round(path_record["score"], 3),
             "base_score": round(path_record["base_score"], 3),
             "anchor_bonus": round(path_record["anchor_bonus"], 3),
@@ -1276,9 +1504,19 @@ class GraphRetriever:
         elif source_anchors:
             endpoint_aligned = start_matches
         else:
-            endpoint_aligned = False
-            if not context_anchors:
-                reasons.append("query_alignment_unknown")
+            # Open-ended / displayed-graph questions with no named entity anchors
+            # (e.g., "discuss this graph", "what supports the core conclusions"):
+            # allow complete 1-hop / 2-hop literature-backed paths to pass alignment
+            # instead of blanket-downgrading the entire graph to RETRIEVAL-ONLY.
+            if not context_anchors and len(path) <= 3 and all(
+                support["support_tier"] == "A" for support in edge_supports
+            ):
+                endpoint_aligned = True
+                reasons.append("open_query_complete_evidence")
+            else:
+                endpoint_aligned = False
+                if not context_anchors:
+                    reasons.append("query_alignment_unknown")
 
         # A query naming 3+ entities (e.g. "how does A regulate C via B") often
         # has a middle entity -- here, a specific miRNA matched only through
@@ -1449,10 +1687,37 @@ class GraphRetriever:
             semantic_target_ids=semantic_target_ids,
         )
 
+        specificity = self._specificity_enabled()
+        requested_relations = self._requested_relation_types(query) if specificity else set()
+
         def calculate_score(u, v, edge_data):
-            return self.score_edge_components(
+            score = self.score_edge_components(
                 u, v, edge_data, max_edge_weight, semantic_relevance_map
             )["final_score"]
+            return score * self._edge_evidence_factor(edge_data) if specificity else score
+
+        def intent_bonus(path: list[str]) -> float:
+            if not requested_relations:
+                return 0.0
+            for i in range(len(path) - 1):
+                if self._edge_relation_types(self.graph[path[i]][path[i + 1]]) & requested_relations:
+                    return self.RELATION_INTENT_BONUS
+            return 0.0
+
+        def annotate(record: dict) -> dict:
+            if specificity:
+                path = record["path"]
+                record["anchor_features"]["relation_intent_match"] = bool(intent_bonus(path))
+                record["anchor_features"]["cross_paper_bridge"] = self._is_cross_paper_bridge(path)
+            return record
+
+        # Background entities (in >= 25% of the articles, e.g. the pool's own disease) stay
+        # query anchors, but traversing from them floods the candidates with generic hub
+        # edges. Start from the specific entities whenever the query names any.
+        if specificity and len(start_nodes) > 1:
+            specific = [n for n in start_nodes if not self._is_background_node(n)]
+            if specific and len(specific) < len(start_nodes):
+                start_nodes = specific
 
         # Cap start nodes to prevent O(n²) traversal on large graphs
         MAX_START_NODES = 50
@@ -1517,13 +1782,13 @@ class GraphRetriever:
                     path_1 = [start_node, neighbor]
                     anchor_bonus, anchor_features = self._score_path_anchors(path_1, anchors)
                     all_paths.append(
-                        {
+                        annotate({
                             "path": path_1,
-                            "score": score_1 + anchor_bonus,
+                            "score": score_1 + anchor_bonus + intent_bonus(path_1),
                             "base_score": score_1,
                             "anchor_bonus": anchor_bonus,
                             "anchor_features": anchor_features,
-                        }
+                        })
                     )
                     visited_paths.add(path_sig_1)
 
@@ -1542,6 +1807,10 @@ class GraphRetriever:
                         # Use 'Bottleneck Scoring' (Min-Link) instead of Average.
                         # Also apply a 0.8x penalty for the 2-hop jump to acknowledge increased uncertainty.
                         path_score = min(score_1, score_2) * 0.8
+                        if specificity:
+                            # A hub middle ("patients", the pool's own disease) links
+                            # almost anything and explains little.
+                            path_score *= self._middle_specificity(neighbor)
 
                         # Use a directed-aware sig for 2-hop to distinguish start->mid->end
                         path_sig_2 = (start_node, neighbor, n2)
@@ -1551,13 +1820,13 @@ class GraphRetriever:
                                 path_2, anchors
                             )
                             all_paths.append(
-                                {
+                                annotate({
                                     "path": path_2,
-                                    "score": path_score + anchor_bonus,
+                                    "score": path_score + anchor_bonus + intent_bonus(path_2),
                                     "base_score": path_score,
                                     "anchor_bonus": anchor_bonus,
                                     "anchor_features": anchor_features,
-                                }
+                                })
                             )
                             visited_paths.add(path_sig_2)
 
@@ -1605,6 +1874,18 @@ class GraphRetriever:
         # Sort paths by score descending; use path tuple as tie-breaker for determinism
         all_paths.sort(key=lambda item: (-item["score"], tuple(item["path"])))
         selected_paths = all_paths[:top_k]
+        if specificity and top_k > 0:
+            # Cross-paper bridges through a specific middle score low under min-link x 0.8,
+            # so most fall past top_k before the gate can see them. Keep a bounded tail so
+            # the bridge quota in _select_gated_candidate_paths has candidates to choose from.
+            selected_signatures = {tuple(item["path"]) for item in selected_paths}
+            bridge_tail = [
+                item for item in all_paths[top_k:]
+                if item.get("anchor_features", {}).get("cross_paper_bridge")
+                and not self._is_background_node(item["path"][1])
+                and tuple(item["path"]) not in selected_signatures
+            ][: self.BRIDGE_TAIL]
+            selected_paths = selected_paths + bridge_tail
         if max_hops > 2 and endpoint_paths:
             # Global edge scoring favors short, frequent relations. Preserve a
             # very small tail of fully evidenced endpoint-to-endpoint paths so
@@ -1705,6 +1986,16 @@ class GraphRetriever:
             evidence = self._format_edge_evidence(edge_data)
             if evidence:
                 description += f' {{EVIDENCE: "{evidence}"}}'
+            if self._specificity_enabled():
+                # How many independent papers report this hop: a multi-paper consensus
+                # versus a single, unreplicated finding.
+                papers = sorted(self._edge_papers(u, v))
+                if len(papers) > 1:
+                    shown = ", ".join(f"PMID:{p}" for p in papers[:5])
+                    more = f", +{len(papers) - 5} more" if len(papers) > 5 else ""
+                    description += f" {{SUPPORT: {len(papers)} papers: {shown}{more}}}"
+                elif papers:
+                    description += " {SUPPORT: 1 paper}"
             if support["conflicting_evidence"]:
                 conflict_str = " vs ".join(
                     f"PMID:{c['pmid']} {c['relation']}({c['polarity']})"

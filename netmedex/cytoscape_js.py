@@ -342,6 +342,45 @@ def create_cytoscape_edge(edge, G, with_id=True):
     else:
         resolved_edge_type = "semantic" if edge_attr.get("confidences") else "node"
 
+    # Aggregate publication years, citation impact, and Original vs Review consensus
+    pmid_metadata = (G.graph.get("pmid_metadata") or {}) if hasattr(G, "graph") else {}
+    edge_years: list[int] = []
+    total_citations = 0
+    impact_scores: list[float] = []
+    original_pmid_count = 0
+    review_pmid_count = 0
+    if pmid_metadata and pmids:
+        import datetime
+        import re as _re
+
+        from netmedex.utils import calculate_citation_weight
+
+        cur_year = datetime.datetime.now().year
+        for p in pmids:
+            meta = pmid_metadata.get(p) or pmid_metadata.get(str(p))
+            if not isinstance(meta, dict):
+                continue
+            m_yr = _re.search(r"(\d{4})", str(meta.get("date") or ""))
+            if m_yr:
+                edge_years.append(int(m_yr.group(1)))
+            c_cnt = meta.get("citation_count")
+            if isinstance(c_cnt, (int, float)) and c_cnt > 0:
+                total_citations += int(c_cnt)
+            if c_cnt is not None or meta.get("date"):
+                impact_scores.append(calculate_citation_weight(c_cnt, meta.get("date"), cur_year))
+            if meta.get("is_review") is True or str(meta.get("study_category") or "").lower() == "review":
+                review_pmid_count += 1
+            elif meta.get("study_category"):
+                original_pmid_count += 1
+
+    consensus_tier = None
+    if original_pmid_count >= 2:
+        consensus_tier = "High Consensus"
+    elif original_pmid_count == 1:
+        consensus_tier = "Original Study"
+    elif review_pmid_count > 0:
+        consensus_tier = "Review-Only"
+
     edge_data = {
         "source": source_id,
         "target": target_id,
@@ -358,6 +397,13 @@ def create_cytoscape_edge(edge, G, with_id=True):
         "evidence_score": edge_attr.get("evidence_score"),
         "evidence_rank": edge_attr.get("evidence_rank"),
         "evidence_support": edge_attr.get("evidence_support"),
+        "max_year": max(edge_years) if edge_years else None,
+        "min_year": min(edge_years) if edge_years else None,
+        "total_citations": total_citations,
+        "citation_impact": round(sum(impact_scores) / len(impact_scores), 3) if impact_scores else None,
+        "original_pmid_count": original_pmid_count,
+        "review_pmid_count": review_pmid_count,
+        "consensus_tier": consensus_tier,
         "source_name": source_name,
         "target_name": target_name,
         "source_raw_id": source_raw_id,

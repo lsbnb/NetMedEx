@@ -15,6 +15,7 @@ import dash_bootstrap_components as dbc
 from dash import dcc, html
 
 from webapp.chat_language import chat_label, infer_display_language
+from webapp.components import chat_layout as layout
 from webapp.components.utils import collapsible_section, stat_chip
 from webapp.utils import display
 
@@ -34,6 +35,109 @@ def escape_bare_brackets(text: str) -> str:
     return "```".join(parts)
 
 
+_WEAKEST_LINK_LINE_RE = re.compile(
+    r"(?:Weakest\s+Link|最弱環節|最弱リンク|가장\s*약한\s*연결)\s*[:：\*]*\s*([^\n]+)",
+    re.IGNORECASE,
+)
+_BIOMED_ENTITY_RE = re.compile(
+    r"\b(?:hsa-|mmu-|rno-)?(?:microRNA|miRNA|miR|lncRNA)[-\s]?\d+[a-z]?(?:-[35]p)?\b"
+    r"|\b[A-Z][A-Za-z0-9]{1,}(?:[-][A-Za-z0-9]+)+\b"
+    r"|\b[A-Z][A-Z0-9]{2,}\b",
+)
+_WEAKEST_STOP = {"PMID", "DNA", "RNA", "PCR", "ELISA", "CRISPR", "WHO", "FDA", "NIH", "USA", "AND", "NOT"}
+
+
+def extract_weakest_link_query(text: str) -> str | None:
+    """Extract a targeted PubTator3 follow-up query from Layer 3's Weakest Link."""
+    if not text:
+        return None
+    m = _WEAKEST_LINK_LINE_RE.search(text)
+    if not m:
+        return None
+    line = re.sub(r"\[?PMID[:\s]*\d+\]?", " ", m.group(1), flags=re.IGNORECASE)
+    entities: list[str] = []
+    seen: set[str] = set()
+    for match in _BIOMED_ENTITY_RE.finditer(line):
+        tok = match.group(0).strip(" .,:;()[]*")
+        low = tok.lower()
+        if len(tok) < 3 or tok.upper() in _WEAKEST_STOP or low in seen:
+            continue
+        seen.add(low)
+        entities.append(tok)
+        if len(entities) >= 3:
+            break
+    if len(entities) < 2:
+        return None
+    return " AND ".join(entities)
+
+
+def _count_label(text: str, n: int, language: str | None) -> str:
+    return f"{text}（{n}）" if language == "Traditional Chinese" else f"{text} ({n})"
+
+
+def _layered_children(layered, md, language: str | None, skip_followups: bool) -> list:
+    """Summary card, then each layer as a <details>: Layer 1 open, the others collapsed."""
+    pre, sections = layered
+    lab = layout.labels(language)
+    plain = layout.PLAIN_TITLES.get(language or "English")
+    children = []
+    summary = layout.summary_from_layers(sections)
+    if summary:
+        children.append(
+            html.Div(
+                [
+                    html.Div([html.I(className="bi bi-lightbulb me-1"), lab["summary"]],
+                             className="answer-summary-label"),
+                    md(summary),
+                ],
+                className="answer-summary",
+            )
+        )
+    if pre:
+        children.append(md(pre))
+    for sec in sections:
+        n = sec["layer"]
+        if n == 5 and skip_followups:
+            continue  # shown as suggestion buttons below the reply
+        body, quotes = layout.pull_quotes(sec["body"])
+        inner = [md(body)] if body.strip() else []
+        if quotes:
+            inner.append(
+                html.Details(
+                    [html.Summary(_count_label(lab["quotes"], len(quotes), language)),
+                     md(layout.quotes_markdown(quotes))],
+                    className="answer-quotes",
+                )
+            )
+        head = [html.Span(plain.get(n) if plain else sec["title"], className="answer-layer-title")]
+        if n in (2, 3):
+            head.append(html.Small(lab["inferred"], className="answer-layer-hint"))
+        children.append(
+            html.Details(
+                [html.Summary(head), html.Div(inner, className="answer-layer-body")],
+                open=(n == 1),
+                className=f"answer-layer answer-layer-{n}",
+            )
+        )
+    return children
+
+
+def _reference_list(pmids: list[str], titles: dict | None, language: str | None):
+    """Numbered references in citation order (collapsed); numbers match the [n] in the text."""
+    items = []
+    for p in pmids:
+        title = str((titles or {}).get(p) or "").strip()
+        li = [html.A(title or f"PMID {p}", href=f"https://pubmed.ncbi.nlm.nih.gov/{p}/", target="_blank")]
+        if title:
+            li.append(html.Span(f" PMID:{p}", className="text-muted"))
+        items.append(html.Li(li))
+    return html.Details(
+        [html.Summary(_count_label(layout.labels(language)["refs"], len(pmids), language)),
+         html.Ol(items, className="answer-ref-list")],
+        className="message-sources answer-refs mt-2",
+    )
+
+
 def create_message_component(
     role: str,
     content: str,
@@ -42,9 +146,15 @@ def create_message_component(
     suggestions: list[str] | None = None,
     paths: list[dict] | None = None,
     language: str | None = None,
+    pmid_titles: dict | None = None,
 ):
     """
     Create a chat message component.
+
+    Assistant replies: PMID citations are numbered [1], [2] ... (hover shows the title from
+    `pmid_titles`), a layered (Full mode) reply gets a summary card on top with Layer 1 open and
+    the other layers collapsed, and the references are listed in citation order. Only the
+    display changes; the copy button keeps the reply text as written.
     """
     language = language or infer_display_language(content)
     is_user = role == "user"
@@ -90,7 +200,7 @@ def create_message_component(
     # doesn't treat them as reference links.  Match any [Human...] or [Animal...]
     # variant (including "unspecified", "In vitro", etc.) and CJK equivalents.
     _STUDY_TYPE_LABELS = re.compile(
-        r"\[((?:Human|Animal|人類|動物|ヒト|인간|동물)[^\]]{0,60})\]",
+        r"(?:\*\*)?\[((?:Human|Animal|人類|動物|ヒト|인간|동물)[^\]]{0,60})\](?:\*\*)?",
         re.IGNORECASE,
     )
     content = _STUDY_TYPE_LABELS.sub(lambda m: f"**({m.group(1)})**", content)
@@ -145,33 +255,58 @@ def create_message_component(
         main_content = normalize_mermaid_blocks(main_content)
         main_content = re.sub(r"[\s\*_#\-]+$", "", main_content).strip()
 
-        # Both PMID link formatting and bracket escaping must be strictly applied
-        rendered_content = re.sub(pmid_pattern, replace_pmid, main_content)
-        rendered_content = escape_bare_brackets(rendered_content)
+        # Numbered citations in order of first appearance; the reference list uses the same order.
+        cite_order = layout.cited_pmids(main_content)
 
-        markdown_component = dcc.Markdown(
-            rendered_content,
-            className="message-text m-0",
-            dangerously_allow_html=False,
-            link_target="_blank",
-        )
+        def _md(text: str) -> dcc.Markdown:
+            return dcc.Markdown(
+                escape_bare_brackets(layout.number_citations(text, cite_order, pmid_titles)),
+                className="message-text m-0",
+                dangerously_allow_html=False,
+                link_target="_blank",
+            )
 
-        content_children = [markdown_component]
+        layered = layout.split_layers(main_content)
+        if layered:
+            content_children = _layered_children(
+                layered, _md, language, skip_followups=bool(suggestions)
+            )
+        else:
+            content_children = [_md(layout.strip_mode_tag(main_content))]
 
         copy_id_index = msg_id if msg_id else f"copy-{uuid.uuid4().hex[:8]}"
+        weakest_q = extract_weakest_link_query(main_content or content)
+        footer_items = [
+            html.Pre(content, id=f"copy-text-{copy_id_index}", style={"display": "none"}),
+        ]
+        if weakest_q:
+            wl_label = (
+                f"補查最弱環節：{weakest_q}"
+                if language == "Traditional Chinese"
+                else f"Supplement Weakest Link: {weakest_q}"
+            )
+            footer_items.append(
+                html.Button(
+                    [html.I(className="bi bi-search me-1"), wl_label],
+                    className="btn btn-outline-primary btn-sm rounded-pill py-0 px-2 me-auto js-weakest-link-btn",
+                    style={"fontSize": "0.75rem"},
+                    title="Pre-fill this weakest-link entity pair in the Search panel to fetch supplementary PubTator3 evidence",
+                    **{"data-followup-query": weakest_q},
+                )
+            )
+        footer_items.append(
+            html.I(
+                className="bi bi-files text-secondary p-2 js-copy-btn",
+                **{"data-copy-id": copy_id_index},
+                style={"fontSize": "1rem", "cursor": "pointer"},
+                title=chat_label("copy", language),
+            )
+        )
         content_children.append(
             html.Div(
-                [
-                    html.Pre(content, id=f"copy-text-{copy_id_index}", style={"display": "none"}),
-                    html.I(
-                        className="bi bi-files text-secondary p-2 js-copy-btn",
-                        **{"data-copy-id": copy_id_index},
-                        style={"fontSize": "1rem", "cursor": "pointer"},
-                        title=chat_label("copy", language),
-                    ),
-                ],
+                footer_items,
+                className="d-flex align-items-center justify-content-end gap-2",
                 style={
-                    "textAlign": "right",
                     "marginTop": "8px",
                     "borderTop": "1px solid #f0f0f0",
                     "paddingTop": "6px",
@@ -267,19 +402,22 @@ def create_message_component(
                     seen_entities.add(name_clean.lower())
                     entity_names.append(name_clean)
 
-        for m in re.finditer(r"\*\*([A-Za-z0-9_\-\s]{2,25})\*\*", main_content):
+        for m in re.finditer(r"\*\*([A-Za-z0-9_\-/\s]{2,25})\*\*", main_content):
             cand = m.group(1).strip()
             if cand.lower() not in seen_entities and cand.lower() not in (
                 "evidence source", "key finding", "direct quote", "causal path",
                 "graph path", "hypothesis", "hypothesis x", "human", "animal",
-                "in vitro", "overall causal confidence", "implication", "layer 1", "layer 2"
+                "in vitro", "in vivo", "in silico", "clinical", "review",
+                "original research", "clinical study", "evidence status",
+                "weakest link", "overall causal confidence", "implication",
+                "layer 1", "layer 2", "layer 3", "layer 4", "direct answer",
             ):
                 seen_entities.add(cand.lower())
                 entity_names.append(cand)
 
         entity_btns = []
         msg_tag = msg_id if msg_id else f"new-{uuid.uuid4().hex[:6]}"
-        for ent in entity_names[:6]:
+        for ent in entity_names[:8]:
             btn_id = {
                 "type": "entity-focus-btn",
                 "index": f"ent__{msg_tag}__{ent}",
@@ -360,21 +498,8 @@ def create_message_component(
             )
 
         if sources:
-            source_badges = [
-                html.A(
-                    dbc.Badge(f"PMID:{pmid}", color="info", className="me-1", pill=True),
-                    href=f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
-                    target="_blank",
-                    style={"textDecoration": "none"},
-                )
-                for pmid in sources
-            ]
-            assistant_column.append(
-                html.Div(
-                    [html.Small("📎 Sources: ", className="text-muted")] + source_badges,
-                    className="message-sources mt-2",
-                )
-            )
+            ref_order = cite_order + [str(p) for p in sources if str(p) not in cite_order]
+            assistant_column.append(_reference_list(ref_order, pmid_titles, language))
 
         message_parts = [
             avatar,
@@ -403,7 +528,7 @@ chat_messages = html.Div(
         html.Div(
             [
                 html.Div(
-                    "💬 Welcome to NetMedEx Chat!",
+                    "💬 Welcome to NetMedEx V2 Chat!",
                     className="text-primary fw-bold text-center mb-2",
                 ),
                 html.Div(
@@ -443,11 +568,25 @@ chat_input = html.Div(
             ],
             className="mb-2",
         ),
-        dbc.Checkbox(
-            id="chat-use-graph-network",
-            label="Use Graph window network",
-            value=True,
-            className="small mb-1 chat-graph-network-toggle",
+        html.Div(
+            [
+                dbc.Checkbox(
+                    id="chat-use-graph-network",
+                    label="Use Graph window network",
+                    value=True,
+                    className="small mb-0 chat-graph-network-toggle",
+                ),
+                html.Span(
+                    dbc.Checkbox(
+                        id="chat-enable-auditor",
+                        label="🛡️ Audit report (Critic Agent)",
+                        value=False,
+                        className="small mb-0 chat-graph-network-toggle",
+                    ),
+                    title="Run a second-pass Scientific Auditor (using the Verifier LLM configured in Settings) to check Review-as-Causal, formulation, and In silico rigor",
+                ),
+            ],
+            className="d-flex flex-wrap align-items-center gap-3 mb-1",
         ),
         html.Div(
             [
@@ -735,11 +874,25 @@ chat_modal = html.Div(
                     ],
                     className="w-100 align-items-center g-2",
                 ),
-                dbc.Checkbox(
-                    id="modal-chat-use-graph-network",
-                    label="Use Graph window network",
-                    value=True,
-                    className="small mt-1 mb-0 text-muted chat-graph-network-toggle",
+                html.Div(
+                    [
+                        dbc.Checkbox(
+                            id="modal-chat-use-graph-network",
+                            label="Use Graph window network",
+                            value=True,
+                            className="small mb-0 text-muted chat-graph-network-toggle",
+                        ),
+                        html.Span(
+                            dbc.Checkbox(
+                                id="modal-chat-enable-auditor",
+                                label="🛡️ Audit report (Critic Agent)",
+                                value=False,
+                                className="small mb-0 text-muted chat-graph-network-toggle",
+                            ),
+                            title="Run a second-pass Scientific Auditor (using the Verifier LLM configured in Settings)",
+                        ),
+                    ],
+                    className="d-flex flex-wrap align-items-center gap-3 mt-1 mb-0",
                 ),
             ],
             id="chat-modal-footer",

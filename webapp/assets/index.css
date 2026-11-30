@@ -678,38 +678,215 @@ a:hover {
 }
 
 .chat-message-assistant-content {
-    background-color: #ffffff;
+    background-color: transparent;
     padding: 2px 0;
     width: 100%;
-    max-width: 90%;
+    max-width: 96%;
 }
 
 .chat-message-assistant-content .message-bubble {
-    border: 1px solid #e5e7eb;
-    padding: 16px 20px;
-    border-radius: 18px;
+    border: 1px solid #e2e8f0;
+    padding: 20px 24px;
+    border-radius: 14px;
     border-top-left-radius: 4px;
-    background-color: white;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.05);
+    background-color: #ffffff;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
 }
 
 /* Force standard dark colors inside assistant messages to override sidebar globals */
-.message-text :is(h1, h2, h3, h4, h5, h6, p, li, span, strong) {
-    color: #1f2937 !important;
+.message-text {
+    font-size: 0.93rem;
+    line-height: 1.72;
+    color: #1e293b;
+    word-break: break-word;
 }
 
+.message-text :is(h1, h2, h3, h4, h5, h6, p, li, span, strong) {
+    color: #1e293b !important;
+}
+
+/* Layer section banners (Layer 1..4) */
 .message-text h2 {
-    color: #1a6bbf !important;
-    font-size: 1.1rem !important;
+    color: #1e40af !important;
+    background: linear-gradient(90deg, #eff6ff 0%, #f8fafc 100%);
+    border-left: 4px solid #2563eb;
+    border-radius: 0 8px 8px 0;
+    padding: 8px 14px;
+    font-size: 1.02rem !important;
     font-weight: 700;
-    margin-top: 1.2rem;
-    margin-bottom: 0.6rem;
+    letter-spacing: 0.01em;
+    margin-top: 1.5rem;
+    margin-bottom: 0.85rem;
     text-align: left;
 }
 
+.message-text h2:first-of-type {
+    margin-top: 0.15rem;
+}
+
+/* Executive Takeaway callout for the Core Conclusion paragraph right under Layer 1 */
+.message-text h2:first-of-type + p {
+    background-color: #f0f9ff;
+    border: 1px solid #bae6fd;
+    border-left: 4px solid #0284c7;
+    border-radius: 8px;
+    padding: 12px 15px;
+    margin: 0.65rem 0 1.05rem 0;
+    line-height: 1.68;
+}
+
+/* Hypothesis / subsection headers */
+.message-text h3 {
+    color: #0f172a !important;
+    font-size: 0.96rem !important;
+    font-weight: 700;
+    margin-top: 1.15rem;
+    margin-bottom: 0.5rem;
+    padding-bottom: 4px;
+    border-bottom: 1px dashed #cbd5e1;
+    text-align: left;
+}
+
+.message-text h4 {
+    color: #334155 !important;
+    font-size: 0.92rem !important;
+    font-weight: 700;
+    margin-top: 0.9rem;
+    margin-bottom: 0.4rem;
+}
+
 .message-text p {
-    margin-bottom: 0.75rem;
-    line-height: 1.6;
+    margin-bottom: 0.78rem;
+    line-height: 1.72;
+}
+
+/* Structured bullet hierarchy */
+.message-text ul,
+.message-text ol {
+    padding-left: 1.35rem;
+    margin-bottom: 0.85rem;
+}
+
+.message-text > ul > li,
+.message-text > ol > li {
+    margin-bottom: 0.65rem;
+    line-height: 1.68;
+}
+
+.message-text ul ul,
+.message-text ol ul {
+    margin-top: 0.35rem;
+    margin-bottom: 0.45rem;
+    padding-left: 1.2rem;
+    border-left: 2px solid #e2e8f0;
+}
+
+.message-text ul ul li,
+.message-text ol ul li {
+    margin-bottom: 0.3rem;
+    font-size: 0.89rem;
+    color: #334155 !important;
+}
+
+/* Direct quotes & blockquotes */
+.message-text blockquote {
+    background-color: #f8fafc;
+    border-left: 3px solid #94a3b8;
+    border-radius: 0 6px 6px 0;
+    padding: 8px 12px;
+    margin: 0.65rem 0;
+    color: #475569 !important;
+    font-size: 0.89rem;
+}
+
+.message-text li em {
+    color: #475569;
+    background-color: #f8fafc;
+    padding: 1px 5px;
+    border-radius: 4px;
+}
+
+/* Inline code / molecular symbols */
+.message-text code {
+    background-color: #f1f5f9;
+    color: #334155;
+    border: 1px solid #e2e8f0;
+    border-radius: 5px;
+    padding: 1px 6px;
+    font-size: 0.85em;
+    font-weight: 500;
+}
+
+/* Inline PubMed / PMID citation pills */
+.message-text a[href*="pubmed.ncbi.nlm.nih.gov"] {
+    display: inline-block;
+    background-color: #eff6ff;
+    color: #1d4ed8 !important;
+    border: 1px solid #bfdbfe;
+    border-radius: 999px;
+    padding: 0 7px;
+    margin: 0 2px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    line-height: 1.55;
+    text-decoration: none !important;
+    white-space: nowrap;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.message-text a[href*="pubmed.ncbi.nlm.nih.gov"]:hover {
+    background-color: #2563eb;
+    border-color: #1d4ed8;
+    color: #ffffff !important;
+}
+
+/* Evidence Assessment Tables: clean, scannable, horizontally scrollable */
+.message-text table {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    border-collapse: separate;
+    border-spacing: 0;
+    margin: 0.9rem 0 1.1rem 0;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    font-size: 0.83rem;
+    line-height: 1.5;
+}
+
+.message-text thead th {
+    background-color: #f1f5f9;
+    color: #0f172a !important;
+    font-weight: 700;
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 2px solid #cbd5e1;
+    white-space: nowrap;
+}
+
+.message-text tbody td {
+    padding: 8px 10px;
+    border-bottom: 1px solid #e2e8f0;
+    color: #334155 !important;
+    vertical-align: top;
+}
+
+.message-text tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.message-text tbody tr:nth-child(even) {
+    background-color: #f8fafc;
+}
+
+.message-text tbody tr:hover {
+    background-color: #eff6ff;
+}
+
+.message-text hr {
+    border: 0;
+    border-top: 1px solid #e2e8f0;
+    margin: 1.15rem 0;
 }
 
 .suggested-question-btn {
@@ -813,6 +990,35 @@ a:hover {
 
 .entity-focus-btn:hover i {
     color: #ffffff !important;
+}
+
+.entity-focus-btn.is-off-canvas {
+    border: 1px dashed #7c3aed !important;
+    background-color: #f5f3ff !important;
+    color: #6d28d9 !important;
+}
+
+.entity-focus-btn.is-off-canvas:hover {
+    background-color: #7c3aed !important;
+    border-color: #6d28d9 !important;
+    color: #ffffff !important;
+}
+
+.js-sync-chat-entities-btn {
+    border-radius: 50rem !important;
+    border: 1px solid #7c3aed !important;
+    background-color: #7c3aed !important;
+    color: #ffffff !important;
+    font-size: 0.76rem !important;
+    font-weight: 600 !important;
+    cursor: pointer !important;
+    transition: all 0.15s ease !important;
+}
+
+.js-sync-chat-entities-btn:hover {
+    background-color: #6d28d9 !important;
+    transform: translateY(-1px);
+    box-shadow: 0 2px 6px rgba(124, 58, 237, 0.3) !important;
 }
 
 .message-suggestions {
@@ -1339,6 +1545,16 @@ body.chat-assistant-on #expand-chat-btn {
 
 .advanced-box {
     border-color: rgba(255, 255, 255, 0.25) !important;
+    overflow: visible;
+}
+
+.advanced-box .form-check-label {
+    line-height: 1.4 !important;
+    word-break: break-word;
+}
+
+.advanced-box .form-switch {
+    margin-bottom: 8px !important;
 }
 
 /* First-question choice in the chat window */
@@ -1873,6 +2089,15 @@ body.modal-open:has(.floating-chat-window) {
     background: rgba(255, 255, 255, 0.08);
 }
 
+.graph-switch-group .form-check-label {
+    line-height: 1.35;
+}
+
+.path-search-box {
+    background: rgba(0, 0, 0, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
 .graph-subhead {
     margin: 10px 0 4px 0;
     font-size: 0.75rem;
@@ -1898,6 +2123,15 @@ body.modal-open:has(.floating-chat-window) {
 }
 
 /* ---- Search tab: run block (Submit / Reset + progress) ------------------- */
+#search-section-network[open],
+#search-panel .graph-section:last-of-type[open] {
+    margin-bottom: 90px;
+}
+
+#cy-wrapper .param:last-child {
+    padding-bottom: 12px;
+}
+
 .search-run-block {
     position: sticky;
     bottom: 0;
@@ -2392,4 +2626,79 @@ body.modal-open:has(.floating-chat-window) {
     background-color: #c82333;
     border-color: #dc3545;
     color: #ffffff;
+}
+/* ---- Assistant reply layout (components/chat_layout.py): summary card, collapsible layers,
+   numbered references ---- */
+.answer-summary {
+    background-color: #f0f9ff;
+    border: 1px solid #bae6fd;
+    border-left: 4px solid #0284c7;
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-bottom: 0.9rem;
+}
+.answer-summary-label {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #0369a1;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 4px;
+}
+.answer-summary .message-text p:last-child { margin-bottom: 0; }
+.answer-layer {
+    border-top: 1px solid #eef2f7;
+    padding: 6px 0;
+}
+.answer-layer > summary {
+    cursor: pointer;
+    list-style: none;
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 4px 2px;
+}
+.answer-layer > summary::-webkit-details-marker { display: none; }
+.answer-layer > summary::before {
+    content: "▸";
+    color: #64748b;
+    transition: transform 0.15s;
+    display: inline-block;
+}
+.answer-layer[open] > summary::before { transform: rotate(90deg); }
+.answer-layer-title {
+    font-weight: 700;
+    color: #1e40af;
+    font-size: 0.98rem;
+}
+.answer-layer-2 .answer-layer-title,
+.answer-layer-3 .answer-layer-title { color: #7c2d12; }
+.answer-layer-hint {
+    color: #9a3412;
+    font-size: 0.74rem;
+    background: #fff7ed;
+    border: 1px solid #fed7aa;
+    border-radius: 10px;
+    padding: 0 8px;
+}
+.answer-layer-body { padding: 4px 2px 2px 18px; }
+.answer-quotes { margin: 2px 0 6px 0; }
+.answer-quotes > summary,
+.answer-refs > summary {
+    cursor: pointer;
+    font-size: 0.8rem;
+    color: #64748b;
+}
+.answer-quotes .message-text { font-size: 0.86rem; color: #475569; }
+.answer-ref-list {
+    font-size: 0.8rem;
+    margin: 6px 0 0 0;
+    padding-left: 1.6rem;
+}
+.answer-ref-list li { margin-bottom: 3px; }
+.message-text a[title^="PMID"] {
+    font-size: 0.8em;
+    vertical-align: super;
+    text-decoration: none;
 }

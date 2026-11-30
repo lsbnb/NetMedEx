@@ -48,6 +48,8 @@ class GraphNode:
     marked: bool = False
     parent: str | None = None
     pos: Sequence[float] | None = None
+    mirna_arm: str | None = None  # "5p", "3p", "precursor", or None
+    arm_unresolved: bool = False  # True when abstract wrote generic miR-21 without 5p/3p
 
 
 @dataclass
@@ -64,6 +66,7 @@ class GraphEdge:
     confidences: dict[str, dict[str, float]] | None = None  # {pmid: {relation: confidence}}
     evidences: dict[str, dict[str, str]] | None = None  # {pmid: {relation: evidence}}
     mechanism_events: dict[str, dict[str, dict]] | None = None
+    claims: dict[str, list[dict]] | None = None  # {pmid: [{relation, polarity, species, system, ...}]}
     source_id: str | None = None  # Explicit source node ID for directed relationships
 
 

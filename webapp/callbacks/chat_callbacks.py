@@ -76,6 +76,8 @@ def _abstract_documents_from_graph(
 
     documents = []
     for pmid, raw_pmid, weight in weighted_pmids:
+        meta = pmid_metadata.get(raw_pmid, pmid_metadata.get(pmid, {}))
+        meta = meta if isinstance(meta, dict) else {}
         documents.append(
             AbstractDocument(
                 pmid=pmid,
@@ -87,6 +89,9 @@ def _abstract_documents_from_graph(
                 entities=[],
                 edges=[],
                 weight=weight,
+                pub_date=meta.get("date"),
+                citation_count=meta.get("citation_count"),
+                study_category=meta.get("study_category"),
             )
         )
     return documents
@@ -596,6 +601,19 @@ def _mark_session_scope(graph_path: str, built_scope: str | None = None) -> None
         cached.pop("scope_signature", None)
         return
     cached["scope_signature"] = scope_signature(scope)
+
+
+def _pmid_titles(session) -> dict[str, str]:
+    """PMID -> "Title (year)" from the session's indexed abstracts, for citation hover text."""
+    docs = getattr(getattr(session, "rag", None), "documents", None) or {}
+    out: dict[str, str] = {}
+    for pmid, doc in docs.items():
+        title = str(getattr(doc, "title", "") or "").strip()
+        if not title or title == f"PMID {pmid}":
+            continue
+        year = re.search(r"\d{4}", str(getattr(doc, "pub_date", "") or ""))
+        out[str(pmid)] = f"{title} ({year.group(0)})" if year else title
+    return out
 
 
 def _strip_message_suggestions(messages: list) -> list:
@@ -1274,6 +1292,7 @@ def callbacks(app):
                             msg_id=msg.msg_id,
                             suggestions=suggestions,
                             language=message_language,
+                            pmid_titles=_pmid_titles(session),
                         )
                     ui_messages.append(comp)
 
@@ -2052,6 +2071,9 @@ def callbacks(app):
                     entities=[],
                     edges=[_resolve_edge(e) for e in data["edges"]],
                     weight=weight,
+                    pub_date=meta.get("date") if isinstance(meta, dict) else None,
+                    citation_count=meta.get("citation_count") if isinstance(meta, dict) else None,
+                    study_category=meta.get("study_category") if isinstance(meta, dict) else None,
                 )
                 documents.append(doc)
 
@@ -2329,6 +2351,7 @@ def callbacks(app):
                     suggestions=suggestions,
                     paths=twohop_paths,
                     language=effective_language,
+                    pmid_titles=_pmid_titles(session),
                 )
                 messages = [summary_component]
             else:
@@ -2398,8 +2421,28 @@ def callbacks(app):
 
     @app.callback(
         [
-            Output("chat-use-graph-network", "value"),
-            Output("modal-chat-use-graph-network", "value"),
+            Output("chat-enable-auditor", "value", allow_duplicate=True),
+            Output("modal-chat-enable-auditor", "value", allow_duplicate=True),
+        ],
+        [
+            Input("chat-enable-auditor", "value"),
+            Input("modal-chat-enable-auditor", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def sync_enable_auditor(main_val, modal_val):
+        """Keep the sidebar and popped-out chat Critic Agent checkboxes in sync."""
+        triggered = dash.callback_context.triggered_id
+        if triggered == "chat-enable-auditor":
+            return no_update, bool(main_val)
+        if triggered == "modal-chat-enable-auditor":
+            return bool(modal_val), no_update
+        raise dash.exceptions.PreventUpdate
+
+    @app.callback(
+        [
+            Output("chat-use-graph-network", "value", allow_duplicate=True),
+            Output("modal-chat-use-graph-network", "value", allow_duplicate=True),
         ],
         [
             Input("chat-use-graph-network", "value"),
@@ -2415,6 +2458,74 @@ def callbacks(app):
         if triggered == "modal-chat-use-graph-network":
             return bool(modal_val), no_update
         raise dash.exceptions.PreventUpdate
+
+    @app.callback(
+        [
+            Output("suggested-question-store", "data", allow_duplicate=True),
+            Output("sidebar-panel-toggle", "active_tab", allow_duplicate=True),
+            Output("chat-use-graph-network", "value", allow_duplicate=True),
+            Output("modal-chat-use-graph-network", "value", allow_duplicate=True),
+        ],
+        Input("synthesize-from-view-btn", "n_clicks"),
+        [
+            State("data-input", "value"),
+            State("current-session-path", "data"),
+            State("session-language", "data"),
+        ],
+        prevent_initial_call=True,
+    )
+    def synthesize_answer_from_view(n_clicks, search_query, session_data, session_language):
+        """NetMedEx V2 closing-the-loop action: take the user's original research
+        question + currently curated subnetwork on screen and send a focused
+        synthesis request to Chat."""
+        if not n_clicks:
+            raise dash.exceptions.PreventUpdate
+
+        original_q = str(search_query or "").strip()
+        try:
+            savepath = resolve_session_savepath(session_data)
+            if savepath and os.path.exists(savepath.get("graph", "")):
+                G = load_graph_cached(savepath["graph"])
+                graph_q = str(G.graph.get("question") or "").strip()
+                if graph_q:
+                    original_q = graph_q
+        except Exception:
+            pass
+
+        lang = str(session_language or "").strip()
+        if not lang and original_q:
+            lang = infer_display_language(original_q)
+
+        if lang == "Traditional Chinese" or (not lang and re.search(r"[\u4e00-\u9fff]", original_q)):
+            if original_q:
+                prompt = (
+                    f"請根據目前畫面上策展好的子網路（所有可見節點、方向性路徑、橋接路徑與對應文獻），"
+                    f"直接且明確地回答我一開始的研究問題：「{original_q}」。"
+                    "請先給出核心結論，清楚區分多篇原始研究共識、單篇實驗研究與綜述文獻，並指出最關鍵的調控機制與最值得驗證的實驗假說。"
+                )
+            else:
+                prompt = (
+                    "請根據目前畫面上策展好的子網路（所有可見節點、方向性路徑、橋接路徑與對應文獻），"
+                    "直接歸納最核心的生物調控結論，區分多篇原始研究共識與單篇／綜述證據，並提出最值得驗證的關鍵假說。"
+                )
+        else:
+            if original_q:
+                prompt = (
+                    f"Based on the currently displayed curated subnetwork (all visible nodes, directional pathways, "
+                    f"bridges, and their supporting papers), synthesize a decisive, conclusion-first answer to my "
+                    f"original research question: \"{original_q}\". Clearly distinguish multi-study original research "
+                    "consensus from single-study or review-only evidence, highlight the top candidate regulatory "
+                    "mechanisms, and identify the highest-priority experimental validation."
+                )
+            else:
+                prompt = (
+                    "Based on the currently displayed curated subnetwork (all visible nodes, directional pathways, "
+                    "bridges, and their supporting papers), synthesize the core regulatory conclusions, distinguish "
+                    "multi-study original research consensus from single-study or review-only evidence, and propose "
+                    "the highest-priority experimental validation."
+                )
+
+        return prompt, "chat", True, True
 
     @app.callback(
         [
@@ -2473,6 +2584,13 @@ def callbacks(app):
             State("chat-visible-subnetwork", "data"),
             State("chat-use-graph-network", "value"),
             State("modal-chat-use-graph-network", "value"),
+            State("chat-enable-auditor", "value"),
+            State("modal-chat-enable-auditor", "value"),
+            State("relation-verifier-provider", "value"),
+            State("relation-verifier-api-key", "value"),
+            State("relation-verifier-model", "value"),
+            State("relation-verifier-custom-model", "value"),
+            State("relation-verifier-base-url", "value"),
         ],
         running=[
             (Output("chat-reset-scope-btn", "disabled", allow_duplicate=True), True, False),
@@ -2524,6 +2642,13 @@ def callbacks(app):
         visible_subnetwork=None,
         main_use_graph_network=True,
         modal_use_graph_network=True,
+        main_enable_auditor=False,
+        modal_enable_auditor=False,
+        relation_verifier_provider=None,
+        relation_verifier_api_key=None,
+        relation_verifier_model=None,
+        relation_verifier_custom_model=None,
+        relation_verifier_base_url=None,
     ):
         """
         Process user message and get AI response.
@@ -2703,6 +2828,48 @@ def callbacks(app):
                     modal_use_graph_network if trigger_id == "modal-chat-send-btn" else main_use_graph_network
                 )
             )
+            enable_auditor = bool(
+                modal_enable_auditor if trigger_id == "modal-chat-send-btn" else main_enable_auditor
+            )
+            auditor_llm_client = None
+            if enable_auditor:
+                try:
+                    from webapp.llm import LLMClient
+
+                    base_client = getattr(session, "llm", None)
+                    v_provider = (relation_verifier_provider or "").strip().lower()
+                    main_prov = (getattr(base_client, "provider", None) or llm_provider or "openai").strip().lower()
+                    v_model = (
+                        relation_verifier_custom_model
+                        if relation_verifier_model == "custom"
+                        else relation_verifier_model
+                    )
+                    if not v_provider or v_provider == main_prov:
+                        if v_model and base_client and v_model != getattr(base_client, "model", None):
+                            cand = LLMClient()
+                            cand.initialize_client(
+                                provider=main_prov,
+                                api_key=getattr(base_client, "api_key", None),
+                                base_url=getattr(base_client, "base_url", None),
+                                model=v_model,
+                            )
+                            if cand.is_available():
+                                auditor_llm_client = cand
+                        if auditor_llm_client is None:
+                            auditor_llm_client = base_client
+                    else:
+                        cand = LLMClient()
+                        cand.initialize_client(
+                            provider=v_provider,
+                            api_key=(relation_verifier_api_key or "").strip() or None,
+                            base_url=(relation_verifier_base_url or "").strip() or None,
+                            model=v_model or None,
+                        )
+                        auditor_llm_client = cand if cand.is_available() else base_client
+                except Exception as _ae:
+                    logger.warning(f"Auditor LLM setup fallback to main chat LLM: {_ae}")
+                    auditor_llm_client = getattr(session, "llm", None)
+
             response = session.send_message(
                 user_input,
                 session_language=effective_language,
@@ -2713,6 +2880,8 @@ def callbacks(app):
                     if (use_graph_network and isinstance(visible_subnetwork, dict))
                     else None
                 ),
+                auditor_llm=auditor_llm_client,
+                enable_audit=enable_auditor,
             )
 
             if response["success"]:
@@ -2802,6 +2971,7 @@ def callbacks(app):
                     suggestions=suggestions,
                     paths=twohop_paths,
                     language=effective_language,
+                    pmid_titles=_pmid_titles(session),
                 )
             else:
                 # Handle error case
@@ -2834,6 +3004,9 @@ def callbacks(app):
                     logger.error(f"Failed to save chat history: {_e}")
 
             logger.info(f"send_message SUCCESS for trigger: {trigger_id}")
+            # Do not auto-overwrite the user's canvas highlight when Chat replies:
+            # the reply still embeds clickable path lines and entity pills so the
+            # user can highlight any specific entity or path on demand.
             return (
                 messages,
                 [rename_suggested_question_ids(m, suffix="-modal") for m in messages]
@@ -2846,7 +3019,7 @@ def callbacks(app):
                 None,
                 False,
                 False,
-                twohop_paths,
+                no_update,
             )
 
         except Exception as e:
@@ -2871,7 +3044,7 @@ def callbacks(app):
                 None,
                 False,
                 False,
-                [],
+                no_update,
             )
         finally:
             worker_lock.release()
@@ -3542,29 +3715,11 @@ def callbacks(app):
         prevent_initial_call=True,
     )
 
-    # ── Sub-network Freeze Fix ──────────────────────────────────────────────────
-    # After a chat response, twohop-highlight-paths holds path data that causes
-    # the graph to stay dimmed/highlighted ("frozen"). Tapping any node or edge
-    # clears the paths so apply_graph_visual_filters removes the dimming effect.
-    @app.callback(
-        Output("twohop-highlight-paths", "data", allow_duplicate=True),
-        Input("cy", "tapNodeData"),
-        Input("cy", "tapEdgeData"),
-        State("twohop-highlight-paths", "data"),
-        State("isolate-subnetwork-toggle", "value"),
-        prevent_initial_call=True,
-    )
-    def clear_twohop_on_graph_tap(tap_node, tap_edge, current_paths, isolate_on=False):
-        """Clear 2-hop path highlighting when user taps any node/edge in the graph.
-
-        This allows users to 'unlock' the sub-network after a chat response has
-        applied the 2-hop path highlight without requiring a full chat clear.
-        """
-        if not current_paths or isolate_on:
-            # Isolate keeps the path as its focus until the pill or Isolate is turned off.
-            raise dash.exceptions.PreventUpdate
-        logger.debug("Graph tap detected — clearing twohop-highlight-paths")
-        return []
+    # Path focus is cleared explicitly by the user (Clear button, toggling off
+    # the active path pill, typing a new search, or Reset Graph View). Do NOT
+    # auto-clear twohop-highlight-paths on canvas taps (tapNodeData/tapEdgeData),
+    # because dimmed background nodes/edges sit under visually blank areas and
+    # tapping to inspect evidence or pan would abruptly reset the pathway view.
 
     # Path controls update twohop-highlight-paths client-side, including modal
     # copies and toggle-off. Do not add a competing server-side writer here.

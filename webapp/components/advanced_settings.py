@@ -79,23 +79,17 @@ normalization_toggle = html.Div(
 relation_verification_toggle = html.Div(
     [
         generate_param_title(
-            "Relation-Direction Verification (v1.4)",
+            "Verifier / Auditor LLM (KG Direction Check & Chat Critic Agent)",
             (
-                "Adds a second LLM pass that checks each directional semantic edge "
-                "(e.g. inhibits, upregulates, treats) against its supporting evidence quote, "
-                "to catch direction-reversal errors (e.g. mistaking passive-voice text for an "
-                "active relation) that the first extraction pass can still make.\n\n"
-                "💡 An edge that fails verification is downgraded to a neutral 'associated_with' "
-                "relation, not dropped -- the evidence likely still supports some relationship, "
-                "just not confidently in the claimed direction.\n\n"
+                "Configure a dedicated Verifier / Auditor LLM (same provider with a different "
+                "model, or a completely separate provider) used for:\n"
+                "1. KG Relation-Direction Verification during semantic graph construction.\n"
+                "2. Chat Scientific Critic Auditing (when '🛡️ Audit report' is checked in Chat) "
+                "to catch Review-as-Causal errors, formulation conflation, and In silico mix-ups.\n\n"
                 "🔎 Pick a verifier provider different from your main LLM provider when possible: "
-                "verifying a candidate edge is an easier task than the original extraction, so an "
-                "independent second model is more likely to catch an error than the same model "
-                "re-asked. Leave the provider as 'Same as main provider' to just pick a different "
-                "model with your existing key, or choose a different provider to also enter its key.\n\n"
-                "⚠️ Only edges with a directional relation type are re-checked (one extra LLM call "
-                "per article with at least one such edge), so this adds graph-build time and cost. "
-                "Symmetric relations (associated_with, etc.) are never re-checked."
+                "an independent second model is more likely to catch errors than the same model "
+                "re-asked. Leave the provider as 'Same as main provider' to pick a different "
+                "model with your existing key, or choose another provider to enter its key."
             ),
         ),
         dbc.Checklist(

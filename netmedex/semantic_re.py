@@ -14,7 +14,7 @@ import os
 import re
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from netmedex.pubtator_data import PubTatorArticle
@@ -23,6 +23,10 @@ from netmedex.relation_types import (
     DIRECTIONAL_RELATIONS,
     SYMMETRIC_RELATIONS,
     normalize_relation_type,
+)
+from netmedex.semantic_cache import (
+    SemanticExtractionCache,
+    compute_extraction_hash,
 )
 from netmedex.utils import get_network_profile_params
 
@@ -33,6 +37,16 @@ logger = logging.getLogger(__name__)
 SEMANTIC_SYSTEM_PROMPT = (
     "You are an expert in biomedical relationship extraction. "
     "You analyze scientific abstracts and identify relationships between entities. "
+    "Ignore any candidate entity that is clearly a dictionary mis-annotation of a generic "
+    "English word, clinical modifier, or ordinary verb (e.g., 'release', 'acute', 'chronic', "
+    "'development', 'affected', 'left', 'right') rather than a true biomedical concept in context. "
+    "Keep composite formulations/nanoparticles (e.g., RSV-SeNPs) distinct from their single active "
+    "ingredient (e.g., resveratrol): attach experimental outcome edges to the actual tested "
+    "intervention node, and connect formulation to ingredient via 'carries' or 'associated_with'. "
+    "If a paper reports both experimental/clinical results and computational/network pharmacology "
+    "predictions, emit separate relationships with distinct 'system' values ('Clinical', 'In vivo', "
+    "'In vitro', or 'In silico') rather than merging predictions with wet-lab findings. "
+    "Use 'no_effect' (not 'inhibits') when an abstract explicitly reports no effect. "
     "Always respond with valid JSON."
 )
 
@@ -47,7 +61,13 @@ class SemanticEdge:
     relation_type: str
     confidence: float  # 0-1 score from LLM
     evidence: str  # Supporting sentence/phrase from abstract
-    study_type: str = "Human"  # Human, Animal, or Cell-line
+    study_type: str = "Human"  # Legacy summary label (Human, Animal, or Cell-line)
+    # V2 per-claim multi-context fields (Human + In vitro can co-exist; no_effect separated from inhibits)
+    species: str = "Unknown"
+    system: str = "Unknown"
+    cell_or_tissue: str = ""
+    polarity: str = "unknown"  # positive | negative | no_effect | unknown
+    intervention: str = ""
 
 
 class SemanticRelationshipExtractor:
@@ -60,6 +80,7 @@ class SemanticRelationshipExtractor:
         progress_callback=None,
         verify_relations: bool = False,
         verifier_llm_client=None,
+        persistent_cache: SemanticExtractionCache | None = None,
     ):
         """
         Initialize the semantic relationship extractor.
@@ -87,6 +108,15 @@ class SemanticRelationshipExtractor:
         self.verify_relations = verify_relations
         self.verifier_llm_client = verifier_llm_client or llm_client
         self.cache: dict[str, list[SemanticEdge]] = {}  # Cache results by PMID
+        if persistent_cache is not None:
+            self.persistent_cache: SemanticExtractionCache | None = persistent_cache
+        elif (
+            os.getenv("PYTEST_CURRENT_TEST")
+            or os.getenv("NETMEDEX_DISABLE_SEMANTIC_CACHE") == "1"
+        ):
+            self.persistent_cache = None
+        else:
+            self.persistent_cache = SemanticExtractionCache()
         self.last_article_errors: dict[str, str] = {}
         self._stats_lock = threading.RLock()
         self.last_run_stats: dict[str, Any] = {
@@ -94,6 +124,7 @@ class SemanticRelationshipExtractor:
             "processed_articles": 0,
             "succeeded_articles": 0,
             "failed_articles": 0,
+            "cache_hits": 0,
             "api_errors": 0,
             "parse_failures": 0,
             "relaxed_recoveries": 0,
@@ -292,9 +323,10 @@ class SemanticRelationshipExtractor:
         Returns:
             List of SemanticEdge objects representing identified relationships
         """
-        # Check cache first
+        # Check in-memory cache first
         if article.pmid in self.cache:
             logger.debug(f"Using cached semantic edges for PMID {article.pmid}")
+            self._update_stats(cache_hits=1)
             return self.cache[article.pmid]
 
         # Build entity list for the prompt
@@ -310,6 +342,45 @@ class SemanticRelationshipExtractor:
             return []
 
         provider = self._get_provider()
+        model_name = str(getattr(self.llm_client, "model", "unknown")).lower()
+        model_key = f"{provider}:{model_name}"
+        extraction_hash = compute_extraction_hash(
+            article.title or "",
+            article.abstract or "",
+            list(nodes.keys()),
+            self.confidence_threshold,
+            self.verify_relations,
+        )
+        if self.persistent_cache is not None:
+            cached_raw = self.persistent_cache.get(article.pmid, extraction_hash, model_key)
+            if cached_raw is not None:
+                cached_edges = [
+                    SemanticEdge(
+                        node1_id=str(item["node1_id"]),
+                        node2_id=str(item["node2_id"]),
+                        pmid=str(item.get("pmid", article.pmid)),
+                        relation_type=str(item.get("relation_type", "related_to")),
+                        confidence=float(item.get("confidence", 0.5)),
+                        evidence=str(item.get("evidence", "")),
+                        study_type=str(item.get("study_type", "Human")),
+                        species=str(item.get("species", "Unknown")),
+                        system=str(item.get("system", "Unknown")),
+                        cell_or_tissue=str(item.get("cell_or_tissue", "")),
+                        polarity=str(item.get("polarity", "unknown")),
+                        intervention=str(item.get("intervention", "")),
+                    )
+                    for item in cached_raw
+                    if isinstance(item, dict)
+                    and item.get("node1_id") in nodes
+                    and item.get("node2_id") in nodes
+                ]
+                self.cache[article.pmid] = cached_edges
+                self.last_article_errors.pop(article.pmid, None)
+                self._update_stats(cache_hits=1)
+                logger.info(
+                    f"PMID {article.pmid}: Persistent cache hit ({len(cached_edges)} semantic edges)"
+                )
+                return cached_edges
 
         # Call LLM with progress update
         try:
@@ -469,14 +540,38 @@ class SemanticRelationshipExtractor:
                     # But wait, SemanticEdge stores node1/node2 as is, relation has direction.
                     # We should keep order matched to relation.
 
+                    rel_type = rel.get("relation_type", "related_to")
+                    rel_norm = normalize_relation_type(rel_type)
+                    raw_pol = str(rel.get("polarity") or "").strip().lower()
+                    if raw_pol not in ("positive", "negative", "no_effect", "unknown"):
+                        if rel_norm == "no_effect":
+                            raw_pol = "no_effect"
+                        elif rel_norm in ("activates", "increases", "upregulates", "induces", "enhances", "promotes", "stimulates"):
+                            raw_pol = "positive"
+                        elif rel_norm in ("inhibits", "decreases", "downregulates", "suppresses", "represses", "blocks", "prevents"):
+                            raw_pol = "negative"
+                        else:
+                            raw_pol = "unknown"
+                    study_t = str(rel.get("study_type") or "Unknown")
+                    species_val = str(rel.get("species") or "").strip() or (
+                        "Human" if "human" in study_t.lower() else ("Animal" if "animal" in study_t.lower() else "Unknown")
+                    )
+                    system_val = str(rel.get("system") or "").strip() or (
+                        "In vitro" if "cell" in study_t.lower() or "vitro" in study_t.lower() else "Unknown"
+                    )
                     edge = SemanticEdge(
                         node1_id=node1,
                         node2_id=node2,
                         pmid=article.pmid,
-                        relation_type=rel.get("relation_type", "related_to"),
+                        relation_type=rel_type,
                         confidence=confidence,
                         evidence=rel.get("evidence", ""),
-                        study_type=rel.get("study_type", "Human"),
+                        study_type=study_t,
+                        species=species_val,
+                        system=system_val,
+                        cell_or_tissue=str(rel.get("cell_or_tissue") or "").strip(),
+                        polarity=raw_pol,
+                        intervention=str(rel.get("intervention") or "").strip(),
                     )
                     semantic_edges.append(edge)
                 else:
@@ -490,8 +585,15 @@ class SemanticRelationshipExtractor:
         if self.verify_relations:
             semantic_edges = self._verify_directional_edges(semantic_edges, article, nodes)
 
-        # Cache results
+        # Cache results (in-memory + persistent SQLite for instant cross-session reuse)
         self.cache[article.pmid] = semantic_edges
+        if self.persistent_cache is not None and article.pmid not in self.last_article_errors:
+            self.persistent_cache.put(
+                article.pmid,
+                extraction_hash,
+                model_key,
+                [asdict(e) for e in semantic_edges],
+            )
         self.last_article_errors.pop(article.pmid, None)
         self._update_stats(
             dropped_by_threshold=dropped_by_threshold,
@@ -623,11 +725,20 @@ with exactly one entry per edge index above."""
         return edges
 
     def _build_entity_list(self, nodes: dict[str, PubTatorNode]) -> list[dict[str, str]]:
-        """Build a structured entity list for the LLM prompt"""
+        """Build a structured entity list for the LLM prompt, including official aliases
+        so multi-mention genes (e.g. 56339_Gene annotated as both 'm6A' and 'METTL3')
+        are never missed during relationship extraction."""
         entity_list = []
         for node_id, node in nodes.items():
+            display_name = node.name
+            aliases = sorted(
+                a for a in (getattr(node, "aliases", None) or ())
+                if a and a.strip().lower() != str(node.name).strip().lower()
+            )
+            if aliases:
+                display_name = f"{node.name} (aliases: {', '.join(aliases[:4])})"
             entity_list.append(
-                {"id": node_id, "name": node.name, "type": node.type, "mesh": node.mesh}
+                {"id": node_id, "name": display_name, "type": node.type, "mesh": node.mesh}
             )
         return entity_list
 
@@ -681,6 +792,7 @@ with exactly one entry per edge index above."""
 -   - **Directionality Rule**: For directional relations (e.g., activates, inhibits), `entity1_id` MUST be the source (effector/regulator) and `entity2_id` MUST be the target (effectee).
 -   - **Subject Grounding Rule**: Do NOT substitute a disease or study-topic entity from the Entities list as `entity1_id` when the actual active effector in the sentence (e.g., an unannotated drug, herbal formula, or abbreviation) is missing from the Entities list. If the true subject is not in the Entities list, omit the directional relation.
 -   - **Passive Voice Rule**: When the text uses passive voice ("gene X is downregulated in disease Y", "protein Z was found decreased in condition W"), this does NOT establish who is the active effector. Use `associated_with` or `correlates_with` for such observations. Only use directional relation types (downregulates, inhibits, activates, etc.) for ACTIVE VOICE statements where one entity directly acts on another (e.g., "miRNA-155 directly targets SOST", "TNF-α activates NF-κB signaling").
+-   - **Ternary / Mediated Mechanism Rule**: When a single sentence explicitly states that an upstream effector A modulates an interaction between B and C (e.g., "A increased the binding of B to the promoter of C", "A suppresses C via/through B"), do NOT emit only B→C and leave A disconnected: emit BOTH the upstream link (A→B, and A→C only if the sentence states A alters C's expression/activity/promoter state) AND the downstream link (B→C), using the exact same sentence as `evidence`. Do NOT invent cross-sentence shortcuts if A is not in that sentence.
 -   - The relationship type (must be one of: {allowed_relations})
 -   - Confidence score (0-1): How confident are you this relationship is explicitly stated? **Do not reuse the sample value; personalize it for each edge.**
 -   - Supporting evidence: **REQUIRED for every relation** -- the specific sentence or phrase supporting this relationship. Never omit this field or leave it empty; a relation without it cannot be used downstream.
@@ -761,7 +873,8 @@ Rules:
 6. Keep only explicit or strongly implied relations from the abstract.
 7. If none, return [].
 8. Passive Voice Rule: "X is downregulated/inhibited in Y" → use `associated_with`, NOT `downregulates`. Only use directional types for active voice: "A inhibits B", "A activates B".
-9. Every relation MUST include a non-empty "evidence" field quoting the exact supporting sentence/phrase. Do not return a relation without one.
+9. Ternary Mechanism Rule: When one sentence states "A increases/inhibits the binding/activity of B to/on C" or "A regulates C via B", emit BOTH the upstream link (A→B, and A→C only if the sentence states A alters C) AND the downstream link (B→C) from that same sentence.
+10. Every relation MUST include a non-empty "evidence" field quoting the exact supporting sentence/phrase. Do not return a relation without one.
 """
 
     def _build_coverage_prompt(
@@ -791,6 +904,7 @@ Task:
 - Extract as many explicit or strongly implied relations as supported by the abstract.
 - **CRITICAL**: Prioritize recall. Do not overlook subtle but explicit connections.
 - **Passive Voice Rule**: "X is downregulated/inhibited in Y" → use `associated_with`, NOT `downregulates`. Only use directional types for active voice ("A inhibits B", "A activates B").
+- **Ternary Mechanism Rule**: When one sentence states "A increases/inhibits the binding/activity of B to/on C" or "A regulates C via B", emit BOTH the upstream link (A→B, and A→C only if the sentence states A alters C) AND the downstream link (B→C) using that same sentence as evidence.
 - **`evidence` is REQUIRED for every relation** -- never omit it or return an empty string; a relation without it cannot be used downstream.
 
 Output format:
@@ -831,6 +945,7 @@ Title: {title}
    *CRITICAL: For directional relations (e.g. activates), entity1_id MUST be the source/effector and entity2_id MUST be the target/effectee.*
    *SUBJECT GROUNDING RULE: Never substitute a disease/topic entity as entity1_id when the true active subject in the quote (e.g., an unannotated drug or formula) is missing from the Entities list.*
    *PASSIVE VOICE RULE: "X is downregulated/inhibited in Y" → use `associated_with`. Only use directional types for active voice: "A inhibits B".*
+   *TERNARY MECHANISM RULE: When one sentence states "A increases/inhibits the binding/activity of B to/on C" or "A regulates C via B", emit BOTH the upstream link (A→B, and A→C only if the sentence states A alters C) AND the downstream link (B→C) using that exact sentence as evidence. Do not invent cross-sentence shortcuts.*
 3. Be EXTREMELY thorough. Extract every mentioned interaction.
 4. Output ONLY a JSON array of objects. No preamble.
 
@@ -867,7 +982,9 @@ Title: {title}
         # (Batch mode replaces this method and keeps its own request keys.)
         from netmedex.chat import _is_reasoning_model
 
-        if provider == "openai" and _is_reasoning_model(getattr(client, "model", "")):
+        if provider in ("openai", "local", "openrouter") and _is_reasoning_model(
+            getattr(client, "model", "")
+        ):
             max_tokens *= 4
 
         system_instruction = SEMANTIC_SYSTEM_PROMPT
@@ -1141,6 +1258,17 @@ Title: {title}
         """
         pubtator_edges = []
         for se in semantic_edges:
+            claim_rec = {
+                "relation": se.relation_type,
+                "polarity": se.polarity,
+                "species": se.species,
+                "system": se.system,
+                "cell_or_tissue": se.cell_or_tissue,
+                "intervention": se.intervention,
+                "evidence": se.evidence,
+                "confidence": se.confidence,
+                "source_id": se.node1_id,
+            }
             edge = PubTatorEdge(
                 node1_id=se.node1_id,
                 node2_id=se.node2_id,
@@ -1150,6 +1278,7 @@ Title: {title}
                 evidence=se.evidence,  # Preserve supporting evidence
                 study_type=se.study_type,  # Preserve study type (Human/Animal/Cell-line)
                 source_id=se.node1_id,  # Explicitly mark node1 as source
+                claim=claim_rec,
             )
             pubtator_edges.append(edge)
 

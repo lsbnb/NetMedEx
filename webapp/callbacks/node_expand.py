@@ -86,6 +86,7 @@ def callbacks(app):
         Output("cy", "elements", allow_duplicate=True),
         Output("expand-node-status", "children"),
         Output("expand-node-history", "data"),
+        Output("twohop-highlight-paths", "data", allow_duplicate=True),
         Input("expand-node-btn", "n_clicks"),
         Input("expand-node-undo-btn", "n_clicks"),
         # Same undo from the Connect or Edge Bridge panel: Node Info (and its Undo)
@@ -101,17 +102,19 @@ def callbacks(app):
         State("expand-node-types", "value"),
         State("expand-node-multi-pmid", "value"),
         State("expand-node-history", "data"),
+        State("twohop-highlight-paths", "data"),
         prevent_initial_call=True,
     )
     def expand_node(_expand, _undo, _connect_undo, _edge_undo, _canvas_undo, tap_node, elements, session_data, count, node_types,
-                    multi_pmid, history):
+                    multi_pmid, history, existing_highlights):
         elements = elements or []
         history = history or []
+        existing = list(existing_highlights) if isinstance(existing_highlights, list) else []
         trigger = callback_context.triggered[0]["prop_id"].split(".")[0]
 
         if trigger in ("expand-node-undo-btn", "connect-undo-btn", "edge-bridge-undo-btn", "canvas-undo-btn"):
             if not history:
-                return no_update, "Nothing to undo.", no_update
+                return no_update, "Nothing to undo.", no_update, no_update
             last = history[-1]
             drop_nodes = set(last["nodes"])
             drop_edges = set(last["edges"])
@@ -119,19 +122,25 @@ def callbacks(app):
                 el for el in elements
                 if el.get("data", {}).get("id") not in drop_nodes | drop_edges
             ]
-            return kept, f"Removed {len(drop_nodes)} nodes added from {last['label']}.", history[:-1]
+            next_highlights = no_update
+            if existing:
+                next_highlights = [
+                    p for p in existing
+                    if not (isinstance(p, dict) and any(str(x) in drop_nodes for x in (p.get("path") or [])))
+                ]
+            return kept, f"Removed {len(drop_nodes)} nodes added from {last['label']}.", history[:-1], next_highlights
 
         if not tap_node or not tap_node.get("data"):
-            return no_update, "Select a node first.", no_update
+            return no_update, "Select a node first.", no_update, no_update
         center = tap_node["data"].get("raw_node_id")
         label = tap_node["data"].get("label", center)
         try:
             graph_path = resolve_session_savepath(session_data)["graph"]
             G = load_graph_cached(graph_path)
         except (SessionPathError, OSError) as e:
-            return no_update, f"Graph unavailable: {e}", no_update
+            return no_update, f"Graph unavailable: {e}", no_update, no_update
         if center not in G:
-            return no_update, f"{label} is not in the full graph.", no_update
+            return no_update, f"{label} is not in the full graph.", no_update, no_update
 
         shown_ids = {
             el["data"]["raw_node_id"]: el["data"]["id"]
@@ -144,7 +153,7 @@ def callbacks(app):
         if not new_nodes:
             hidden = sum(1 for nb in G.neighbors(center) if nb not in shown_ids)
             hint = " Try unticking the ≥2-paper filter or clearing the type filter." if hidden else ""
-            return no_update, f"No more neighbors to add for {label}.{hint}", no_update
+            return no_update, f"No more neighbors to add for {label}.{hint}", no_update, no_update
 
         pos = tap_node.get("position") or {}
         new_elements = build_expansion_elements(
@@ -155,9 +164,29 @@ def callbacks(app):
         history = (history + [{"label": label, "nodes": added_nodes, "edges": added_edges}])[
             -MAX_EXPAND_HISTORY:
         ]
+        # If a pathway spotlight is active, add the newly expanded edges into
+        # twohop-highlight-paths (violet overlay) so they appear immediately
+        # inside the curated subnetwork instead of being dimmed to 6%.
+        next_highlights = no_update
+        if existing and added_nodes:
+            center_cy_id = str(tap_node["data"].get("id") or shown_ids.get(center) or "")
+            inherit_keep = all(isinstance(p, dict) and p.get("keep_context") for p in existing)
+            merged = list(existing)
+            for el in new_elements:
+                d = el.get("data", {})
+                if "source" in d and "target" in d:
+                    merged.append({
+                        "path": [str(d["source"]), str(d["target"])],
+                        "names": [str(d.get("source_name") or d["source"]), str(d.get("target_name") or d["target"])],
+                        "edge_ids": [str(d["id"])] if d.get("id") else [],
+                        "is_bridge_addition": True,
+                        "source": "edge_bridge",
+                        "keep_context": inherit_keep,
+                    })
+            next_highlights = merged
         remaining = len(ranked) - len(new_nodes)
         status = (
             f"Added {len(new_nodes)} neighbors of {label} "
             f"({len(added_edges)} edges); {remaining} more available."
         )
-        return elements + new_elements, status, history
+        return elements + new_elements, status, history, next_highlights

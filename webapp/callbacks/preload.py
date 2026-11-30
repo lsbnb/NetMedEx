@@ -75,11 +75,9 @@ def callbacks(app):
         G = load_graph_cached(target)  # also warms the cache for rebuilds/expansion
         warm_core_paths(target)  # ~1 min in the background; connecting is instant after
         token, _ = _session_for_preload(session_data, target)
-        pmid_citation_dict = {
-            pmid: meta.get("citation_count")
-            for pmid, meta in G.graph.get("pmid_metadata", {}).items()
-            if isinstance(meta, dict)
-        }
+        from webapp.callbacks.graph_update import build_pmid_citation_dict
+
+        pmid_citation_dict = build_pmid_citation_dict(G)
         stats = {
             "articles": len(G.graph.get("pmid_title", {})),
             "nodes": G.number_of_nodes(),

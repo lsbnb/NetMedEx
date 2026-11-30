@@ -65,7 +65,18 @@ class BatchRun:
     # --- request bodies ---------------------------------------------------------
 
     def _body(self, system: str, prompt: str, max_tokens: int, response_format) -> dict:
-        """Same parameters as LLMClient.chat_completion_text sends for OpenAI."""
+        """Same parameters as the live path sends for OpenAI.
+
+        SemanticRelationshipExtractor._call_llm multiplies max_tokens by 4 for GPT-5 /
+        o-series models, whose reasoning tokens share the output limit; this replaces
+        that method, so it must do the same. Without it, 59% of first-pass and 90% of
+        retry answers from gpt-5.6-luna came back empty (cut off while reasoning) in a
+        2026-11 evaluation build. The request key (replay) is computed from the
+        extractor's own max_tokens and does not change."""
+        from netmedex.chat import _is_reasoning_model
+
+        if _is_reasoning_model(self.model):
+            max_tokens *= 4
         body = {"model": self.model,
                 "messages": [{"role": "system", "content": system},
                              {"role": "user", "content": prompt}],

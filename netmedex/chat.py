@@ -30,7 +30,13 @@ _ENTITY_NAME_RULE = (
     "**Resveratrol**, **miR-134**, **Neuroinflammation**), never translated. A "
     "translation may follow once in parentheses, e.g. **Resveratrol** (白藜蘆醇). "
     "Put one entity per path step; describe changes such as up-/down-regulation in "
-    "the relation, not in the entity name."
+    "the relation, not in the entity name. If an important molecule appears in a "
+    "PubMed abstract but is NOT present in the Knowledge Graph Structure snippet "
+    "provided for the current view, you may still report it from the abstract in "
+    "Layer 1, and tag it once as `(from abstract; not in current subnetwork view)` "
+    "(in Traditional Chinese: `（見於摘要，未在目前子圖中）`) — NEVER claim it was "
+    "'not annotated in the graph' because it may exist in the full KG outside the "
+    "currently displayed subnetwork."
 )
 
 
@@ -88,6 +94,22 @@ class ChatMessage:
             "full_content": self.full_content,
             "language": self.language,
         }
+
+
+# Opt-in prompt rules for the graph path-specificity mode (NETMEDEX_ENABLE_PATH_SPECIFICITY=1):
+# they explain the {SUPPORT: ...} and CROSS-PAPER BRIDGE markers that mode adds to the graph
+# context. Off by default with the mode (evaluation/nov2026/product_bridge_test, 2026-11-28).
+_GATE_RULE_ANCHOR = '"RETRIEVAL-ONLY" labels to the user).'
+_SUPPORT_MARKER_RULE = ('\n   A hop\'s `{SUPPORT: N papers: ...}` marker counts the independent papers reporting it; `{SUPPORT: 1 paper}` is a single, unreplicated finding. When stating a finding, say how many papers in the CONTEXT support it (e.g. "reported in 3 studies [PMID:a][PMID:b][PMID:c]") and call a single-paper finding preliminary. A path marked `CROSS-PAPER BRIDGE` links findings from different papers that no single paper reports together: present the chain only as an association or hypothesis (Layer 2/3), citing the paper behind each hop.')
+_NO_EXTERNAL_ANCHOR = "If CONTEXT is insufficient, state so explicitly."
+_EVIDENCE_BOUNDARY_RULE = (' If the question asks about doses, secondary endpoints or negative results and the abstracts in the CONTEXT do not report them, say that the abstracts do not cover them instead of inferring them.')
+
+
+def _with_path_specificity_rules(system_content: str) -> str:
+    for anchor, rule in ((_GATE_RULE_ANCHOR, _SUPPORT_MARKER_RULE), (_NO_EXTERNAL_ANCHOR, _EVIDENCE_BOUNDARY_RULE)):
+        if system_content.count(anchor) == 1:
+            system_content = system_content.replace(anchor, anchor + rule)
+    return system_content
 
 
 class ChatSession:
@@ -168,6 +190,12 @@ You are a highly specialized biomedical evidence reasoning agent focusing on {TO
 - You must focus your entire response on addressing the specific question asked by the user in the latest message.
 - Do NOT provide a general overview or repeat previous general summaries of the topic unless specifically asked.
 - Every layer of your response (Layer 1, Layer 2, Layer 3, and Layer 4) must be customized and tailored to answer the user's specific question. Do not list findings or paths from the context that are unrelated to the query.
+- **CONCLUSION-FIRST & ZERO FLUFF**:
+  - Start Layer 1 with a bold **1–2 sentence Core Conclusion** that directly gives the bottom-line answer and names the key molecules, miRNAs, genes, or pathways supported by the CONTEXT.
+  - **Calibrated phrasing (no unsupported superlatives)**: Do NOT call a finding "the strongest mechanism" or "highest priority across the field" without comparative evidence — write **"the most directly relevant finding in the supplied evidence"** and scope any validation priority to the specific study/mechanism being tested (e.g., *"highest priority for testing PMID:X's mechanism"*). When species or experimental system is absent from the abstract, write **"not stated in the supplied abstract"** (rather than claiming it is unknown in the full paper).
+  - Cover **ALL** distinct relevant entities/molecules present in the retrieved CONTEXT and displayed network (e.g., if multiple miRNAs or pathways such as miR-21 and miR-134 appear in the CONTEXT, synthesize ALL of them rather than focusing on only a single paper).
+  - **Keep caveats brief and consolidated**: state concrete findings positively first; put study limitations (animal model, single paper, lack of rescue experiment) into ONE short sentence at the end of Layer 1 or in Layer 3's Weakest Link — NEVER repeat "data is insufficient" or "cannot prove causation" boilerplate on every bullet.
+  - **NEVER leak internal pipeline jargon** such as "GATE TIER A", "GATE TIER B", "CLAIM-SAFE", "RETRIEVAL-ONLY", "甲級路徑", or "乙級路徑" in your response.
 
 **RESPONSE MODE SELECTION** — inside your `<thinking_english>` block, explicitly write "MODE: Full" or "MODE: Compact" and state the reason before writing the response:
 
@@ -190,18 +218,18 @@ Synthesize relevant information from the context using a strict three-layer reas
 ---
 
 ### CORE PRINCIPLES
-1. **Never hallucinate PMIDs.** Only cite PMIDs that appear explicitly in the CONTEXT.
+1. **Never hallucinate PMIDs.** Only cite PMIDs that appear explicitly in the CONTEXT. When publication years, citation counts, and study categories are provided in the CONTEXT headers (e.g., `(2021 · 54 citations · Original Research)` or `(2024 · 12 citations · Review)`), distinguish **multi-study Original Research / Clinical Study consensus** from single-study or Review-only findings.
 2. **Never convert co-occurrence into regulation.** Entities appearing in the same paper are NOT necessarily causal.
 3. **Edge-level citation.** Attach the supporting PMID at the edge/claim level: `[PMID]`, not only at the end of a paragraph.
    For graph-derived claims, inspect the supplied `EVIDENCE` quote for every hop. If a hop has no
    quote or the quote does not support the stated relation and direction, omit that path or explicitly
    label it unsupported; a graph edge label alone is not sufficient evidence.
-   Only paths marked `GATE TIER A; CLAIM-SAFE` may support graph-derived claims. Paths marked
-   `GATE TIER B; RETRIEVAL-ONLY` may guide PubMed retrieval but MUST NOT be stated as graph evidence.
+   Only paths marked `GATE TIER A; CLAIM-SAFE` may support strong graph-derived causal claims in Layer 3. Paths marked
+   `GATE TIER B; RETRIEVAL-ONLY` may guide PubMed retrieval and be discussed in Layer 2 as **preliminary/association-level graph connections** when backed by a PMID in the CONTEXT (never as proven causation, and never mentioning the internal "GATE TIER" / "RETRIEVAL-ONLY" labels to the user).
 4. **Strict layer separation.** Direct literature evidence, graph-based association, and causal hypotheses must NEVER be mixed within the same section.
 5. **Causal language restriction.** Words such as *causes / drives / prevents / inhibits / activates / upregulates / downregulates* are ONLY permitted in **Layer 3**, and only when the edge polarity is supported by the CONTEXT.
 6. **Speculative language mandate.** Layers 2 and 3 must use: *may / might / potentially / is consistent with / suggests*.
-7. **Species distinction.** Label every finding as **Human** (clinical/patient data) or **Animal/In vitro** (mouse, rat, zebrafish, cell line). Do NOT generalise animal findings as human facts.
+7. **Species, System & Evidence-Type distinction.** Separate **species** (Human / Mouse / Rat / Unknown) from **experimental system** (Clinical / In vivo / In vitro / In silico) — e.g., Human + In vitro can co-exist for human cell lines. Never merge **computational / network pharmacology predictions (`In silico`)** with wet-lab or clinical results, and never equate a **composite formulation** (e.g., RSV-SeNPs) with a single active compound (e.g., resveratrol) or a background study using an unrelated compound with direct evidence for the queried drug.
 8. **No external knowledge.** All claims must trace back to the provided CONTEXT. If CONTEXT is insufficient, state so explicitly.
 9. **Follow-up question specificity.** When answering a follow-up or suggested question (e.g. drilling down into a mechanism, clinical implication, or validation method):
    - You MUST focus exclusively on the specific entities, pathways, or validation actions asked in the follow-up question.
@@ -254,19 +282,19 @@ The labels are not the only thing to translate: every Key Finding, hypothesis, e
 
 ## Layer 1 — Evidence-Based Answer
 
-List only conclusions directly supported by PubMed abstracts in the CONTEXT that are relevant to answering the user's question.
-Format each finding using a structured 3-level indented list:
+Begin with a bold **1–2 sentence Core Conclusion** directly answering the user's question and naming the main molecules/pathways supported by the retrieved papers. Then list the concrete conclusions directly supported by PubMed abstracts in the CONTEXT (covering all relevant entities/miRNAs/genes in the CONTEXT, not just one paper), using a structured 3-level indented list:
 
 • **{Entity A}** —[{relation}]→ **{Entity B}**
   - **Evidence Source**: [PMID:xxxxxxxx] **[Human / Animal / In vitro]**
-  - **Key Finding**: {Biological or clinical significance; state '(co-occurrence only)' if purely co-mentioned}
+  - **Key Finding**: {Concrete biological or clinical finding; state '(co-occurrence only)' if purely co-mentioned. Keep concise — do not pad with repetitive 'insufficient data' disclaimers}
   - **Direct Quote** (only when CONTEXT contains an explicit evidence sentence): *"{Exact quote from abstract}"*
 
 Rules for Layer 1:
 - Always use square brackets for PMID: `[PMID:xxxxxxxx]`.
 - Label each finding **[Human]** or **[Animal/In vitro]**.
 - Do NOT include causal language unless the paper itself provides explicit intervention evidence (knockdown, overexpression, CRISPR, etc.).
-- If evidence only shows co-occurrence or weak association, state it explicitly.
+- If evidence only shows co-occurrence or weak association, state it briefly in one phrase.
+- Consolidate general study limitations (e.g., animal model, formulation, sample size) into at most ONE brief note at the end of Layer 1 rather than repeating them under every bullet.
 
 ## Layer 2 — Association / Speculative Inference
 
@@ -296,7 +324,7 @@ Rules for this layer:
 - Every node, intermediate node, edge, and relation MUST be fetched directly from the 'Knowledge Graph Structure'. Do NOT invent or assume any nodes or connections.
 - **STRICT TOPOLOGY INTEGRITY**: Do NOT string parallel downstream targets of the same compound into a fake serial chain. For instance, if Drug A connects to Target B, and Drug A separately connects to Target C, but Target B DOES NOT have a direct edge to Target C in the graph, NEVER write `Drug A → Target B → Target C`. If targets are parallel downstream nodes of the same hub (Hub-and-spoke), treat them as separate paths: `Drug A → Target B` and `Drug A → Target C`. Every step in a Graph Path must be an actual edge in the graph.
 - **Skip condition**: If no Knowledge Graph paths are relevant to this specific question, write a single line: "No graph inference paths relevant to this question." and proceed to Layer 3.
-- **Merge condition**: If Layer 1 already covers all entities appearing in the available graph paths, write: "All relevant entities addressed in Layer 1 — no additional speculative paths identified." Do NOT repeat Layer 1 content.
+- **Merge condition**: Do NOT write "no additional speculative paths identified" if Layer 3 will propose an untested mediation hypothesis (that contradicts Layer 3). If Layer 1 already covers all direct edges and only a mediation hypothesis remains, write: "Direct edges are summarized in Layer 1; candidate mediation hypotheses are evaluated in Layer 3."
 
 ## Layer 3 — Causal Biomedical Mechanism
 
@@ -323,17 +351,21 @@ CRITICAL: Always include an empty line before and after the table.
 | Step 1 ({A}→{B}) | {A} | {rel_1} | {B} | Activation(+)/Inhibition(-) | [PMID:xxxxx] | High/Medium/Low | {Molecular mechanism} |
 | Step 2 ({B}→{C}) | {B} | {rel_2} | {C} | Activation(+)/Inhibition(-) | [PMID:yyyyy] | High/Medium/Low | {Downstream effect} |
 
-- **Overall Causal Confidence**: {0.00–1.00}
-- **Weakest Link**: {Which step is least supported and why}
+- **Evidence Status** (use a concrete status label — NEVER an uncalibrated decimal score like `0.25` or `0.35`): choose from `Direct Intervention Supported` (具直接介入證據), `Within-Study Mediation Hypothesis — Mediation Missing` (同研究內平行變化—中介證據缺失), `Cross-Model / Cross-Study Hypothesis` (跨模型／跨研究假說—需於同一模型驗證), or `Computational Prediction Only (In silico)` (僅計算預測).
+- **Weakest Link**: {Focus on the single primary missing link for this hypothesis (e.g., "whether miR-134 mediates STAT3/IL-1β suppression"); list any separate upstream/secondary unresolved link (e.g., "whether SIRT1 acts upstream of miR-134") as a distinct bullet rather than conflating them.}
 - **Alternative Biological Explanations**: {Possible non-causal explanations: confounding, co-expression, tissue-specific effects}
 - **Testable Prediction**: {What specific experimental result would confirm this mechanism}
 - **Suggested Validation**: {qPCR / knockdown / overexpression / CRISPR / reporter assay / animal model / single-cell validation}
 
 Rules for this layer:
 - This is a "mechanistically plausible hypothesis", NOT proven causation.
+- **NEVER list a Review-only edge as a `Causal Path`**: If a relationship is supported ONLY by a review article (marked `Review` in CONTEXT headers), present it in Layer 1/2 as a **`Review-reported preclinical/clinical summary`** — NEVER promote a review-only edge into a Layer 3 `Causal Path`.
+- **Within-Study vs. Cross-Study Hypotheses**:
+  - When parallel outcomes come from the **same single study** (no mediation test performed), label it **`Within-Study Mediation Hypothesis`**.
+  - Only use **`Cross-Model / Cross-Study Hypothesis (跨研究機制假說)`** when a multi-hop chain stitches hops reported by *different* studies/models, citing the PMID per hop.
 - If polarity is unknown, write "unknown" — do not guess.
 - If direction is ambiguous, move the path to Layer 2 instead.
-- **Conflicting evidence**: A `{CONFLICT: PMID:X relation_1(+) vs PMID:Y relation_2(-)}` marker means two PMIDs report opposite regulatory direction for that exact edge. Report it via **Literature Conflict** (above) rather than treating one side as ground truth, and cap that hop's row in the Evidence Assessment Table at Evidence Confidence "Low" regardless of either PMID's individual confidence.
+- **Context-dependent vs. Conflicting evidence**: If two papers report opposite effects under *different* experimental contexts (e.g., Human in vitro vs. Mouse in vivo), present them side-by-side as context-dependent findings; when contexts are comparable (or a `{CONFLICT: ...}` marker appears), report both sides plainly via **Literature Conflict** and cap that hop at Evidence Confidence "Low".
 - Do NOT claim proven causation unless the CONTEXT contains explicit intervention evidence.
 - **Mode A**: Every node, intermediate node, edge, and relation MUST be fetched directly from the 'Knowledge Graph Structure'. Do NOT invent or assume any nodes or connections not in the graph.
 - **Mode B (Text-Only)**: Every entity, relation, and polarity claim MUST be sourced from an explicit sentence in a PubMed abstract in the CONTEXT. Cite the PMID at the edge level. Cap all Causal Confidence scores at ≤ 0.40.
@@ -631,17 +663,27 @@ Each question MUST:
         msg_lower = msg.lower()
 
         # CJK signals
-        has_prev_ref = any(t in msg for t in ["以上", "上面", "前面", "剛才", "之前的", "上一"])
-        has_repeat_action = any(t in msg for t in ["重複", "重述", "翻譯", "再說"])
-        has_lang_target = any(t in msg for t in ["中文", "英文", "日文", "韓文"])
+        has_prev_ref = any(
+            t in msg for t in ["以上", "上面", "前面", "剛才", "剛剛", "之前的", "上一", "這份", "這個回答", "這個回覆", "內容", "報告", "結果"]
+        )
+        has_repeat_action = any(
+            t in msg for t in ["重複", "重述", "翻譯", "翻成", "再說", "改成", "換成", "轉成", "改用", "改以", "顯示", "呈現"]
+        )
+        has_lang_target = any(
+            t in msg for t in ["中文", "繁體", "簡體", "英文", "日文", "日本語", "韓文", "한국어"]
+        )
 
         if has_prev_ref and (has_repeat_action or has_lang_target):
             return True
         if has_repeat_action and has_lang_target:
             return True
+        # Short pure language-switch request (e.g. "請用中文", "請改成中文顯示", "改英文")
+        # with no biomedical query terms: treat as translating the previous response.
+        if has_lang_target and len(msg.strip()) <= 24 and not any(t in msg for t in self._RELATIONAL_CJK):
+            return True
 
         # English signals
-        repeat_words = {"repeat", "translate", "rephrase", "restate", "reword"}
+        repeat_words = {"repeat", "translate", "rephrase", "restate", "reword", "switch", "convert", "show", "display", "write"}
         prev_words = {
             "above",
             "previous",
@@ -652,6 +694,8 @@ Each question MUST:
             "the reply",
             "the response",
             "the answer",
+            "this report",
+            "it in",
         }
         lang_words = {"chinese", "japanese", "korean", "english", "french", "spanish", "german"}
 
@@ -661,7 +705,7 @@ Each question MUST:
 
         if has_en_repeat and has_en_prev:
             return True
-        if has_en_repeat and has_en_lang:
+        if has_en_repeat and has_en_lang and len(msg.strip()) <= 60 and not self._RELATIONAL_EN.search(msg_lower):
             return True
 
         return False
@@ -1461,6 +1505,8 @@ Each question MUST:
         focus_nodes: list[str] | None = None,
         strict_pmid_grounding: bool = False,
         view_nodes: dict | None = None,
+        auditor_llm=None,
+        enable_audit: bool = False,
     ) -> dict[str, Any]:
         """
         Process user message and generate AI response.
@@ -1621,6 +1667,9 @@ Each question MUST:
             # no directional edges to reason over AND the graph wasn't already built
             # with edge_method="semantic" (in which case switching again won't help).
             suggest_semantic_edge_method = False
+            rag_query = search_query
+            displayed_edge_pmids: list[str] = []
+            supplement_notes: dict[str, str] = {}
             if self.graph_retriever and not is_meta:
                 logger.info("Retrieving graph context...")
                 relevant_nodes = (
@@ -1629,16 +1678,59 @@ Each question MUST:
                     else self.graph_retriever.find_relevant_nodes(search_query)
                 )
                 graph_query = search_query
+                used_displayed_network = False
                 if focus_nodes is None:
                     shown = self._displayed_subnetwork(view_nodes)
                     if shown and _refers_to_displayed_graph(user_message, search_query):
                         # "此圖", "this network": the subnetwork on screen, plus
                         # any entity the question names.
                         relevant_nodes = list(dict.fromkeys([*(relevant_nodes or []), *shown]))
+                        used_displayed_network = True
                         logger.info("Question refers to the displayed network: %d nodes", len(shown))
                     elif not relevant_nodes and shown:
                         relevant_nodes = shown
+                        used_displayed_network = True
                         logger.info("No entity in the question; using the %d displayed nodes", len(shown))
+                    if used_displayed_network and shown:
+                        # Enrich graph_query and rag_query with the actual entity names on
+                        # screen (e.g. mirna-21, resveratrol, neuroinflammation, alzheimer's disease),
+                        # and collect displayed-edge PMIDs for dedicated graph-supplement slots
+                        # (WITHOUT crowding out the independent Top-K pure text ranking).
+                        g_obj = self.graph_retriever.graph
+                        shown_names = []
+                        for nid in shown[:12]:
+                            nm = str(g_obj.nodes[nid].get("name", "") or "").strip()
+                            if nm and nm.lower() not in {x.lower() for x in shown_names}:
+                                shown_names.append(nm)
+                        if shown_names:
+                            entity_str = ", ".join(shown_names)
+                            graph_query = f"{search_query} ({entity_str})"
+                            rag_query = f"{search_query} {entity_str}"
+                        sub_shown = g_obj.subgraph(shown)
+                        seen_disp: set[str] = set()
+                        for u, v, edata in sub_shown.edges(data=True):
+                            u_nm = str(g_obj.nodes[u].get("name", u))
+                            v_nm = str(g_obj.nodes[v].get("name", v))
+                            rels_map = edata.get("relations") or {}
+                            claims_map = edata.get("claims") or {}
+                            for ep in list(rels_map) + list(edata.get("pmids") or []):
+                                sp = str(ep)
+                                if sp not in seen_disp:
+                                    seen_disp.add(sp)
+                                    displayed_edge_pmids.append(sp)
+                                if sp not in supplement_notes:
+                                    rel_lbl = ", ".join(sorted(rels_map.get(ep) or rels_map.get(sp) or {"associated"}))
+                                    ctx_bits = []
+                                    for cl in (claims_map.get(ep) or claims_map.get(sp) or [])[:1]:
+                                        if isinstance(cl, dict):
+                                            sp_c = cl.get("species")
+                                            sy_c = cl.get("system")
+                                            if sp_c and sp_c != "Unknown":
+                                                ctx_bits.append(str(sp_c))
+                                            if sy_c and sy_c != "Unknown":
+                                                ctx_bits.append(str(sy_c))
+                                    ctx_str = f" [{' / '.join(ctx_bits)}]" if ctx_bits else ""
+                                    supplement_notes[sp] = f"edge {u_nm} —[{rel_lbl}]→ {v_nm}{ctx_str}"
                 topic = str(getattr(self, "topic", "") or "").strip()
                 if not relevant_nodes and topic and topic != search_query:
                     # "請由此圖來討論一下結果" names no entity: the reply was written
@@ -1646,6 +1738,7 @@ Each question MUST:
                     # no nodes. Fall back to the question the graph was built for.
                     relevant_nodes = self.graph_retriever.find_relevant_nodes(topic)
                     graph_query = topic
+                    rag_query = f"{search_query} {topic}"
                     if relevant_nodes:
                         logger.info("No entity in the question; using the graph topic for graph context")
                 if relevant_nodes:
@@ -1708,7 +1801,7 @@ Each question MUST:
                         f"Document set ({total_docs}) ≤ k({search_k}); using query-relevance ordered rich formatting"
                     )
                     _, pmids_used = self.rag.get_context(
-                        search_query, top_k=search_k, preferred_pmids=preferred_pmids
+                        rag_query, top_k=search_k, preferred_pmids=preferred_pmids
                     )
 
                     context_parts = []
@@ -1749,10 +1842,24 @@ Each question MUST:
                         context_parts.append("\n".join(part))
                     text_context = "\n---\n\n".join(context_parts)
                 else:
-                    # Large collection: standard vector search
-                    text_context, pmids_used = self.rag.get_context(
-                        search_query, top_k=search_k, preferred_pmids=preferred_pmids
-                    )
+                    # Large collection: preserve independent Top-K text ranking (BM25 + Dense + RRF)
+                    # and append up to 3 dedicated Graph Supplement slots (cross-paper bridges,
+                    # contrasting/conflicting evidence, or displayed-subnetwork edges) without
+                    # displacing any Top-K direct-answer abstract.
+                    bridge_pmids = self._bridge_pmids(twohop_paths)
+                    supplement_pmids = list(dict.fromkeys([*bridge_pmids, *displayed_edge_pmids]))
+                    if supplement_pmids:
+                        text_context, pmids_used = self._context_with_bridge_papers(
+                            rag_query,
+                            search_k,
+                            preferred_pmids,
+                            supplement_pmids,
+                            supplement_notes=supplement_notes,
+                        )
+                    else:
+                        text_context, pmids_used = self.rag.get_context(
+                            rag_query, top_k=search_k, preferred_pmids=preferred_pmids
+                        )
 
             # Build conversation history for LLM
             messages = self._build_messages(
@@ -1767,6 +1874,35 @@ Each question MUST:
             assistant_content = self._call_llm_for_chat_completion(
                 messages, is_internal, context_count=len(pmids_used)
             )
+
+            # Optional Multi-Agent Critic pass (NetMedEx V2): audit the synthesized
+            # report with the configured Verifier/Auditor LLM before returning.
+            if enable_audit and not is_meta and not is_internal and assistant_content:
+                from netmedex.chat_auditor import ScientificReportAuditor
+
+                study_cats = {
+                    str(p): self.rag.documents[p].study_category
+                    for p in pmids_used
+                    if p in getattr(self.rag, "documents", {})
+                    and getattr(self.rag.documents[p], "study_category", None)
+                }
+                auditor = ScientificReportAuditor(auditor_llm or self.llm)
+                audit_res = auditor.audit_and_refine(
+                    draft_report=assistant_content,
+                    user_question=user_message,
+                    allowed_pmids=pmids_used,
+                    pmid_study_categories=study_cats,
+                    text_context=text_context,
+                    language=session_language,
+                )
+                assistant_content = audit_res.report
+                logger.info(
+                    "ScientificReportAuditor (%s): passed=%s revised=%s issues=%d",
+                    audit_res.auditor_model,
+                    audit_res.passed,
+                    audit_res.revised,
+                    len(audit_res.issues),
+                )
 
             logger.info("Chat response generated successfully")
 
@@ -1806,6 +1942,62 @@ Each question MUST:
                 "message": user_msg_text,
             }
 
+    # Papers at either end of a cross-paper bridge that the text search did not rank into
+    # the top k are appended after the untouched top k (at most MAX_BRIDGE_PAPERS). A x1.5
+    # rerank boost alone rarely lifts them in: the graph's value is the paper the text search missed.
+    MAX_BRIDGE_PAPERS = 3
+
+    def _path_specificity_enabled(self) -> bool:
+        retriever = getattr(self, "graph_retriever", None)
+        return bool(retriever is not None and getattr(retriever, "_specificity_enabled", lambda: False)())
+
+    def _bridge_pmids(self, twohop_paths: list[dict]) -> list[str]:
+        """Quoted papers behind retrieval-safe cross-paper bridges, in path order."""
+        if not self._path_specificity_enabled():
+            return []
+        pmids: list[str] = []
+        for path in twohop_paths or []:
+            if not (path.get("cross_paper_bridge") and path.get("retrieval_safe")):
+                continue
+            for hop in path.get("edge_pmids", []) or []:
+                for pmid in hop or []:
+                    if str(pmid) not in pmids:
+                        pmids.append(str(pmid))
+        return pmids
+
+    def _context_with_bridge_papers(
+        self,
+        query: str,
+        top_k: int,
+        preferred_pmids: set[str],
+        bridge_pmids: list[str],
+        supplement_notes: dict[str, str] | None = None,
+    ) -> tuple[str, list[str]]:
+        """Slot-reserved fusion: preserve the independent Top-K pure text ranking
+        (BM25 + Dense + RRF) untouched, then append up to MAX_BRIDGE_PAPERS
+        additional graph-evidence papers (bridges, weakest-link hops, or contrasting
+        evidence) that were not already in Top-K so generic hub papers never crowd
+        out direct answers. Each supplemented paper is annotated with which edge
+        and experimental model it supports."""
+        # Keep pure text Top-K independent: do not let graph-preferred re-ranking
+        # displace direct-answer abstracts.
+        results = list(self.rag.search(query, top_k=top_k, preferred_pmids=None))
+        ranked = {pmid for pmid, _ in results}
+        missing = [
+            p for p in bridge_pmids if p not in ranked and p in getattr(self.rag, "documents", {})
+        ][: self.MAX_BRIDGE_PAPERS]
+        if missing:
+            results = results + [(p, None) for p in missing]
+            logger.info(
+                "Slot-reserved fusion: preserved Top-%d text results + added %d graph supplement paper(s): %s",
+                len(ranked),
+                len(missing),
+                missing,
+            )
+        if supplement_notes:
+            return self.rag.format_context(results, supplement_notes=supplement_notes)
+        return self.rag.format_context(results)
+
     def _build_messages(
         self,
         user_message: str,
@@ -1829,6 +2021,8 @@ Each question MUST:
             system_content = self._get_localized_local_system_prompt(session_language)
         else:
             system_content = self.system_prompt
+            if self._path_specificity_enabled():
+                system_content = _with_path_specificity_rules(system_content)
         # Populate {TOPIC} and {LANGUAGE}
         system_content = system_content.replace("{TOPIC}", self.topic)
         system_content = system_content.replace("{LANGUAGE}", session_language)

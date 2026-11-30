@@ -1,5 +1,32 @@
 import sys
 
+# Wrap stdout/stderr to avoid OSError: [Errno 5] Input/output error when
+# background multiprocess workers call sys.stdout.flush() / sys.stderr.flush()
+# if Gunicorn is detached from its originating pseudo-terminal.
+class _SafeStream:
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, s):
+        try:
+            return self._stream.write(s)
+        except OSError:
+            pass
+
+    def flush(self):
+        try:
+            return self._stream.flush()
+        except OSError:
+            pass
+
+    def __getattr__(self, attr):
+        return getattr(self._stream, attr)
+
+if sys.stdout is not None:
+    sys.stdout = _SafeStream(sys.stdout)
+if sys.stderr is not None:
+    sys.stderr = _SafeStream(sys.stderr)
+
 # Force UTF-8 encoding on Windows to prevent ascii codec errors with non-ASCII content
 # (e.g. Chinese MeSH terms in graph data, non-ASCII in API responses)
 if sys.platform == "win32":

@@ -978,11 +978,15 @@ class LLMClient:
             "cytokine/interleukin/chemokine families (interleukin, IL, chemokine, cytokine), "
             "and other narrow, well-known biological families (Toll-like receptor/TLR, matrix "
             "metalloproteinase/MMP, monoclonal antibody, kinase inhibitor, statin). "
-            "Always include the family as an explicit text term OR-combined with @GENE — "
-            'e.g. (@GENE OR "miRNA" OR "microRNA"), (@GENE OR "interleukin" OR "IL"), '
-            '(@GENE OR "chemokine"). Do NOT replace the family term with just @GENE alone: a query '
-            "mentioning it is specifically asking about that family, and dropping it silently answers "
-            "a different, broader question. "
+            "Always include the family as an explicit text term group — "
+            'e.g. ("miRNA" OR "microRNA" OR "microRNAs"), ("interleukin" OR "IL"), '
+            '("lncRNA" OR "long non-coding RNA"), ("chemokine" OR "chemokines"). '
+            "CRITICAL: Do NOT put broad entity-type tags (@GENE OR, @CHEMICAL OR, @DISEASE OR) inside "
+            'the same OR-group as a specific biological or chemical family (NEVER write (@GENE OR "miRNA"), '
+            '(@GENE OR "lncRNA"), (@CHEMICAL OR "statin"), or (@CHEMICAL OR "polyphenol") unless the user '
+            "explicitly asks for BOTH the broad category AND the specific family) — broad tags match almost "
+            "every biomedical paper and completely dilute the family filter. Do NOT replace the family term "
+            "with @GENE or @CHEMICAL alone. "
             "Examples: "
             "'骨質疏鬆的基因' -> '\"Osteoporosis\" AND @GENE' "
             "'Lung cancer genes' -> '\"Lung Neoplasms\" AND @GENE' "
@@ -991,8 +995,9 @@ class LLMClient:
             '\'How Icariin can regulate osteogenesis via mir21 and Pten\' -> \'"Icariin" AND "osteogenesis" AND "mir21" AND "Pten"\' '
             '\'How does Icariin regulate osteoblast differentiation?\' -> \'"Icariin" AND ("osteoblast" OR "osteogenesis")\' '
             '\'大腸直腸癌相關的菌相及其調控基因、miRNA\' -> \'"Colorectal Neoplasms" AND ("microbiota" OR "gut microbiome") AND (@GENE OR "miRNA" OR "microRNA")\' '
-            '\'How does resveratrol regulate neuroinflammation via an interleukin?\' -> \'"Resveratrol" AND "neuroinflammation" AND (@GENE OR "interleukin" OR "IL")\' '
-            '\'Curcumin regulates apoptosis via lncRNA in breast cancer\' -> \'"Curcumin" AND "apoptosis" AND ("breast cancer" OR "breast neoplasms") AND (@GENE OR "lncRNA")\' '
+            '\'How does resveratrol regulate neuroinflammation via an interleukin?\' -> \'"Resveratrol" AND "neuroinflammation" AND ("interleukin" OR "IL")\' '
+            '\'Curcumin regulates apoptosis via lncRNA in breast cancer\' -> \'"Curcumin" AND "apoptosis" AND ("breast cancer" OR "breast neoplasms") AND ("lncRNA" OR "long non-coding RNA")\' '
+            '\'レスベラトロールは、どのように microRNA を介して神経炎症を制御し、アルツハイマー病における神経保護作用を発揮するのでしょうか？\' -> \'"Resveratrol" AND ("Alzheimer\\\'s disease" OR "Alzheimer disease") AND ("miRNA" OR "microRNA" OR "microRNAs")\' '
             '\'Anaerostipes hadrus inflammatory regulation\' -> \'"Anaerostipes hadrus" AND ("inflammation" OR "butyrate" OR "gut microbiota")\' '
             "'pathway linking Anaerostipes hadrus to inflammation' -> '\"Anaerostipes hadrus\"' "
             "'アルツハイマー病におけるレスベラトロールの神経炎症への効果' -> '\"Resveratrol\" AND \"Alzheimer\\'s disease\" AND (\"neuroinflammation\" OR \"inflammation\")' "

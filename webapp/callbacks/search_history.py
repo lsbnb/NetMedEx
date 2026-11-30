@@ -210,11 +210,9 @@ def callbacks(app):
             G = load_graph_cached(resolve_session_savepath(token)["graph"])
         except (SessionPathError, OSError):
             raise PreventUpdate from None
-        citations = {
-            pmid: m.get("citation_count")
-            for pmid, m in G.graph.get("pmid_metadata", {}).items()
-            if isinstance(m, dict)
-        }
+        from webapp.callbacks.graph_update import build_pmid_citation_dict
+
+        citations = build_pmid_citation_dict(G)
         stats = {
             "articles": len(G.graph.get("pmid_title", {})),
             "nodes": G.number_of_nodes(),

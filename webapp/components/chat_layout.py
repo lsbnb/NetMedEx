@@ -1,0 +1,187 @@
+"""Presentation helpers for assistant replies in the chat panel.
+
+Pure text functions (no Dash), used by components.chat.create_message_component:
+
+- number_citations: PMID citations become numbered links [1], [2] ... in order of first
+  appearance, with the paper title as the hover text; the reference list uses the same order.
+- split_layers: a Full-mode reply ("## Layer 1 — ..." ... "## Layer 5 — ...", or the translated
+  section titles) is split into its sections so the panel can show a summary on top and
+  collapse the inference layers.
+- summary_from_layers: the first sentences of Layer 4 (the integrated summary), shown first.
+- pull_quotes: Direct Quote lines are taken out of the bullet list and shown together,
+  collapsed, under the section.
+
+The reply text itself is not changed: copy / export / history keep the model's full text.
+"""
+
+from __future__ import annotations
+
+import re
+
+# A PMID citation as the models write it: [PMID:123], PMID: 123, [123], (PMID 123) ...
+PMID_RE = re.compile(r"(?i)\[?\(?(pmid[:：\s]?\s*)?(\d{7,10})\)?\]?(?:\s*\((https?://\S+)\))?")
+_PMID_ONLY = re.compile(r"(?i)(?:pmid[:：\s]?\s*)(\d{7,10})|\[(\d{7,10})\]")
+
+# Section titles (English and the translations the system prompt asks for).
+_LAYER_TITLES = {
+    1: ("evidence-based answer", "直接文獻證據", "直接的文献エビデンス", "직접 문헌 증거"),
+    2: ("association", "speculative inference", "關聯推論", "关联推论", "関連推論", "연관 추론"),
+    3: ("causal", "因果生物機制", "因果机制", "因果メカニズム", "인과 메커니즘"),
+    4: ("integrated summary", "final integrated summary", "整合摘要", "統合サマリー", "통합 요약"),
+    5: ("suggested follow-up", "suggested questions", "建議問題", "推奨フォローアップ", "권장 후속"),
+}
+_HEADER_RE = re.compile(r"^#{2}\s+(.+?)\s*$", re.MULTILINE)
+_LAYER_NO_RE = re.compile(r"(?i)\blayer\s*([1-5])\b|第\s*([一二三四五1-5])\s*層")
+_CJK_NO = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5}
+
+PLAIN_TITLES = {
+    "English": {1: "Direct evidence", 2: "Possible associations (inference)", 3: "Mechanistic hypotheses",
+                4: "Full summary", 5: "Follow-up questions"},
+    "Traditional Chinese": {1: "直接證據", 2: "可能的關聯（推論）", 3: "機制假說", 4: "完整總結", 5: "延伸問題"},
+}
+UI_LABELS = {
+    "English": {"summary": "Key takeaway", "inferred": "Inference — not stated directly by any single paper",
+                "quotes": "Original quotes", "refs": "References"},
+    "Traditional Chinese": {"summary": "重點摘要", "inferred": "推論內容，非單一文獻直接證實",
+                            "quotes": "原文引句", "refs": "參考文獻"},
+}
+
+
+def labels(language: str | None) -> dict:
+    return UI_LABELS.get(language or "English", UI_LABELS["English"])
+
+
+def cited_pmids(text: str) -> list[str]:
+    """PMIDs in order of first appearance."""
+    seen: dict[str, None] = {}
+    for m in PMID_RE.finditer(text or ""):
+        seen.setdefault(m.group(2), None)
+    return list(seen)
+
+
+def _title_attr(pmid: str, titles: dict | None) -> str:
+    t = (titles or {}).get(pmid) or ""
+    t = re.sub(r"\s+", " ", str(t)).replace('"', "'").replace("\\", "/").strip()
+    if len(t) > 160:
+        t = t[:157] + "..."
+    return f"PMID {pmid}: {t}" if t else f"PMID {pmid}"
+
+
+def number_citations(text: str, order: list[str], titles: dict | None = None) -> str:
+    """Replace each PMID citation with a numbered Markdown link; adjacent ones are joined."""
+    index = {p: i + 1 for i, p in enumerate(order)}
+
+    def repl(m: re.Match) -> str:
+        pmid = m.group(2)
+        n = index.get(pmid)
+        url = f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
+        if n is None:
+            return f" [\\[{pmid}\\]]({url}) "
+        return f' [\\[{n}\\]]({url} "{_title_attr(pmid, titles)}") '
+
+    out = PMID_RE.sub(repl, text or "")
+    # "[1] ; [2]" / "[1], [2]" / "[1]  [2]" -> "[1][2]"
+    link = r'\[\\\[\d+\\\]\]\(\S+(?: "[^"]*")?\)'
+    out = re.sub(rf"({link})\s*[;,]?\s*(?=\[\\\[\d+\\\]\])", r"\1", out)
+    # stray brackets that wrapped a group of PMIDs: "[ [1][2] ]"
+    out = re.sub(r"\[\s+(?=\[\\\[)", "", out)
+    out = re.sub(rf"({link})\s+\]", r"\1", out)
+    # no space between a number and the punctuation after it
+    out = re.sub(rf"({link})\s+(?=[.,;:!?)。，；：、）])", r"\1", out)
+    return out
+
+
+def _layer_of(title: str) -> int | None:
+    m = _LAYER_NO_RE.search(title)
+    if m:
+        g = m.group(1) or m.group(2)
+        return int(_CJK_NO.get(g, g))
+    low = title.lower()
+    for n, keys in _LAYER_TITLES.items():
+        if any(k in low for k in keys):
+            return n
+    return None
+
+
+def split_layers(text: str) -> tuple[str, list[dict]] | None:
+    """(text before the first layer, [{layer, title, body}]) or None if not a layered reply."""
+    heads = [(m, _layer_of(m.group(1))) for m in _HEADER_RE.finditer(text or "")]
+    heads = [(m, n) for m, n in heads if n]
+    if len({n for _, n in heads}) < 2 or not any(n == 1 for _, n in heads):
+        return None
+    pre = text[:heads[0][0].start()].strip()
+    sections = []
+    for i, (m, n) in enumerate(heads):
+        end = heads[i + 1][0].start() if i + 1 < len(heads) else len(text)
+        title = re.sub(r"(?i)^\s*(?:layer\s*[1-5]|第\s*[一二三四五1-5]\s*層)\s*[—–:：-]*\s*", "", m.group(1))
+        sections.append({"layer": n, "title": title.strip(" *#") or m.group(1), "body": text[m.end():end].strip()})
+    return pre, sections
+
+
+_SENT_RE = re.compile(r"(?<=[.!?。！？])\s+(?=\S)")
+
+
+def summary_from_layers(sections: list[dict], max_sentences: int = 3, max_chars: int = 700) -> str:
+    """First sentences of Layer 4; else a bold core-conclusion paragraph at the top of Layer 1."""
+    for s in sections:
+        if s["layer"] == 4 and s["body"]:
+            para = next((p.strip() for p in re.split(r"\n\s*\n", s["body"]) if p.strip()
+                         and not p.strip().startswith(("#", "|", "```"))), "")
+            sents = _SENT_RE.split(para)
+            out = ""
+            for x in sents[:max_sentences]:
+                if out and len(out) + len(x) > max_chars:
+                    break
+                out = f"{out} {x}".strip()
+            return out
+    for s in sections:
+        if s["layer"] == 1:
+            first = next((p.strip() for p in re.split(r"\n\s*\n", s["body"]) if p.strip()), "")
+            if first.startswith("**") and not first.startswith(("•", "-", "*  ")):
+                return first
+    return ""
+
+
+_QUOTE_LINE = re.compile(
+    r"^\s*[-*•]\s*\*\*(?:Direct Quote|原文引述|原文引用|원문 인용)\*\*[^:：\n]*[:：]\s*(.+?)\s*$",
+    re.IGNORECASE | re.MULTILINE)
+_TOP_BULLET = re.compile(r"^(?:•|[-*])\s+\S")
+_EVIDENCE_LINE = re.compile(r"(?i)\*\*(?:Evidence Source|文獻來源|文献ソース|문헌 출처)\*\*")
+
+
+def pull_quotes(body: str) -> tuple[str, list[dict]]:
+    """Remove Direct Quote sub-bullets; return them with the finding they belong to."""
+    quotes: list[dict] = []
+    kept: list[str] = []
+    finding, cites = "", ""
+    for line in body.split("\n"):
+        if _TOP_BULLET.match(line):
+            finding = re.sub(r"[*_`]", "", line.lstrip("•-* ")).strip()
+            cites = ""
+        if _EVIDENCE_LINE.search(line):
+            cites = " ".join(f"[PMID:{a or b}]" for a, b in _PMID_ONLY.findall(line))
+        m = _QUOTE_LINE.match(line)
+        if m:
+            q = m.group(1).strip()
+            if not q.startswith("*"):
+                q = f"*{q}*"
+            quotes.append({"finding": finding[:140], "quote": q, "cites": cites})
+            continue
+        kept.append(line)
+    return "\n".join(kept), quotes
+
+
+def quotes_markdown(quotes: list[dict]) -> str:
+    lines = []
+    for q in quotes:
+        head = f"**{q['finding']}**" if q["finding"] else ""
+        lines.append(f"- {head} {q['cites']}".rstrip() + f"\n  {q['quote']}")
+    return "\n".join(lines)
+
+
+_MODE_TAG = re.compile(r"^\s*\**\s*\\?\[(?:Direct Answer|直接回答|직접 답변)\\?\]\s*\**\s*", re.IGNORECASE)
+
+
+def strip_mode_tag(text: str) -> str:
+    """Drop the Compact-mode "[Direct Answer]" tag the prompt puts at the start of a reply."""
+    return _MODE_TAG.sub("", text or "", count=1)

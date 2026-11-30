@@ -35,6 +35,7 @@ from netmedex.layout import (
     layout_scale,
     positions_from_reference,
 )
+from netmedex.gene_ner import canonical_gene_symbol_for_entrez, find_gene_annotations
 from netmedex.mechanism_event import build_mechanism_event
 from netmedex.mirna_ner import find_mirna_annotations
 from netmedex.npmi import normalized_pointwise_mutual_information
@@ -59,6 +60,7 @@ except ImportError:
     # Semantic RE may not be available if dependencies are missing
     SemanticRelationshipExtractor = None
 from netmedex.citation_fetcher import fetch_citation_counts
+from netmedex.pubmed_metadata import enrich_articles_with_pubmed_metadata
 from netmedex.utils import (
     LNCRNA_QUERY_TRIGGERS,
     MIRNA_QUERY_TRIGGERS,
@@ -85,6 +87,44 @@ NPMI_TOPIC_MIN_ARTICLES = 20
 
 
 logger = logging.getLogger(__name__)
+
+
+import re
+
+_MIRNA_ARM_RE = re.compile(
+    r"\b(?:hsa|mmu|rno|ptr)?[-\s]?(?:microrna|mirna|mir)[-\s]?\d+[a-z]?[- ]?(5p|3p)\b",
+    re.IGNORECASE,
+)
+_MIRNA_PRECURSOR_RE = re.compile(
+    r"\b(?:pre|pri)[-\s]?(?:microrna|mirna|mir)[-\s]?\d+[a-z]?\b",
+    re.IGNORECASE,
+)
+_MIRNA_GENERIC_RE = re.compile(
+    r"\b(?:hsa|mmu|rno|ptr)?[-\s]?(?:microrna|mirna|mir)[-\s]?\d+[a-z]?\b",
+    re.IGNORECASE,
+)
+
+
+def classify_mirna_entity_resolution(name: str) -> tuple[str | None, bool]:
+    """Classify a miRNA mention's arm resolution without collapsing 5p/3p arms.
+
+    Returns ``(mirna_arm, arm_unresolved)``:
+    - ``("5p", False)`` / ``("3p", False)`` for explicit mature arms (e.g. hsa-miR-21-5p)
+    - ``("precursor", False)`` for explicit pre-/pri-miRNA mentions
+    - ``(None, True)`` for generic miRNA mentions lacking 5p/3p (e.g. miR-21)
+    - ``(None, False)`` for non-miRNA entities
+    """
+    text = str(name or "").strip()
+    if not text:
+        return None, False
+    m_arm = _MIRNA_ARM_RE.search(text)
+    if m_arm:
+        return m_arm.group(1).lower(), False
+    if _MIRNA_PRECURSOR_RE.search(text):
+        return "precursor", False
+    if _MIRNA_GENERIC_RE.search(text):
+        return None, True
+    return None, False
 
 
 class PubTatorGraphBuilder:
@@ -209,6 +249,14 @@ class PubTatorGraphBuilder:
 
         kv = parse_kv_headers(collection.headers)
         self.add_question_texts(query, kv.get(QUERY_HEADER), kv.get(PUBTATOR_QUERY_HEADER))
+
+        # Backfill missing publication years / journals via batch PubMed ESummary
+        # (plain PubTator text omits dates; single fast request, fail-open offline).
+        enriched_dates = enrich_articles_with_pubmed_metadata(collection.articles)
+        if enriched_dates:
+            logger.info(
+                f"Enriched publication metadata (date/journal) for {enriched_dates}/{len(collection.articles)} articles"
+            )
 
         # Fetch citation counts if requested
         if self.fetch_citations:
@@ -375,6 +423,14 @@ class PubTatorGraphBuilder:
 
         # Cellular organelles and subcellular components (mitochondria, ER, lysosomes) -- see netmedex/organelle_ner.py.
         for annotation in find_organelle_annotations(
+            article.pmid, article.title, article.abstract, article.annotations
+        ):
+            node_collection.add_node(annotation)
+            article.annotations.append(annotation)
+
+        # Approved HGNC human gene symbols missed by PubTator3 NER (e.g. METTL3 -> 56339_Gene)
+        # -- deterministic, case-sensitive dictionary gap-fill (see netmedex/gene_ner.py).
+        for annotation in find_gene_annotations(
             article.pmid, article.title, article.abstract, article.annotations
         ):
             node_collection.add_node(annotation)
@@ -1106,7 +1162,19 @@ class PubTatorGraphBuilder:
 
             from netmedex.normalization import standardize_node_name
 
-            std_name, orig_acronym = standardize_node_name(data.name, data.type, data.mesh)
+            raw_name = data.name
+            # If PubTator3 tagged an Entrez Gene with a noisy synonym (e.g. 'm6A' for
+            # Entrez 56339 = METTL3), prefer the official HGNC symbol when it also
+            # appeared among the node's aliases (keeping 'm6A' in aliases).
+            if data.type == "Gene" and data.mesh:
+                hgnc_sym = canonical_gene_symbol_for_entrez(str(data.mesh).split(";")[0])
+                if hgnc_sym and any(
+                    str(a).strip().lower() == hgnc_sym.lower()
+                    for a in (data.aliases or {data.name})
+                ):
+                    raw_name = hgnc_sym
+
+            std_name, orig_acronym = standardize_node_name(raw_name, data.type, data.mesh)
 
             if self.graph.has_node(node_id):
                 self.graph.nodes[node_id]["pmids"].add(data.pmid)
@@ -1118,6 +1186,7 @@ class PubTatorGraphBuilder:
                 if orig_acronym and orig_acronym.lower() not in {a.lower() for a in aliases}:
                     aliases.add(orig_acronym)
             else:
+                mirna_arm, arm_unresolved = classify_mirna_entity_resolution(std_name)
                 node_data = GraphNode(
                     _id=generate_stable_id(f"node_{node_id}"),
                     color=NODE_COLOR_MAP.get(data.type, "#888888"),
@@ -1129,6 +1198,8 @@ class PubTatorGraphBuilder:
                     pmids={data.pmid},
                     num_articles=None,
                     weighted_num_articles=None,
+                    mirna_arm=mirna_arm,
+                    arm_unresolved=arm_unresolved,
                     marked=False,
                     parent=None,
                     pos=None,
@@ -1210,6 +1281,13 @@ class PubTatorGraphBuilder:
                         edge_data["mechanism_events"] = events
                     events.setdefault(edge.pmid, {})[edge.relation] = mechanism_event
 
+                if getattr(edge, "claim", None) is not None:
+                    claims = edge_data.get("claims")
+                    if not isinstance(claims, dict):
+                        claims = {}
+                        edge_data["claims"] = claims
+                    claims.setdefault(edge.pmid, []).append(edge.claim)
+
                 # Set source_id if present in PubTatorEdge and not already set
                 if edge.source_id is not None and edge_data.get("source_id") is None:
                     edge_data["source_id"] = edge.source_id
@@ -1218,6 +1296,7 @@ class PubTatorGraphBuilder:
                 confidences = None
                 evidences = None
                 mechanism_events = None
+                claims = None
 
                 if edge.confidence is not None:
                     confidences = {edge.pmid: {edge.relation: edge.confidence}}
@@ -1229,6 +1308,9 @@ class PubTatorGraphBuilder:
                     mechanism_events = {
                         edge.pmid: {edge.relation: mechanism_event}
                     }
+
+                if getattr(edge, "claim", None) is not None:
+                    claims = {edge.pmid: [edge.claim]}
 
                 edge_data = GraphEdge(
                     _id=generate_stable_id(f"edge_{edge.node1_id}_{edge.node2_id}"),
@@ -1242,6 +1324,7 @@ class PubTatorGraphBuilder:
                     confidences=confidences,
                     evidences=evidences,
                     mechanism_events=mechanism_events,
+                    claims=claims,
                     source_id=edge.source_id,
                 )
                 self.graph.add_edge(edge.node1_id, edge.node2_id, **asdict(edge_data))
@@ -1262,6 +1345,8 @@ class PubTatorGraphBuilder:
             "pages": article.pages,
             "authors": article.metadata.get("authors") if article.metadata else None,
             "citation_count": article.metadata.get("citation_count") if article.metadata else None,
+            "study_category": article.metadata.get("study_category") if article.metadata else None,
+            "is_review": article.metadata.get("is_review") if article.metadata else None,
         }
         self.graph.graph["pmid_metadata"][article.pmid] = pmid_metadata
 

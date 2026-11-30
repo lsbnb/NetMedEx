@@ -309,11 +309,9 @@ def callbacks(app):
                 num_articles = len(G.graph.get("pmid_title", {}))
                 num_nodes = G.number_of_nodes()
                 num_edges = G.number_of_edges()
-                pmid_citation_dict = {
-                    pmid: meta.get("citation_count")
-                    for pmid, meta in G.graph.get("pmid_metadata", {}).items()
-                    if isinstance(meta, dict)
-                }
+                from webapp.callbacks.graph_update import build_pmid_citation_dict
+
+                pmid_citation_dict = build_pmid_citation_dict(G)
                 set_progress((4, 4, "100%", "Graph restored from file!"))
                 write_session_meta(
                     savepath,
@@ -1196,11 +1194,9 @@ def callbacks(app):
                     className="mt-3",
                 )
 
-            pmid_citation_dict = {
-                pmid: meta.get("citation_count")
-                for pmid, meta in G.graph.get("pmid_metadata", {}).items()
-                if isinstance(meta, dict)
-            }
+            from webapp.callbacks.graph_update import build_pmid_citation_dict
+
+            pmid_citation_dict = build_pmid_citation_dict(G)
             write_session_meta(
                 savepath,
                 kind="search" if source == "api" else "file",

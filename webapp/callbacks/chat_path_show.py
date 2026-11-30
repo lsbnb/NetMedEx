@@ -282,8 +282,14 @@ def _place(new_nodes, nodes, positions, center):
     return out
 
 
-def build_path_elements(G, new_nodes, shown_ids: dict, positions: dict):
-    """Cytoscape elements for the added nodes and their edges to anything shown."""
+def build_path_elements(G, new_nodes, shown_ids: dict, positions: dict, path_pairs: set | None = None):
+    """Cytoscape elements for the added nodes and their path edges.
+
+    When ``path_pairs`` (set of frozensets of consecutive endpoints along the
+    clicked path) is provided, only edges belonging to the clicked path are added
+    so adding a high-degree hub (e.g. a disease node) never sprays dozens of
+    unrelated background edges across the user's clean network.
+    """
     H = G.subgraph(set(new_nodes) | set(shown_ids)).copy()
     for n, data in H.nodes(data=True):
         data["_id"] = shown_ids.get(n) or generate_stable_id(f"node_{n}")
@@ -296,6 +302,8 @@ def build_path_elements(G, new_nodes, shown_ids: dict, positions: dict):
     new_set = set(new_nodes)
     for u, v, data in H.edges(data=True):
         if u not in new_set and v not in new_set:
+            continue
+        if path_pairs is not None and frozenset((u, v)) not in path_pairs:
             continue
         data = dict(data)
         data["_id"] = generate_stable_id(f"edge_{u}_{v}")
@@ -320,9 +328,10 @@ def callbacks(app):
         State("cy", "elements"),
         State("current-session-path", "data"),
         State("expand-node-history", "data"),
+        State("twohop-highlight-paths", "data"),
         prevent_initial_call=True,
     )
-    def show_chat_path(request, elements, session_data, history):
+    def show_chat_path(request, elements, session_data, history, existing_highlights):
         if not request or not (request.get("names") or request.get("raw_paths")):
             return no_update, no_update, no_update, no_update
         names = [str(n) for n in request.get("names") or []][:12]
@@ -356,7 +365,7 @@ def callbacks(app):
         if not nodes:
             return no_update, no_update, no_update, {
                 "nonce": nonce, "ok": False,
-                "message": "Not in this network: " + ", ".join(names),
+                "message": "Mentioned in abstract only (not annotated as graph nodes by PubTator3): " + ", ".join(names),
             }
 
         new_nodes = [n for n in nodes if n not in shown_ids]
@@ -368,9 +377,15 @@ def callbacks(app):
                 if isinstance(p, dict) and "x" in p
             }
             center = request.get("center") or {}
+            path_pairs = {
+                frozenset((u, v))
+                for chain in chains
+                for u, v in zip(chain, chain[1:], strict=False)
+            }
             new_elements = build_path_elements(
                 G, new_nodes, shown_ids,
                 _place(new_nodes, nodes, positions, (center.get("x", 0.0), center.get("y", 0.0))),
+                path_pairs=path_pairs if path_pairs else None,
             )
 
         id_of = dict(shown_ids)
@@ -380,14 +395,48 @@ def callbacks(app):
                 id_of[d["raw_node_id"]] = d["id"]
         path = [id_of.get(n) for n in nodes if id_of.get(n)]
         name = lambda n: G.nodes[n].get("name", str(n))  # noqa: E731
-        # Paths and entities are added to the network and emphasised in place
-        # (Find Bridges, chat paths, chat entities); nothing else is dimmed.
-        keep_context = True
-        highlight = [
-            {"path": [id_of[n] for n in chain if n in id_of], "names": [name(n) for n in chain],
-             "source": "chat_text", "keep_context": keep_context}
+        # Additive merge whenever a pathway network is already active on screen
+        # (Find Bridges OR Chat path click): adds the new nodes/edges into the
+        # existing network in violet without wiping the user's current view.
+        existing = list(existing_highlights) if isinstance(existing_highlights, list) else []
+        merge_mode = bool(request.get("merge")) or len(existing) > 0
+        if merge_mode and existing:
+            keep_context = all(
+                isinstance(p, dict) and p.get("keep_context") for p in existing
+            )
+        elif request.get("merge"):
+            keep_context = True
+        else:
+            keep_context = False
+        new_highlight = [
+            {
+                "path": [id_of[n] for n in chain if n in id_of],
+                "names": [name(n) for n in chain],
+                "source": "edge_bridge" if merge_mode else "chat_text",
+                "keep_context": keep_context,
+                **({"is_bridge_addition": True} if merge_mode else {}),
+            }
             for chain in chains
         ]
+        if merge_mode and existing:
+            seen_keys = {
+                tuple(str(x) for x in (p.get("path") or []))
+                for p in existing
+                if isinstance(p, dict)
+            }
+            highlight = list(existing)
+            for item in new_highlight:
+                key = tuple(str(x) for x in (item.get("path") or []))
+                if key and key not in seen_keys:
+                    seen_keys.add(key)
+                    highlight.append(item)
+        elif request.get("no_spotlight") and not existing:
+            # Adding node(s) onto an un-dimmed canvas (e.g. Search Nodes "+ Add"
+            # or Chat "+ Entity (+KG)"): keep the entire original graph visible
+            # at 100% opacity instead of activating a dimming spotlight.
+            highlight = no_update
+        else:
+            highlight = new_highlight
 
         named = sum(len(st) for st in steps)
         parts = [" ; ".join(" → ".join(name(n) for n in chain) for chain in chains[:4])]
@@ -396,7 +445,10 @@ def callbacks(app):
         if len(nodes) > named:
             parts.append("linked through intermediate nodes")
         if missing:
-            parts.append("not in this network: " + ", ".join(missing))
+            parts.append(
+                "mentioned in abstract only — not annotated as a graph node by PubTator3: "
+                + ", ".join(missing)
+            )
         result = {"nonce": nonce, "ok": True, "ids": path, "message": "; ".join(parts),
                   "keep_context": keep_context}
 
