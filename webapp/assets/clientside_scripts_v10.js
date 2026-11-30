@@ -4457,3 +4457,13 @@ document.addEventListener("click", function (e) {
   setTimeout(attachObservers, 1000);
   setInterval(attachObservers, 4000);
 })();
+
+// Study-type badges in chat replies are "#study-..." Markdown links (chat_layout.study_badges):
+// they show their tooltip on hover but must not navigate or open a tab when clicked.
+document.addEventListener("click", function (e) {
+  const badge = e.target && e.target.closest && e.target.closest('a[href^="#study-"]');
+  if (badge) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}, true);

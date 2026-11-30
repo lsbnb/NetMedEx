@@ -273,3 +273,42 @@ def plain_wording(text: str, language: str | None = None) -> str:
             seg = rx.sub(lambda m, r=repl: _match_case(m.group(0), r), seg)
         parts[i] = _CONFIDENCE.sub(conf, seg)
     return "".join(parts)
+
+
+# ---- study-type badges (display only) ------------------------------------------------------------
+# chat.py turns the model's [Human] / [Animal/In vitro] labels into **(...)**; here they become
+# "#study-<kind>" Markdown links that index.css draws as small, non-clickable colored badges.
+_STUDY_LABEL = re.compile(
+    r"\*\*\(((?:Human|Animal|In vitro|In vivo|Clinical|人類|動物|細胞|ヒト|인간|동물)[^)\n]{0,100})\)\*\*",
+    re.IGNORECASE)
+_HUMAN = re.compile(r"(?i)human|clinical|patient|人類|臨床|ヒト|인간")
+_NONHUMAN = re.compile(r"(?i)animal|in vitro|in vivo|cell|mouse|mice|rat|動物|細胞|동물")
+_UNSTATED = re.compile(r"(?i)not stated|unspecified|unclear|未註明|未說明|不明")
+_BADGE_TEXT = {
+    "English": {"human": "Human", "nonhuman": "Animal / In vitro", "mixed": "Human + Animal / In vitro"},
+    "Traditional Chinese": {"human": "人類", "nonhuman": "動物／細胞", "mixed": "人類＋動物／細胞"},
+}
+_BADGE_ICON = {"human": "👥", "nonhuman": "🐁", "mixed": "👥🐁"}
+
+
+def study_kind(label: str) -> tuple[str | None, bool]:
+    """('human' | 'nonhuman' | 'mixed' | None, unstated) from a study-type label."""
+    main = re.split(r"[;:]| - |，|：", label, maxsplit=1)[0]
+    h, n = bool(_HUMAN.search(main)), bool(_NONHUMAN.search(main))
+    kind = "mixed" if h and n else "human" if h else "nonhuman" if n else None
+    return kind, bool(_UNSTATED.search(label))
+
+
+def study_badges(text: str, language: str | None = None) -> str:
+    names = _BADGE_TEXT.get(language or "English", _BADGE_TEXT["English"])
+
+    def repl(m: re.Match) -> str:
+        label = m.group(1).strip()
+        kind, unstated = study_kind(label)
+        if kind is None:
+            return m.group(0)
+        tip = re.sub(r"\s+", " ", label).replace('"', "'")
+        anchor = f"#study-{kind}" + ("-unstated" if unstated else "")
+        return f'[{_BADGE_ICON[kind]} {names[kind]}]({anchor} "Study type: {tip}")'
+
+    return _STUDY_LABEL.sub(repl, text or "")

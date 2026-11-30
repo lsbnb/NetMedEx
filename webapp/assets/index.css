@@ -2702,3 +2702,22 @@ body.modal-open:has(.floating-chat-window) {
     vertical-align: super;
     text-decoration: none;
 }
+
+/* Study-type badges (components/chat_layout.study_badges): #study-<kind>[-unstated] links */
+.message-text a[href^="#study-"] {
+    display: inline-block;
+    cursor: help;
+    text-decoration: none;
+    font-size: 0.74rem;
+    font-weight: 600;
+    line-height: 1.3;
+    padding: 1px 8px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    vertical-align: 1px;
+    white-space: nowrap;
+}
+.message-text a[href^="#study-human"] { background: #ecfdf5; color: #047857 !important; border-color: #a7f3d0; }
+.message-text a[href^="#study-nonhuman"] { background: #fffbeb; color: #b45309 !important; border-color: #fde68a; }
+.message-text a[href^="#study-mixed"] { background: #f1f5f9; color: #475569 !important; border-color: #cbd5e1; }
+.message-text a[href$="-unstated"] { border-style: dashed; }

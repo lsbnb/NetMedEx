@@ -155,3 +155,27 @@ def test_confidence_numbers_get_a_level():
     assert "高 (0.75)" in zh
     # already labelled -> unchanged
     assert L.plain_wording("Path Confidence: Moderate (0.62)") == "Path Confidence: Moderate (0.62)"
+
+
+def test_study_type_badges():
+    assert L.study_kind("Human") == ("human", False)
+    assert L.study_kind("Animal/In vitro") == ("nonhuman", False)
+    assert L.study_kind("Animal/In vivo") == ("nonhuman", False)
+    assert L.study_kind("Human / Animal / In vitro: not stated in the abstract") == ("mixed", True)
+    assert L.study_kind("Human; experimental system not stated in the retrieved evidence") == ("human", True)
+    assert L.study_kind("Human/Animal/In vitro - Review") == ("mixed", False)
+    out = L.study_badges('- **Evidence Source**: [PMID:1234567] **(Human)** and **(Animal/In vitro; review)**')
+    assert '[👥 Human](#study-human "Study type: Human")' in out
+    assert '[🐁 Animal / In vitro](#study-nonhuman "Study type: Animal/In vitro; review")' in out
+    zh = L.study_badges("**(人類)**", "Traditional Chinese")
+    assert "[👥 人類](#study-human" in zh
+    # survives the bracket escaping and citation numbering of the reply pipeline
+    from webapp.components.chat import escape_bare_brackets
+    rendered = escape_bare_brackets(L.number_citations(out, ["1234567"]))
+    assert "[👥 Human](#study-human" in rendered
+
+
+def test_component_renders_study_badge():
+    dumped = _dump(create_message_component("assistant", FULL, language="English", suggestions=["q"]))
+    assert "#study-human" in dumped
+    assert dumped.count("**(Human)**") == 1  # only in the copy-button text, which stays as written
