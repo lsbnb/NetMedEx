@@ -132,3 +132,26 @@ def test_entity_buttons_skip_labels_relations_and_fragments():
         assert not L.is_entity_label(bad), bad
     for good in ("chronic stress", "allostatic load", "TP53", "miR-21", "Alzheimer's disease", "皮質醇"):
         assert L.is_entity_label(good), good
+
+
+def test_plain_wording_replaces_internal_terms_but_not_quotes():
+    text = ('The supplied abstracts establish X. [Human; system not stated in the supplied abstract] '
+            'A graph-supported hypothesis; No claim-safe paths; paths are designated retrieval-only. '
+            'Quote: *"the supplied context of the trial was small"*')
+    out = L.plain_wording(text)
+    assert out.startswith("The retrieved abstracts establish X.")
+    assert "not stated in the abstract]" in out
+    assert "network-linked hypothesis" in out and "No well-supported paths" in out
+    assert "paths are only weakly supported" in out
+    assert '"the supplied context of the trial was small"' in out  # quotes stay verbatim
+
+
+def test_confidence_numbers_get_a_level():
+    out = L.plain_wording("- **Path Confidence:** 0.62\n- **Causal Confidence**: 0.3\n- **Overall Causal Confidence**: 0.85")
+    assert "**Path Confidence:** Moderate (0.62)" in out
+    assert "**Causal Confidence**: Low (0.3)" in out
+    assert "High (0.85)" in out
+    zh = L.plain_wording("**因果信心度**：0.75", "Traditional Chinese")
+    assert "高 (0.75)" in zh
+    # already labelled -> unchanged
+    assert L.plain_wording("Path Confidence: Moderate (0.62)") == "Path Confidence: Moderate (0.62)"

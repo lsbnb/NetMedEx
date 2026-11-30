@@ -189,7 +189,7 @@ def strip_mode_tag(text: str) -> str:
 
 # ---- empty-layer boilerplate ---------------------------------------------------------------------
 _NO_PATH_SENTENCE = re.compile(
-    r"^\s*\**\s*(?:No (?:relevant )?graph(?:-based)? (?:inference |association )?paths?(?: are)?"
+    r"^\s*\**\s*(?:No (?:relevant )?(?:claim-safe )?graph(?:-based)? (?:inference |association )?paths?(?: are)?"
     r"(?: (?:relevant|available))?[^.\n]*?\.|"
     r"(?:目前)?(?:沒有|無)(?:相關的?)?圖譜(?:推論)?路徑[^。\n]*。)\s*\**\s*",
     re.IGNORECASE)
@@ -230,3 +230,46 @@ def is_entity_label(text: str) -> bool:
     if low in _NOT_ENTITY or re.match(r"^(?:layer|hypothesis|step|q)\s*\d", low):
         return False
     return not _RELATION_WORD.match(s)
+
+
+# ---- plain wording (display only) ----------------------------------------------------------------
+# Internal pipeline terms the model sometimes writes; quoted text is never changed.
+_JARGON = [
+    (re.compile(r"\b(?:the )?(?:supplied|provided) abstracts\b", re.I), "the retrieved abstracts"),
+    (re.compile(r"\b(?:the )?(?:supplied|provided) abstract\b", re.I), "the abstract"),
+    (re.compile(r"\b(?:the )?(?:supplied|provided|available) context\b", re.I), "the retrieved studies"),
+    (re.compile(r"\b(?:the )?CONTEXT\b"), "the retrieved studies"),
+    (re.compile(r"\bgraph-supported\b", re.I), "network-linked"),
+    (re.compile(r"\bclaim-safe\s+", re.I), "well-supported "),
+    (re.compile(r"\b(?:designated |marked )?retrieval-only\b", re.I), "only weakly supported"),
+    (re.compile(r"(?:所)?提供的(?:上下文|脈絡|摘要)"), "檢索到的文獻"),
+]
+_QUOTED = re.compile(r'("[^"\n]{8,}"|“[^”\n]{8,}”|「[^」\n]{4,}」)')
+_CONFIDENCE = re.compile(
+    r"((?:Overall\s+)?(?:Path|Causal)\s+Confidence|路徑信心度|因果信心度|整體因果信心度)"
+    r"(\s*(?:\*\*)?\s*[:：]\s*(?:\*\*)?\s*)(0?\.\d+|1(?:\.0+)?)\b(?!\s*\))",
+    re.I)
+_LEVELS = {"English": ("Low", "Moderate", "High"), "Traditional Chinese": ("低", "中", "高")}
+
+
+def _match_case(src: str, repl: str) -> str:
+    return repl[:1].upper() + repl[1:] if src[:1].isupper() and repl[:1].islower() else repl
+
+
+def plain_wording(text: str, language: str | None = None) -> str:
+    """Replace internal pipeline terms with plain words and give bare confidence numbers a level
+    (0.62 -> "Moderate (0.62)"). Display only: quotes are left as written."""
+    levels = _LEVELS.get(language or "English", _LEVELS["English"])
+
+    def conf(m: re.Match) -> str:
+        v = float(m.group(3))
+        lvl = levels[0] if v < 0.4 else levels[1] if v < 0.7 else levels[2]
+        return f"{m.group(1)}{m.group(2)}{lvl} ({m.group(3)})"
+
+    parts = _QUOTED.split(text or "")
+    for i in range(0, len(parts), 2):  # even parts are outside quotes
+        seg = parts[i]
+        for rx, repl in _JARGON:
+            seg = rx.sub(lambda m, r=repl: _match_case(m.group(0), r), seg)
+        parts[i] = _CONFIDENCE.sub(conf, seg)
+    return "".join(parts)

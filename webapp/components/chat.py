@@ -258,6 +258,8 @@ def create_message_component(
         main_content = normalize_mermaid_blocks(main_content)
         main_content = re.sub(r"[\s\*_#\-]+$", "", main_content).strip()
 
+        # Plain wording for display (internal terms, confidence levels); copy text stays as written.
+        main_content = layout.plain_wording(main_content, language)
         # Numbered citations in order of first appearance; the reference list uses the same order.
         cite_order = layout.cited_pmids(main_content)
 
