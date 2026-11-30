@@ -185,3 +185,48 @@ _MODE_TAG = re.compile(r"^\s*\**\s*\\?\[(?:Direct Answer|直接回答|직접 답
 def strip_mode_tag(text: str) -> str:
     """Drop the Compact-mode "[Direct Answer]" tag the prompt puts at the start of a reply."""
     return _MODE_TAG.sub("", text or "", count=1)
+
+
+# ---- empty-layer boilerplate ---------------------------------------------------------------------
+_NO_PATH_SENTENCE = re.compile(
+    r"^\s*\**\s*(?:No (?:relevant )?graph(?:-based)? (?:inference |association )?paths?(?: are)?"
+    r"(?: (?:relevant|available))?[^.\n]*?\.|"
+    r"(?:目前)?(?:沒有|無)(?:相關的?)?圖譜(?:推論)?路徑[^。\n]*。)\s*\**\s*",
+    re.IGNORECASE)
+
+
+def drop_empty_layer_note(body: str) -> str:
+    """Remove a leading "No graph inference paths relevant to this question." sentence; an empty
+    result means the layer had nothing else to say and is hidden."""
+    return _NO_PATH_SENTENCE.sub("", body or "", count=1).strip()
+
+
+# ---- entity buttons ------------------------------------------------------------------------------
+_NOT_ENTITY = {
+    "evidence source", "key finding", "direct quote", "causal path", "graph path", "hypothesis",
+    "human", "animal", "in vitro", "in vivo", "in silico", "clinical", "review", "original research",
+    "clinical study", "evidence status", "weakest link", "overall causal confidence", "implication",
+    "direct answer", "testable prediction", "suggested validation", "alternative biological explanations",
+    "alternative explanations", "evidence per edge", "path confidence", "causal chain", "evidence table",
+    "mechanistic claim", "speculative reason", "causal confidence", "core conclusion", "summary",
+    "what is directly supported", "what is inferred", "what is a mechanistically plausible hypothesis",
+    "patients", "patient", "humans", "cells", "mice", "rats", "study", "studies", "disease", "treatment",
+    "population", "populations", "frequency", "localization", "retention", "expression", "levels", "level",
+    "risk", "effect", "effects", "role", "function", "mechanism", "pathway", "outcome", "outcomes", "therapy",
+}
+_RELATION_WORD = re.compile(
+    r"^(?:may|might|can|could|is|are|was|were|be|not|no|and|or|the|a|an|via|through|"
+    r"increases?|decreases?|reduces?|inhibits?|activates?|regulates?|induces?|promotes?|causes?|"
+    r"suppresses?|associated|correlates?|treats?|affects?|binds?|leads?|results?)\b",
+    re.IGNORECASE)
+
+
+def is_entity_label(text: str) -> bool:
+    """A name worth a "highlight in network" button: not a section label, relation or fragment."""
+    s = (text or "").strip(" .,:;*_`'\"()[]-—→")
+    if len(s) < 2 or not re.search(r"[A-Za-z一-鿿]", s):
+        return False
+    low = s.lower()
+    if low in _NOT_ENTITY or re.match(r"^(?:layer|hypothesis|step|q)\s*\d", low):
+        return False
+    return not _RELATION_WORD.match(s)

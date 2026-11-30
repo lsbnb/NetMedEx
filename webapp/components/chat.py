@@ -99,7 +99,10 @@ def _layered_children(layered, md, language: str | None, skip_followups: bool) -
         n = sec["layer"]
         if n == 5 and skip_followups:
             continue  # shown as suggestion buttons below the reply
-        body, quotes = layout.pull_quotes(sec["body"])
+        raw_body = layout.drop_empty_layer_note(sec["body"]) if n in (2, 3) else sec["body"]
+        if not raw_body:
+            continue  # the layer only said there was no relevant graph path
+        body, quotes = layout.pull_quotes(raw_body)
         inner = [md(body)] if body.strip() else []
         if quotes:
             inner.append(
@@ -398,20 +401,13 @@ def create_message_component(
         for p, clean_names, _ in valid_paths:
             for name in clean_names:
                 name_clean = name.strip()
-                if name_clean.lower() not in seen_entities and len(name_clean) >= 2:
+                if name_clean.lower() not in seen_entities and layout.is_entity_label(name_clean):
                     seen_entities.add(name_clean.lower())
                     entity_names.append(name_clean)
 
         for m in re.finditer(r"\*\*([A-Za-z0-9_\-/\s]{2,25})\*\*", main_content):
             cand = m.group(1).strip()
-            if cand.lower() not in seen_entities and cand.lower() not in (
-                "evidence source", "key finding", "direct quote", "causal path",
-                "graph path", "hypothesis", "hypothesis x", "human", "animal",
-                "in vitro", "in vivo", "in silico", "clinical", "review",
-                "original research", "clinical study", "evidence status",
-                "weakest link", "overall causal confidence", "implication",
-                "layer 1", "layer 2", "layer 3", "layer 4", "direct answer",
-            ):
+            if cand.lower() not in seen_entities and layout.is_entity_label(cand):
                 seen_entities.add(cand.lower())
                 entity_names.append(cand)
 

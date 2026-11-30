@@ -113,3 +113,22 @@ def test_layer1_open_others_collapsed():
                 walk(c)
     walk(d)
     assert found == {"1": True, "2": False, "3": False, "4": False, "5": False}
+
+
+def test_empty_graph_layer_is_hidden_and_note_dropped():
+    assert L.drop_empty_layer_note("No graph inference paths relevant to this question.") == ""
+    assert L.drop_empty_layer_note(
+        "No graph inference paths relevant to this question.\n\nStress may act via cortisol.") == "Stress may act via cortisol."
+    assert L.drop_empty_layer_note("目前沒有相關的圖譜推論路徑。") == ""
+    text = FULL.replace("Stress may act through allostatic load [PMID:31073376].",
+                        "No graph inference paths relevant to this question.")
+    dumped = _dump(create_message_component("assistant", text, language="English", suggestions=["q"]))
+    assert "answer-layer-2" not in dumped and "answer-layer-1" in dumped
+
+
+def test_entity_buttons_skip_labels_relations_and_fragments():
+    for bad in ("-", "may regulate", "increases", "Testable Prediction", "Suggested Validation",
+                "Layer 2", "patients", "Hypothesis 1"):
+        assert not L.is_entity_label(bad), bad
+    for good in ("chronic stress", "allostatic load", "TP53", "miR-21", "Alzheimer's disease", "皮質醇"):
+        assert L.is_entity_label(good), good
