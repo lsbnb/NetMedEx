@@ -89,9 +89,11 @@ def test_scope_indicator_observes_scope_changes(callbacks):
 
 def test_clear_resets_both_chats_scope_and_inputs(callbacks, monkeypatch):
     monkeypatch.setattr(module, '_resolve_savepath', lambda value: None)
-    result = callbacks.functions['clear_chat'](1, None)
+    result = callbacks.functions['clear_chat'](1, 0, None)
     assert result[3:5] == (False, False)
-    assert result[8:] == ([], [], 'full', '', '')
+    assert result[8] == []
+    assert len(result[9]) == 1
+    assert result[10:] == ('full', '', '', '', '', False)
 
 
 def test_path_buttons_have_no_competing_server_writer(callbacks):
@@ -198,7 +200,7 @@ def test_failed_scope_rebuild_does_not_use_stale_full_session(callbacks, monkeyp
     result = fn(**values)
     old_session.send_message.assert_not_called()
     assert result[2] == 'Keep my question.'
-    assert result[-2:] == (False, [])
+    assert result[-3:-1] == (False, [])
 
 
 def test_explicit_reset_is_available_even_with_selected_nodes(callbacks):

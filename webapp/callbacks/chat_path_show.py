@@ -261,11 +261,109 @@ def path_nodes(G, resolved: list) -> list:
     return list(dict.fromkeys(out))
 
 
-def _place(new_nodes, nodes, positions, center):
-    """Positions for added nodes: next to the nearest path neighbour on screen."""
+def _edge_score(G, u, v) -> tuple[int, float]:
+    data = G.edges[u, v]
+    support = len(data.get("relations") or {}) or len(data.get("pmids") or ()) or 0
+    strength = float(data.get("evidence_score") or data.get("edge_weight") or 0.0)
+    return (support, strength)
+
+
+def _attach_standalone_nodes(
+    G,
+    chains: list[list],
+    shown_ids: dict | set,
+    active_raw_ids: set | None = None,
+    max_direct: int = 3,
+) -> list[list]:
+    """Attach 1-node chains (e.g. Search/Chat '+ Add' or 'Add all') to the
+    displayed subnetwork so added entities never float as disconnected islands."""
+    shown_set = set(shown_ids)
+    pool = shown_set | {n for c in chains for n in c}
+    priority = set(active_raw_ids or ()) & pool
+    out: list[list] = []
+    seen_pairs: set[frozenset] = set()
+    seen_chains: set[tuple] = set()
+
+    def _emit(c: list):
+        if len(c) == 2:
+            pk = frozenset(c)
+            if pk in seen_pairs:
+                return
+            seen_pairs.add(pk)
+        tk = tuple(c)
+        if tk not in seen_chains:
+            seen_chains.add(tk)
+            out.append(c)
+
+    for chain in chains:
+        if len(chain) >= 2:
+            _emit(chain)
+            continue
+        if not chain:
+            continue
+        n = chain[0]
+        if n not in G:
+            _emit([n])
+            continue
+
+        direct = [nb for nb in G.neighbors(n) if nb != n and nb in pool]
+        direct.sort(
+            key=lambda nb: (
+                nb in priority,
+                nb in shown_set,
+                *_edge_score(G, n, nb),
+            ),
+            reverse=True,
+        )
+        if direct:
+            for nb in direct[:max_direct]:
+                _emit([nb, n])
+            continue
+
+        # No direct neighbor on screen/in batch (e.g. dnmt3a/b before METTL3):
+        # find shortest <= 3-hop bridge to active pathway nodes first, then canvas.
+        candidates = [
+            nb for group in (priority - {n}, pool - priority - {n})
+            for nb in sorted(group, key=lambda x: G.degree(x) if x in G else 0, reverse=True)
+        ]
+        bridged = None
+        best_len = MAX_BRIDGE_HOPS + 2
+        for target in candidates:
+            path = _bridge(G, target, n)
+            if path and (target in priority or len(path) < best_len):
+                bridged = path
+                best_len = len(path)
+                if len(path) == 3:
+                    break
+        _emit(bridged or [n])
+
+    return out
+
+
+def _place(new_nodes, nodes, positions, center, G=None):
+    """Positions for added nodes: next to an already-placed graph neighbor
+    when available, otherwise next to the nearest path neighbour on screen."""
     placed = dict(positions)
     out = {}
+    anchor_counts: dict = {}
     for k, n in enumerate(new_nodes):
+        anchor_node = None
+        if G is not None and n in G:
+            nbrs = [nb for nb in G.neighbors(n) if nb in placed]
+            if nbrs:
+                anchor_node = max(
+                    nbrs,
+                    key=lambda nb: (nb in positions, G.degree(nb)),
+                )
+        if anchor_node is not None:
+            ax, ay = placed[anchor_node]
+            slot = anchor_counts.get(anchor_node, 0)
+            anchor_counts[anchor_node] = slot + 1
+            angle = 2 * math.pi * (slot + 1) / (max(len(new_nodes), slot + 2)) + 0.6
+            out[n] = (ax + 160 * math.cos(angle), ay + 160 * math.sin(angle))
+            placed[n] = out[n]
+            continue
+
         i = nodes.index(n)
         anchor = None
         for step in range(1, len(nodes)):
@@ -347,6 +445,16 @@ def callbacks(app):
             for el in elements
             if "raw_node_id" in el.get("data", {})
         }
+        existing = list(existing_highlights) if isinstance(existing_highlights, list) else []
+        id_to_raw = {str(cid): raw for raw, cid in shown_ids.items()}
+        active_raw_ids = {
+            id_to_raw[str(cid)]
+            for item in existing
+            if isinstance(item, dict)
+            for cid in (item.get("path") or [])
+            if str(cid) in id_to_raw
+        }
+
         if request.get("raw_paths"):
             # Bridge paths from Find Bridges: exact graph paths, given by node id.
             by_str = {str(n): n for n in G.nodes}
@@ -360,7 +468,14 @@ def callbacks(app):
         else:
             steps = resolve_steps(G, names, set(shown_ids))
             missing = [nm for nm, st in zip(names, steps, strict=True) if not st]
-            chains = link_steps(G, steps)
+            if request.get("entity_sync"):
+                chains = [[n] for step in steps for n in step]
+            else:
+                chains = link_steps(G, steps)
+
+        chains = _attach_standalone_nodes(
+            G, chains, shown_ids, active_raw_ids=active_raw_ids
+        )
         nodes = list(dict.fromkeys(n for chain in chains for n in chain))
         if not nodes:
             return no_update, no_update, no_update, {
@@ -371,10 +486,12 @@ def callbacks(app):
         new_nodes = [n for n in nodes if n not in shown_ids]
         new_elements = []
         if new_nodes:
+            req_pos = request.get("positions") or {}
+            by_str_nodes = {str(n): n for n in G.nodes}
             positions = {
-                n: (p["x"], p["y"])
-                for n, p in ((n, (request.get("positions") or {}).get(str(n))) for n in nodes)
-                if isinstance(p, dict) and "x" in p
+                by_str_nodes[k]: (p["x"], p["y"])
+                for k, p in req_pos.items()
+                if k in by_str_nodes and isinstance(p, dict) and "x" in p
             }
             center = request.get("center") or {}
             path_pairs = {
@@ -384,7 +501,7 @@ def callbacks(app):
             }
             new_elements = build_path_elements(
                 G, new_nodes, shown_ids,
-                _place(new_nodes, nodes, positions, (center.get("x", 0.0), center.get("y", 0.0))),
+                _place(new_nodes, nodes, positions, (center.get("x", 0.0), center.get("y", 0.0)), G=G),
                 path_pairs=path_pairs if path_pairs else None,
             )
 
@@ -398,7 +515,6 @@ def callbacks(app):
         # Additive merge whenever a pathway network is already active on screen
         # (Find Bridges OR Chat path click): adds the new nodes/edges into the
         # existing network in violet without wiping the user's current view.
-        existing = list(existing_highlights) if isinstance(existing_highlights, list) else []
         merge_mode = bool(request.get("merge")) or len(existing) > 0
         if merge_mode and existing:
             keep_context = all(

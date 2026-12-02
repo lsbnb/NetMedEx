@@ -751,6 +751,13 @@ chat_modal = html.Div(
                         html.Div(
                             [
                                 dbc.Button(
+                                    html.I(className="bi bi-trash"),
+                                    id="modal-clear-chat-btn",
+                                    color="link",
+                                    className="floating-win-btn me-1",
+                                    title="Clear conversation / 清除對話紀錄",
+                                ),
+                                dbc.Button(
                                     html.I(className="bi bi-window", id="floating-chat-layout-icon"),
                                     id="floating-chat-layout-btn",
                                     color="link",

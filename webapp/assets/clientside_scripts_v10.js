@@ -98,7 +98,7 @@ function netmedexEnsureVisible(cy, ids) {
 }
 function netmedexClearPathFocus() {
   window._netmedexActivePathJson = null;
-  document.querySelectorAll(".entity-focus-btn.active, .chat-path-line.active").forEach((b) => b.classList.remove("active"));
+  document.querySelectorAll(".entity-focus-btn.active, .chat-path-line.active, .chat-entity-chip.active").forEach((b) => b.classList.remove("active"));
   document.querySelectorAll(".path-focus-btn").forEach((button) => {
     button.classList.remove("active");
     button.setAttribute("aria-pressed", "false");
@@ -2223,7 +2223,7 @@ document.addEventListener("click", function (e) {
     let names = [];
     try { names = JSON.parse(syncBtn.getAttribute("data-sync-entities") || "[]"); } catch (err) { names = []; }
     if (names.length && typeof window.netmedexRequestPath === "function") {
-      window.netmedexRequestPath({ names: names, merge: true, no_spotlight: true }, syncBtn);
+      window.netmedexRequestPath({ names: names, merge: true, no_spotlight: true, entity_sync: true }, syncBtn);
     }
     return;
   }
@@ -2536,7 +2536,11 @@ function netmedexFindByName(cy, entityName) {
 
 document.addEventListener("click", function (event) {
   const button = event.target.closest(".entity-focus-btn");
-  if (!button) return;
+  if (button) netmedexFocusEntity(button);
+});
+
+// Shared by the entity buttons under a reply and the inline entity chips in its text.
+function netmedexFocusEntity(button) {
   const entityName = button.getAttribute("data-entity");
   if (!entityName) return;
   if (button.classList.contains("active")) {
@@ -2563,7 +2567,7 @@ document.addEventListener("click", function (event) {
     }
     return;
   }
-  document.querySelectorAll(".path-focus-btn.active, .entity-focus-btn.active, .chat-path-line.active")
+  document.querySelectorAll(".path-focus-btn.active, .entity-focus-btn.active, .chat-path-line.active, .chat-entity-chip.active")
     .forEach((b) => { b.classList.remove("active"); b.setAttribute("aria-pressed", "false"); });
   button.classList.add("active");
   const node = targets[0];
@@ -2572,7 +2576,7 @@ document.addEventListener("click", function (event) {
       path: [node.id()], names: [node.data("name") || entityName], keep_context: false, source: "chat_entity",
     }]
   });
-});
+}
 
 // Global initialization and cleanup
 (function () {
@@ -4467,3 +4471,175 @@ document.addEventListener("click", function (e) {
     e.stopPropagation();
   }
 }, true);
+
+// Inline entity chips + network-to-chat highlight.
+// - In assistant replies, the first mention of each entity that is a node on the current
+//   network becomes a chip: hover marks the node, click focuses it (netmedexFocusEntity).
+// - Tapping a node on the network highlights the reply sentences that mention it and
+//   scrolls the chat to the latest one; tapping the background clears it.
+// Only text nodes are wrapped; links, code, headings and labels are left alone.
+(function netmedexChatEntityChips() {
+  const GENERIC = new Set([
+    "human", "humans", "patient", "patients", "cell", "cells", "mice", "mouse", "rats", "rat", "study", "studies",
+    "disease", "diseases", "treatment", "therapy", "population", "populations", "frequency", "localization",
+    "retention", "expression", "level", "levels", "risk", "effect", "effects", "role", "function", "mechanism",
+    "pathway", "outcome", "outcomes", "review", "infection", "remission", "diet", "lipid", "protein", "gene",
+    "genes", "mutation", "mutations", "cancer", "tumor", "tumour", "children", "adults", "women", "men",
+  ]);
+  const SKIP = "a, code, pre, h1, h2, h3, h4, summary, .chat-entity-chip, .answer-summary-label, .answer-layer-title";
+  let index = null;   // {sig, regex, byName}
+
+  function graph() {
+    return typeof netmedexChatGraph === "function" ? netmedexChatGraph() : null;
+  }
+
+  function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+
+  function buildIndex(cy) {
+    const nodes = cy.nodes().filter((n) => !n.isParent() && n.style("display") !== "none");
+    const sig = nodes.length + ":" + (nodes.length ? nodes[0].id() + nodes[nodes.length - 1].id() : "");
+    if (index && index.sig === sig) return index;
+    const byName = new Map();
+    nodes.forEach(function (n) {
+      const name = String(n.data("name") || n.data("label") || "").trim();
+      const low = name.toLowerCase();
+      if (name.length < 3 || name.length > 60 || GENERIC.has(low) || /^\d+$/.test(name)) return;
+      if (!byName.has(low)) byName.set(low, n.id());
+    });
+    const names = Array.from(byName.keys()).sort((a, b) => b.length - a.length).slice(0, 4000);
+    index = {
+      sig: sig, byName: byName,
+      regex: names.length ? new RegExp("(?<![\\p{L}\\p{N}])(" + names.map(escapeRe).join("|") + ")(?![\\p{L}\\p{N}])", "giu") : null,
+    };
+    return index;
+  }
+
+  function wrapMessage(root, idx) {
+    const seen = new Set();
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (t) {
+        if (!t.nodeValue || t.nodeValue.trim().length < 3) return NodeFilter.FILTER_REJECT;
+        return t.parentElement && t.parentElement.closest(SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    const texts = [];
+    while (walker.nextNode()) texts.push(walker.currentNode);
+    texts.forEach(function (t) {
+      const text = t.nodeValue;
+      idx.regex.lastIndex = 0;
+      let m, last = 0, frag = null;
+      while ((m = idx.regex.exec(text))) {
+        const low = m[1].toLowerCase();
+        if (seen.has(low)) continue;
+        seen.add(low);
+        frag = frag || document.createDocumentFragment();
+        frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+        const chip = document.createElement("span");
+        chip.className = "chat-entity-chip";
+        chip.textContent = m[1];
+        chip.setAttribute("data-entity", m[1]);
+        chip.setAttribute("data-node-id", idx.byName.get(low));
+        chip.title = "Click to focus '" + m[1] + "' on the network";
+        frag.appendChild(chip);
+        last = m.index + m[1].length;
+      }
+      if (frag) {
+        frag.appendChild(document.createTextNode(text.slice(last)));
+        t.parentNode.replaceChild(frag, t);
+      }
+    });
+  }
+
+  function decorate() {
+    const cy = graph();
+    if (!cy || !cy.nodes().length) return;
+    const idx = buildIndex(cy);
+    if (!idx.regex) return;
+    document.querySelectorAll("#chat-messages .chat-message-assistant .message-bubble, #modal-chat-content .chat-message-assistant .message-bubble")
+      .forEach(function (bubble) {
+        // dcc.Markdown renders asynchronously: only mark a block once it has text.
+        bubble.querySelectorAll(".message-text").forEach(function (root) {
+          if (root.dataset.chipSig === idx.sig || !(root.textContent || "").trim()) return;
+          root.dataset.chipSig = idx.sig;
+          wrapMessage(root, idx);
+        });
+      });
+  }
+
+  let timer = null;
+  function schedule() { clearTimeout(timer); timer = setTimeout(decorate, 300); }
+
+  // Hover marks the node on the network (bypass style, removed on leave).
+  document.addEventListener("mouseover", function (e) {
+    const chip = e.target.closest && e.target.closest(".chat-entity-chip");
+    const cy = chip && graph();
+    if (!cy) return;
+    const node = cy.getElementById(chip.getAttribute("data-node-id"));
+    if (node && node.length) node.style({ "overlay-color": "#f59e0b", "overlay-opacity": 0.35, "overlay-padding": 6 });
+  });
+  document.addEventListener("mouseout", function (e) {
+    const chip = e.target.closest && e.target.closest(".chat-entity-chip");
+    const cy = chip && graph();
+    if (!cy) return;
+    const node = cy.getElementById(chip.getAttribute("data-node-id"));
+    if (node && node.length) node.removeStyle("overlay-color overlay-opacity overlay-padding");
+  });
+  // Capture phase: a chip inside a clickable path line focuses the entity, not the path.
+  document.addEventListener("click", function (e) {
+    const chip = e.target.closest && e.target.closest(".chat-entity-chip");
+    if (!chip) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (typeof netmedexFocusEntity === "function") netmedexFocusEntity(chip);
+  }, true);
+
+  // Network -> chat: highlight the reply sentences that mention the tapped node.
+  function clearHits() {
+    document.querySelectorAll(".chat-mention-hit").forEach((el) => el.classList.remove("chat-mention-hit"));
+  }
+  function showMentions(node) {
+    clearHits();
+    const id = node.id();
+    const name = String(node.data("name") || node.data("label") || "").trim().toLowerCase();
+    if (name.length < 3) return;
+    const hits = [];
+    document.querySelectorAll("#chat-messages .chat-message-assistant .message-text, #modal-chat-content .chat-message-assistant .message-text")
+      .forEach(function (root) {
+        root.querySelectorAll("li, p, td").forEach(function (block) {
+          if (block.querySelector("li, p")) return;  // innermost blocks only
+          const chipHit = block.querySelector('.chat-entity-chip[data-node-id="' + CSS.escape(id) + '"]');
+          if (chipHit || (block.textContent || "").toLowerCase().includes(name)) hits.push(block);
+        });
+      });
+    hits.forEach((b) => b.classList.add("chat-mention-hit"));
+    const last = hits[hits.length - 1];
+    if (last && last.offsetParent !== null) last.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  function bindGraph() {
+    const cy = graph();
+    if (!cy || cy._chatMentionsBound) return;
+    cy._chatMentionsBound = true;
+    cy.on("tap", "node", (evt) => showMentions(evt.target));
+    cy.on("tap", function (evt) { if (evt.target === cy) clearHits(); });
+    index = null;
+    schedule();
+  }
+
+  function attach() {
+    ["chat-messages", "modal-chat-content"].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (!el || el._chipObserver) return;
+      el._chipObserver = new MutationObserver(function (muts) {
+        const external = muts.some((m) => Array.from(m.addedNodes || []).some(
+          (n) => n.nodeType === 1 && !n.classList.contains("chat-entity-chip")));
+        if (external) schedule();
+      });
+      el._chipObserver.observe(el, { childList: true, subtree: true });
+    });
+    bindGraph();
+    schedule();
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", attach);
+  else attach();
+  setInterval(attach, 3000);  // chat panel / network may mount later or be rebuilt
+})();

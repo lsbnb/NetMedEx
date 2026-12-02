@@ -3,6 +3,7 @@
 import networkx as nx
 
 from webapp.callbacks.chat_path_show import (
+    _attach_standalone_nodes,
     _place,
     build_path_elements,
     link_steps,
@@ -102,3 +103,49 @@ def test_generic_category_expands_to_members_linked_to_the_path():
     # Nothing linked: the most-cited members instead of nothing
     lone = resolve_steps(G, ["microRNA", "osteoblasts"], set())
     assert lone[0][0] == "M2"
+
+
+def test_standalone_added_nodes_attach_and_place_next_to_subnetwork():
+    G = nx.Graph()
+    G.add_node("MET", name="metformin", type="Chemical")
+    G.add_node("LET7B", name="let-7b", type="Gene")
+    G.add_node("METTL3", name="METTL3", type="Gene")
+    G.add_node("DNMT", name="dnmt3a/b", type="Gene")
+    G.add_node("NKAP", name="NKAP", type="Gene")
+    G.add_node("HNRNP", name="HNRNPA2B1", type="Gene")
+    _edge(G, "MET", "LET7B")
+    _edge(G, "LET7B", "METTL3")
+    _edge(G, "METTL3", "DNMT")
+    _edge(G, "LET7B", "NKAP")
+    _edge(G, "LET7B", "HNRNP")
+
+    shown = {"MET": "n_met", "LET7B": "n_let7b"}
+
+    # 1. Single node NKAP attaches directly to let-7b and places near let-7b
+    attached_nkap = _attach_standalone_nodes(G, [["NKAP"]], shown, active_raw_ids={"LET7B"})
+    assert attached_nkap == [["LET7B", "NKAP"]]
+    pos = _place(
+        ["NKAP"],
+        ["LET7B", "NKAP"],
+        {"MET": (0.0, 0.0), "LET7B": (300.0, 200.0)},
+        (900.0, 900.0),
+        G=G,
+    )
+    nx_, ny_ = pos["NKAP"]
+    assert abs(((nx_ - 300.0) ** 2 + (ny_ - 200.0) ** 2) ** 0.5 - 160.0) < 1e-6
+
+    # 2. dnmt3a/b added before METTL3 bridges through METTL3 -> let-7b
+    bridged_dnmt = _attach_standalone_nodes(G, [["DNMT"]], shown, active_raw_ids={"LET7B"})
+    assert bridged_dnmt == [["LET7B", "METTL3", "DNMT"]]
+
+    # 3. Entity-sync batch ('Add all') connects every node cleanly with len >= 2
+    batch = _attach_standalone_nodes(
+        G,
+        [["METTL3"], ["DNMT"], ["NKAP"], ["HNRNP"]],
+        shown,
+        active_raw_ids={"LET7B"},
+    )
+    assert all(len(c) >= 2 for c in batch)
+    assert any(set(c) == {"METTL3", "DNMT"} for c in batch)
+    assert any(set(c) == {"LET7B", "NKAP"} for c in batch)
+    assert any(set(c) == {"LET7B", "HNRNP"} for c in batch)

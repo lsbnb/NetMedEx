@@ -1125,6 +1125,30 @@ def callbacks(app):
 
         history_file = _pathlib.Path(savepath["graph"]).parent / "chat_history.json"
 
+        # Cross-worker consistency: if another worker cleared chat (bumping
+        # chat_scope.json's revision or deleting chat_history.json), evict any
+        # stale in-memory session on this worker so it cannot resurrect old turns.
+        if session_key in _sessions:
+            try:
+                disk_scope = read_chat_scope(session_key)
+                if (
+                    scope_signature(disk_scope) != _sessions[session_key].get("scope_signature")
+                    or (not history_file.exists() and bool(disk_scope.get("revision")))
+                ):
+                    stale = _sessions.pop(session_key, None)
+                    stale_gr = getattr(
+                        getattr((stale or {}).get("session"), "graph_retriever", None),
+                        "node_rag",
+                        None,
+                    )
+                    if stale_gr is not None:
+                        try:
+                            stale_gr.close()
+                        except Exception:
+                            pass
+            except (ValueError, OSError):
+                _sessions.pop(session_key, None)
+
         has_history_in_memory = (
             session_key in _sessions
             and _sessions[session_key].get("session")
@@ -2500,29 +2524,33 @@ def callbacks(app):
             if original_q:
                 prompt = (
                     f"請根據目前畫面上策展好的子網路（所有可見節點、方向性路徑、橋接路徑與對應文獻），"
-                    f"直接且明確地回答我一開始的研究問題：「{original_q}」。"
-                    "請先給出核心結論，清楚區分多篇原始研究共識、單篇實驗研究與綜述文獻，並指出最關鍵的調控機制與最值得驗證的實驗假說。"
+                    f"以不重複的精簡報告結構直接回答我的研究問題：「{original_q}」。"
+                    "請先給出 2–3 句核心結論，接著用一張證據分級表清楚區分「多篇原始研究共識／單篇實驗研究／臨床研究／綜述文獻」，"
+                    "並聚焦指出最關鍵的 1–2 個調控機制與最值得驗證的實驗假說（各段落切勿重複貼上相同內容）。"
                 )
             else:
                 prompt = (
                     "請根據目前畫面上策展好的子網路（所有可見節點、方向性路徑、橋接路徑與對應文獻），"
-                    "直接歸納最核心的生物調控結論，區分多篇原始研究共識與單篇／綜述證據，並提出最值得驗證的關鍵假說。"
+                    "以不重複的精簡報告結構先給出 2–3 句核心結論，再用證據分級表區分多篇原始研究共識與單篇／綜述證據，"
+                    "並聚焦提出最關鍵的 1–2 個調控機制與最值得驗證的實驗假說。"
                 )
         else:
             if original_q:
                 prompt = (
                     f"Based on the currently displayed curated subnetwork (all visible nodes, directional pathways, "
-                    f"bridges, and their supporting papers), synthesize a decisive, conclusion-first answer to my "
-                    f"original research question: \"{original_q}\". Clearly distinguish multi-study original research "
-                    "consensus from single-study or review-only evidence, highlight the top candidate regulatory "
-                    "mechanisms, and identify the highest-priority experimental validation."
+                    f"bridges, and supporting papers), answer my original research question concisely without repeating "
+                    f"findings across sections: \"{original_q}\". Start with a 2–3 sentence core takeaway, include the "
+                    "compact evidence-tier summary table distinguishing multi-study original research consensus vs. "
+                    "single-study vs. clinical vs. review-only evidence, and highlight the top 1–2 regulatory mechanisms "
+                    "with the highest-priority experimental validation hypotheses."
                 )
             else:
                 prompt = (
                     "Based on the currently displayed curated subnetwork (all visible nodes, directional pathways, "
-                    "bridges, and their supporting papers), synthesize the core regulatory conclusions, distinguish "
-                    "multi-study original research consensus from single-study or review-only evidence, and propose "
-                    "the highest-priority experimental validation."
+                    "bridges, and supporting papers), synthesize a non-redundant report: start with a 2–3 sentence "
+                    "core takeaway, include the evidence-tier summary table distinguishing multi-study original research "
+                    "consensus vs. single-study vs. clinical vs. review-only evidence, and highlight the top 1–2 regulatory "
+                    "mechanisms and highest-priority experimental validation hypotheses."
                 )
 
         return prompt, "chat", True, True
@@ -2533,12 +2561,13 @@ def callbacks(app):
             Output("modal-chat-content", "children", allow_duplicate=True),
             Output("chat-input-box", "value", allow_duplicate=True),
             Output("modal-chat-input", "value", allow_duplicate=True),
-            Output("chat-processing-status", "children"),
-            Output("modal-chat-processing-status", "children"),
+            Output("chat-processing-status", "children", allow_duplicate=True),
+            Output("modal-chat-processing-status", "children", allow_duplicate=True),
             Output("suggested-question-store", "data", allow_duplicate=True),
             Output("chat-send-btn", "disabled", allow_duplicate=True),
             Output("modal-chat-send-btn", "disabled", allow_duplicate=True),
             Output("twohop-highlight-paths", "data", allow_duplicate=True),
+            Output("clear-chat-btn", "style", allow_duplicate=True),
         ],
         [
             Input("chat-send-btn", "n_clicks"),
@@ -2596,7 +2625,6 @@ def callbacks(app):
             (Output("chat-reset-scope-btn", "disabled", allow_duplicate=True), True, False),
             (Output("chat-send-btn", "disabled", allow_duplicate=True), True, False),
             (Output("modal-chat-send-btn", "disabled", allow_duplicate=True), True, False),
-            (Output("clear-chat-btn", "disabled"), True, False),
         ],
         prevent_initial_call=True,
     )
@@ -2774,6 +2802,7 @@ def callbacks(app):
                 False,
                 False,
                 [],
+                no_update,
             )
 
         session_data = _sessions[savepath["graph"]]
@@ -2870,6 +2899,13 @@ def callbacks(app):
                     logger.warning(f"Auditor LLM setup fallback to main chat LLM: {_ae}")
                     auditor_llm_client = getattr(session, "llm", None)
 
+            pre_send_sig = None
+            if savepath:
+                try:
+                    pre_send_sig = scope_signature(read_chat_scope(savepath["graph"]))
+                except (ValueError, OSError):
+                    pre_send_sig = None
+
             response = session.send_message(
                 user_input,
                 session_language=effective_language,
@@ -2883,6 +2919,18 @@ def callbacks(app):
                 auditor_llm=auditor_llm_client,
                 enable_audit=enable_auditor,
             )
+
+            if savepath and pre_send_sig is not None:
+                try:
+                    post_send_sig = scope_signature(read_chat_scope(savepath["graph"]))
+                except (ValueError, OSError):
+                    post_send_sig = None
+                if post_send_sig and post_send_sig != pre_send_sig:
+                    logger.info(
+                        "send_message: conversation cleared/reset while LLM call was in flight; discarding stale reply"
+                    )
+                    _sessions.pop(savepath["graph"], None)
+                    raise dash.exceptions.PreventUpdate
 
             if response["success"]:
                 # Use returned message objects for stability instead of relying on history indexing
@@ -3020,8 +3068,11 @@ def callbacks(app):
                 False,
                 False,
                 no_update,
+                {"display": "inline-block"},
             )
 
+        except dash.exceptions.PreventUpdate:
+            raise
         except Exception as e:
             logger.error(f"Error sending message: {e}")
             from webapp.components.chat import create_message_component
@@ -3045,6 +3096,7 @@ def callbacks(app):
                 False,
                 False,
                 no_update,
+                {"display": "inline-block"},
             )
         finally:
             worker_lock.release()
@@ -3066,17 +3118,34 @@ def callbacks(app):
             Output("chat-scope-state", "data", allow_duplicate=True),
             Output("chat-input-box", "value", allow_duplicate=True),
             Output("modal-chat-input", "value", allow_duplicate=True),
+            Output("chat-processing-status", "children", allow_duplicate=True),
+            Output("modal-chat-processing-status", "children", allow_duplicate=True),
+            Output("modal-chat-send-btn", "disabled", allow_duplicate=True),
         ],
-        Input("clear-chat-btn", "n_clicks"),
+        [
+            Input("clear-chat-btn", "n_clicks"),
+            Input("modal-clear-chat-btn", "n_clicks"),
+        ],
         State("current-session-path", "data"),
         prevent_initial_call=True,
     )
-    def clear_chat(n_clicks, session_data):
+    def clear_chat(n_clicks, modal_n_clicks, session_data):
         """Clear chat history, reset session, and remove sub-network highlighting"""
         global _sessions
 
-        if not n_clicks:
+        if not n_clicks and not modal_n_clicks:
             raise dash.exceptions.PreventUpdate
+
+        try:
+            ctx = dash.callback_context
+            trigger_id = (
+                ctx.triggered[0]["prop_id"].split(".")[0]
+                if getattr(ctx, "triggered", None)
+                else "clear-chat-btn"
+            )
+        except dash.exceptions.MissingCallbackContextException:
+            trigger_id = "modal-clear-chat-btn" if modal_n_clicks and not n_clicks else "clear-chat-btn"
+        logger.info("clear_chat triggered by %s", trigger_id)
 
         # Clear session
         try:
@@ -3085,16 +3154,24 @@ def callbacks(app):
             savepath = None
 
         if savepath and savepath["graph"] in _sessions:
-            session_data = _sessions.pop(savepath["graph"])
-            gr = getattr(
-                getattr(session_data.get("session"), "graph_retriever", None), "node_rag", None
-            )
-            if gr is not None:
-                gr.close()
-            session_data["session"].clear()
-            session_data["rag"].clear()
+            cached_session = _sessions.pop(savepath["graph"], None) or {}
+            try:
+                gr = getattr(
+                    getattr(cached_session.get("session"), "graph_retriever", None),
+                    "node_rag",
+                    None,
+                )
+                if gr is not None:
+                    gr.close()
+                if cached_session.get("session") is not None:
+                    cached_session["session"].clear()
+                if cached_session.get("rag") is not None:
+                    cached_session["rag"].clear()
+            except Exception as _ce:
+                logger.warning("clear_chat in-memory cleanup warning: %s", _ce)
 
-        # Delete chat history file from disk
+        # Delete chat history file from disk and bump chat_scope revision so
+        # other workers or in-flight LLM turns cannot restore stale history.
         if savepath:
             write_chat_scope(savepath["graph"], reset_history=True)
             _mark_session_scope(savepath["graph"])
@@ -3121,6 +3198,7 @@ def callbacks(app):
                 id="chat-welcome-message",
             )
         ]
+        modal_messages = [rename_suggested_question_ids(m, suffix="-modal") for m in messages]
 
         return (
             messages,
@@ -3132,10 +3210,13 @@ def callbacks(app):
             None,
             {"display": "none"},
             [],  # Clear sub-network highlight paths
-            [],  # Clear expanded chat too
+            modal_messages,  # Show clean welcome message in floating AI Assistant
             "full",  # Reset the scope indicator
             "",
             "",
+            "",  # chat-processing-status
+            "",  # modal-chat-processing-status
+            False,  # modal-chat-send-btn.disabled
         )
 
     @app.callback(
