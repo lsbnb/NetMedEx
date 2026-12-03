@@ -1626,6 +1626,10 @@ def callbacks(app):
 
             env_vars["LLM_PROVIDER"] = provider
             if provider == "openai":
+                env_openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+                if env_openai_key == "local-dummy-key":
+                    env_openai_key = ""
+                openai_api_key = (openai_api_key or "").strip() or env_openai_key
                 if not openai_api_key or not openai_api_key.startswith("sk-"):
                     return "⚠️ Please enter a valid OpenAI API key before saving"
                 model = (
@@ -1707,7 +1711,9 @@ def callbacks(app):
                 env_vars["LOCAL_LLM_API_KEY"] = "local-dummy-key"
                 env_vars["LOCAL_LLM_BASE_URL"] = resolved_local_url
                 env_vars["LOCAL_LLM_MODEL"] = local_model
-                env_vars["OPENAI_API_KEY"] = "local-dummy-key"
+                # Do NOT overwrite real OPENAI_API_KEY with local-dummy-key.
+                if env_vars.get("OPENAI_API_KEY") == "local-dummy-key":
+                    env_vars.pop("OPENAI_API_KEY", None)
                 env_vars["OPENAI_BASE_URL"] = resolved_local_url
                 env_vars["OPENAI_MODEL"] = local_model
                 env_vars["EMBEDDING_MODEL"] = "nomic-embed-text"
@@ -1765,6 +1771,7 @@ def callbacks(app):
                     f.write("\n# Other Configuration\n")
                     for key, value in other_vars.items():
                         f.write(f"{key}={value}\n")
+            os.chmod(env_path, 0o600)
 
             from webapp.llm import initialize_llm_client_from_settings
 

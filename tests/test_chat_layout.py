@@ -41,9 +41,13 @@ def test_citations_numbered_in_order_of_first_appearance():
     order = L.cited_pmids(text)
     assert order == ["2222222", "1111111"]
     out = L.number_citations(text, order, {"1111111": 'Paper "one" (2020)'})
-    assert '[\\[1\\]](https://pubmed.ncbi.nlm.nih.gov/2222222/ "PMID 2222222")' in out
-    # grouped citations are joined, quotes in titles are made safe, no space before punctuation
-    assert "PMID 1111111: Paper 'one' (2020)\")[\\[1\\]]" in out
+    assert '[PMID:2222222](https://pubmed.ncbi.nlm.nih.gov/2222222/ "PMID 2222222")' in out
+    # grouped citations are joined cleanly, quotes in titles are made safe, no space before punctuation
+    assert (
+        "[PMID:1111111](https://pubmed.ncbi.nlm.nih.gov/1111111/ \"PMID 1111111: Paper 'one' (2020)\") "
+        '[PMID:2222222](https://pubmed.ncbi.nlm.nih.gov/2222222/ "PMID 2222222").'
+    ) in out
+    assert "[\\[1\\]]" not in out
     assert out.rstrip().endswith(").")
     assert ";" not in out
 

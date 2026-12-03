@@ -1210,23 +1210,69 @@ sidebar_toggle = dbc.Tabs(
     persistence_type="session",
 )
 
-# Header row containing tabs and settings
+# Header row containing tabs, settings trigger, and collapse button in one clean row
 header_row = html.Div(
     [
         sidebar_toggle,
         html.Div(
             [
-                html.Small("v2.0.0", className="text-muted", style={"fontSize": "0.7rem"}),
                 advanced_settings,
+                dbc.Button(
+                    html.I(className="bi bi-chevron-double-left"),
+                    id="sidebar-inline-collapse-btn",
+                    color="light",
+                    size="sm",
+                    className="sidebar-inline-collapse-btn",
+                    title="Collapse sidebar to slim icon rail",
+                ),
             ],
-            className="d-flex flex-column align-items-center ms-auto",
+            className="sidebar-header-actions d-flex align-items-center gap-1 ms-2 flex-shrink-0",
         ),
     ],
-    className="d-flex align-items-center mb-3",
+    className="sidebar-header-bar d-flex align-items-center mb-3",
+)
+
+sidebar_mini_rail = html.Div(
+    [
+        dbc.Button(
+            html.I(className="bi bi-chevron-double-right"),
+            id="sidebar-rail-expand-btn",
+            color="light",
+            size="sm",
+            className="rail-btn",
+            title="Expand sidebar",
+        ),
+        html.Div(className="rail-divider"),
+        html.Button(
+            html.I(className="bi bi-search"),
+            type="button",
+            className="btn rail-btn rail-tab-btn",
+            title="Search & Pipeline",
+            **{"data-rail-tab": "search"},
+        ),
+        html.Button(
+            html.I(className="bi bi-diagram-3"),
+            type="button",
+            className="btn rail-btn rail-tab-btn",
+            title="Graph Controls & Path Search",
+            **{"data-rail-tab": "graph"},
+        ),
+        html.Button(
+            html.I(className="bi bi-chat-dots"),
+            type="button",
+            className="btn rail-btn rail-tab-btn",
+            title="Chat Settings & Scope",
+            **{"data-rail-tab": "chat"},
+        ),
+        html.Span("V2", className="rail-version-pill"),
+    ],
+    id="sidebar-mini-rail",
 )
 
 sidebar = html.Div(
     [
+        sidebar_mini_rail,
+        html.Div(className="sidebar-resizer", id="sidebar-resizer", title="Drag to resize sidebar"),
         header_row,
         search_panel,
         graph_settings_panel,

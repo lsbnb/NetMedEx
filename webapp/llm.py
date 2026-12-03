@@ -196,7 +196,8 @@ def get_provider_api_key(provider: str | None, explicit_key: str | None = None) 
         return os.getenv("GROQ_API_KEY")
     if raw_provider == "anthropic":
         return os.getenv("ANTHROPIC_API_KEY")
-    return os.getenv("OPENAI_API_KEY")
+    key = os.getenv("OPENAI_API_KEY")
+    return None if (key or "").strip() == "local-dummy-key" else key
 
 
 def normalize_model_for_provider(provider: str | None, model: str | None) -> str:
@@ -387,7 +388,8 @@ class LLMClient:
             self.base_url = ANTHROPIC_BASE_URL
             self.model = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6")
         else:
-            self.api_key = os.getenv("OPENAI_API_KEY")
+            key = os.getenv("OPENAI_API_KEY")
+            self.api_key = None if (key or "").strip() == "local-dummy-key" else key
             self.base_url = self.base_url or OPENAI_BASE_URL
         self.model = normalize_model_for_provider(self.provider, self.model)
 
@@ -508,6 +510,7 @@ class LLMClient:
                     api_key=self.api_key,
                     base_url=self.base_url,
                     default_headers=extra_headers,
+                    max_retries=0 if self.provider == "local" else 2,
                 )
                 logger.info(
                     f"LLM Client initialized with provider: {self.provider}, model: {self.model}, embedding: {self.embedding_model}"
@@ -829,6 +832,7 @@ class LLMClient:
                 ],
                 temperature=0.0,
                 max_tokens=1500 if is_reasoning else 200,
+                timeout=60.0,
             )
             self.last_translation_status = "ok"
             return translated

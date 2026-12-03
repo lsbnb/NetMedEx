@@ -68,26 +68,24 @@ def _title_attr(pmid: str, titles: dict | None) -> str:
 
 
 def number_citations(text: str, order: list[str], titles: dict | None = None) -> str:
-    """Replace each PMID citation with a numbered Markdown link; adjacent ones are joined."""
-    index = {p: i + 1 for i, p in enumerate(order)}
+    """Replace each PMID citation with a direct clickable PMID:xxxxxxxx Markdown link."""
 
     def repl(m: re.Match) -> str:
         pmid = m.group(2)
-        n = index.get(pmid)
         url = f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
-        if n is None:
-            return f" [\\[{pmid}\\]]({url}) "
-        return f' [\\[{n}\\]]({url} "{_title_attr(pmid, titles)}") '
+        return f' [PMID:{pmid}]({url} "{_title_attr(pmid, titles)}") '
 
     out = PMID_RE.sub(repl, text or "")
-    # "[1] ; [2]" / "[1], [2]" / "[1]  [2]" -> "[1][2]"
-    link = r'\[\\\[\d+\\\]\]\(\S+(?: "[^"]*")?\)'
-    out = re.sub(rf"({link})\s*[;,]?\s*(?=\[\\\[\d+\\\]\])", r"\1", out)
-    # stray brackets that wrapped a group of PMIDs: "[ [1][2] ]"
-    out = re.sub(r"\[\s+(?=\[\\\[)", "", out)
+    link = r'\[PMID:\d+\]\(\S+(?: "[^"]*")?\)'
+    # Join adjacent citations cleanly with a single space: "PMID:1 ; PMID:2" -> "PMID:1 PMID:2"
+    out = re.sub(rf"({link})\s*[;,]?\s*(?=\[PMID:\d+\]\()", r"\1 ", out)
+    # Remove stray outer brackets that wrapped a group of PMIDs: "[ PMID:1 PMID:2 ]"
+    out = re.sub(r"\[\s+(?=\[PMID:\d+\]\()", "", out)
     out = re.sub(rf"({link})\s+\]", r"\1", out)
-    # no space between a number and the punctuation after it
+    # No space between a PMID link and punctuation after it
     out = re.sub(rf"({link})\s+(?=[.,;:!?)。，；：、）])", r"\1", out)
+    # Collapse duplicate spaces introduced around inline citations
+    out = re.sub(r"  +(?=\[PMID:\d+\]\()", " ", out)
     return out
 
 

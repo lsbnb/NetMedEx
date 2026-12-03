@@ -44,8 +44,8 @@ _ENTITY_NAME_RULE = (
 # "discuss this network", "この図から".
 _DISPLAYED_GRAPH = re.compile(
     r"(此|這|这|本|該|该|目前|當前|当前|上面|上方)(張|张|個|个|一)?(圖|图|網絡|网络|網路|子網絡|子网络|子網路|網絡圖|网络图)"
-    r"|圖中|图中|網絡中|网络中|網路中|畫面|画面"
-    r"|\b(this|the|current|displayed|shown|above)\s+(graph|network|figure|subnetwork|sub-network|map|view)\b"
+    r"|圖中|图中|網絡中|网络中|網路中|畫面|画面|可見節點|可见节点"
+    r"|\b(this|the|current|currently|displayed|shown|curated|above)\s+(?:(?:currently|displayed|shown|curated)\s+)*(graph|network|figure|subnetwork|sub-network|map|view)\b"
     r"|この(図|グラフ|ネットワーク)|図中|(表示中|現在|画面上)の(図|グラフ|ネットワーク)"
     r"|이\s*(그래프|네트워크|그림)|(화면의|현재)\s*(그래프|네트워크)",
     re.IGNORECASE,
@@ -671,19 +671,50 @@ Each question MUST:
         Such messages carry no biomedical query intent, so retrieval should be
         skipped — the LLM already has the answer in its conversation history.
         """
-        msg = user_message
+        msg = user_message.strip()
         msg_lower = msg.lower()
+
+        # Any question referencing the displayed graph/subnetwork or containing
+        # substantive synthesis/research intent must NEVER skip retrieval.
+        if _refers_to_displayed_graph(msg):
+            return False
+        if len(msg) > 90:
+            return False
+        _SUBSTANTIVE_CJK = (
+            "研究問題", "子網路", "子網絡", "方向性", "橋接",
+            "調控機制", "實驗假說", "證據分級", "對應文獻", "可見節點", "文獻",
+        )
+        _SUBSTANTIVE_EN = (
+            "research question", "subnetwork", "pathway", "mechanism",
+            "hypothesis", "evidence-tier", "supporting papers", "literature",
+        )
+        if any(t in msg for t in _SUBSTANTIVE_CJK) or any(t in msg_lower for t in _SUBSTANTIVE_EN):
+            return False
+
+        # Strip negated repeat instructions (e.g. "不重複", "without repeating",
+        # "non-redundant") before checking repeat verbs.
+        msg_no_neg = re.sub(r"(不|勿|切勿|不要|避免|無|非)\s*重複", "", msg)
+        msg_lower_no_neg = re.sub(
+            r"\b(without\s+repeating|do\s+not\s+repeat|don['’]t\s+repeat|not\s+repeat|avoid\s+repeating|non-?redundant)\b",
+            "",
+            msg_lower,
+        )
 
         # CJK signals
         has_prev_ref = any(
-            t in msg for t in ["以上", "上面", "前面", "剛才", "剛剛", "之前的", "上一", "這份", "這個回答", "這個回覆", "內容", "報告", "結果"]
-        )
-        has_repeat_action = any(
-            t in msg for t in ["重複", "重述", "翻譯", "翻成", "再說", "改成", "換成", "轉成", "改用", "改以", "顯示", "呈現"]
+            t in msg
+            for t in [
+                "以上", "上面", "前面", "剛才", "剛剛", "之前的",
+                "上一", "上則", "前一個", "這份", "這個回答", "這個回覆",
+            ]
         )
         has_lang_target = any(
             t in msg for t in ["中文", "繁體", "簡體", "英文", "日文", "日本語", "韓文", "한국어"]
         )
+        has_repeat_action = any(
+            t in msg_no_neg
+            for t in ["重複", "重述", "翻譯", "翻成", "再說", "改成", "換成", "轉成", "改用", "改以"]
+        ) or (has_lang_target and any(t in msg_no_neg for t in ["顯示", "呈現"]))
 
         if has_prev_ref and (has_repeat_action or has_lang_target):
             return True
@@ -691,7 +722,7 @@ Each question MUST:
             return True
         # Short pure language-switch request (e.g. "請用中文", "請改成中文顯示", "改英文")
         # with no biomedical query terms: treat as translating the previous response.
-        if has_lang_target and len(msg.strip()) <= 24 and not any(t in msg for t in self._RELATIONAL_CJK):
+        if has_lang_target and len(msg) <= 24 and not any(t in msg for t in self._RELATIONAL_CJK):
             return True
 
         # English signals
@@ -711,13 +742,13 @@ Each question MUST:
         }
         lang_words = {"chinese", "japanese", "korean", "english", "french", "spanish", "german"}
 
-        has_en_repeat = any(w in msg_lower for w in repeat_words)
+        has_en_repeat = any(w in msg_lower_no_neg for w in repeat_words)
         has_en_prev = any(w in msg_lower for w in prev_words)
         has_en_lang = any(w in msg_lower for w in lang_words)
 
         if has_en_repeat and has_en_prev:
             return True
-        if has_en_repeat and has_en_lang and len(msg.strip()) <= 60 and not self._RELATIONAL_EN.search(msg_lower):
+        if has_en_repeat and has_en_lang and len(msg) <= 60 and not self._RELATIONAL_EN.search(msg_lower):
             return True
 
         return False
@@ -1580,7 +1611,8 @@ Each question MUST:
             # Detect internal bootstrap triggers to auto-skip translation.
             # All internal calls from auto_initialize_chat use the [INTERNAL_BOOTSTRAP] sentinel.
             is_internal = user_message.strip().startswith("[INTERNAL_BOOTSTRAP]")
-            is_meta = self._is_meta_instruction(user_message)
+            has_prior_assistant = any(m.role == "assistant" for m in self.history)
+            is_meta = has_prior_assistant and self._is_meta_instruction(user_message)
 
             needs_translation = (
                 not skip_translation

@@ -126,17 +126,25 @@ def _layered_children(layered, md, language: str | None, skip_followups: bool) -
 
 
 def _reference_list(pmids: list[str], titles: dict | None, language: str | None):
-    """Numbered references in citation order (collapsed); numbers match the [n] in the text."""
+    """Referenced papers in citation order (collapsed), labeled directly by PMID."""
     items = []
     for p in pmids:
         title = str((titles or {}).get(p) or "").strip()
-        li = [html.A(title or f"PMID {p}", href=f"https://pubmed.ncbi.nlm.nih.gov/{p}/", target="_blank")]
+        url = f"https://pubmed.ncbi.nlm.nih.gov/{p}/"
+        li = [
+            html.A(
+                f"PMID:{p}",
+                href=url,
+                target="_blank",
+                className="ref-pmid-badge me-2",
+            )
+        ]
         if title:
-            li.append(html.Span(f" PMID:{p}", className="text-muted"))
+            li.append(html.A(title, href=url, target="_blank", className="text-body text-decoration-none"))
         items.append(html.Li(li))
     return html.Details(
         [html.Summary(_count_label(layout.labels(language)["refs"], len(pmids), language)),
-         html.Ol(items, className="answer-ref-list")],
+         html.Ul(items, className="answer-ref-list")],
         className="message-sources answer-refs mt-2",
     )
 

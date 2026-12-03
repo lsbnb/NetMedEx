@@ -82,7 +82,8 @@ graph = html.Div(
                     title="Use your currently curated/visible subnetwork + original research question to synthesize a focused AI answer",
                 ),
             ],
-            className="d-flex flex-row align-items-center py-2",
+            className="graph-top-bar d-flex flex-row align-items-center py-2",
+            id="graph-top-bar",
         ),
         html.Div(
             [
@@ -135,6 +136,13 @@ graph = html.Div(
                             maxZoom=20,
                         ),
                         snapshot_menu,
+                        html.Button(
+                            [html.I(className="bi bi-chevron-left mb-1"), "CHAT"],
+                            id="chat-edge-restore-btn",
+                            type="button",
+                            className="chat-edge-restore-btn",
+                            title="Open AI Assistant / 開啟 AI 助手",
+                        ),
                     ],
                 ),
                 dcc.Store(id="is-new-graph", data=False),
