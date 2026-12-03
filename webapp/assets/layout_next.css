@@ -1,7 +1,7 @@
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap');
 
 /* ============================================================================
-   NetMedEx V2 — "Scientific Precision" UI Theme (layout_Next preview)
+   NetMedEx V2.1 — "Scientific Precision" UI Theme (layout_Next preview)
    4-tier surface depth:
      Tier 0: Cool Slate Rail Canvas (#DFE6EE)
      Tier 1: Paper-White Section Cards (#FFFFFF) + Tinted Accordion Headers (#E2ECF4)
@@ -706,12 +706,12 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
 .rail-version-pill {
     margin-top: auto;
     font-family: 'JetBrains Mono', monospace;
-    font-size: 0.65rem;
+    font-size: 0.62rem;
     color: var(--nm-teal);
     background: var(--nm-teal-soft);
     border: 1px solid var(--nm-teal-border);
     border-radius: 6px;
-    padding: 2px 5px;
+    padding: 2px 4px;
     font-weight: 600;
 }
 

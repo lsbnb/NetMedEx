@@ -1264,7 +1264,7 @@ sidebar_mini_rail = html.Div(
             title="Chat Settings & Scope",
             **{"data-rail-tab": "chat"},
         ),
-        html.Span("V2", className="rail-version-pill"),
+        html.Span("V2.1", className="rail-version-pill"),
     ],
     id="sidebar-mini-rail",
 )

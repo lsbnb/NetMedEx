@@ -1,5 +1,5 @@
 /**
- * NetMedEx V2 — layout_Next interactive rail, drag-resize & chat dock controls.
+ * NetMedEx V2.1 — layout_Next interactive rail, drag-resize & chat dock controls.
  */
 (function netmedexLayoutNextInit() {
   const WIDTH_KEY = "netmedex_sidebar_width_v2";

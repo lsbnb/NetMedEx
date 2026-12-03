@@ -534,7 +534,7 @@ chat_messages = html.Div(
         html.Div(
             [
                 html.Div(
-                    "💬 Welcome to NetMedEx V2 Chat!",
+                    "💬 Welcome to NetMedEx V2.1 Chat!",
                     className="text-primary fw-bold text-center mb-2",
                 ),
                 html.Div(
