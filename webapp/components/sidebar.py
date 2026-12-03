@@ -164,6 +164,31 @@ api_params = html.Div(
                     ],
                     className="d-flex align-items-center flex-wrap",
                 ),
+                html.Div(
+                    [
+                        dbc.Switch(
+                            id="mechanism-focus-toggle",
+                            value=False,
+                            className="me-2",
+                        ),
+                        html.Span(
+                            "🔬 Mechanism focus",
+                            className="fw-bold me-2",
+                            style={"fontSize": "0.9rem"},
+                        ),
+                        html.Small(
+                            "— prefer papers on pathways and molecular mechanisms. Helps when the "
+                            "top results are mostly clinical studies (e.g. diet, exercise); can make "
+                            "already-mechanistic topics less on-topic.",
+                            className="text-muted",
+                            style={"fontSize": "0.78rem"},
+                        ),
+                    ],
+                    className="d-flex align-items-center flex-wrap mt-1",
+                    title="Adds: AND (\"signaling pathway\" OR \"molecular mechanism\" OR \"mechanism of action\" "
+                          "OR \"network pharmacology\" OR \"regulatory network\"). If fewer than 20 papers match, "
+                          "the search runs without it.",
+                ),
             ],
             className="param",
         ),

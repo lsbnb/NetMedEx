@@ -79,6 +79,33 @@ def _pubtator_timeout() -> aiohttp.ClientTimeout:
     )
 
 
+# "Mechanism focus" (web Search panel): this AND group is appended to a text query to prefer
+# mechanistic papers. Tested on 6 topics (2026-12): it helps where the top papers are mostly
+# clinical (diet, exercise) and hurts where they are already mechanistic, so it is opt-in.
+# If it leaves fewer than MIN_MECHANISM_FOCUS_ARTICLES papers, the query runs without it.
+MECHANISM_FOCUS_CLAUSE = (
+    '("signaling pathway" OR "molecular mechanism" OR "mechanism of action" '
+    'OR "network pharmacology" OR "regulatory network")'
+)
+MIN_MECHANISM_FOCUS_ARTICLES = 20
+
+
+def with_mechanism_focus(query: str) -> str:
+    query = (query or "").strip()
+    if not query or MECHANISM_FOCUS_CLAUSE in query:
+        return query
+    return f"({query}) AND {MECHANISM_FOCUS_CLAUSE}"
+
+
+def without_mechanism_focus(query: str) -> str | None:
+    suffix = f" AND {MECHANISM_FOCUS_CLAUSE}"
+    q = (query or "").strip()
+    if not q.endswith(suffix):
+        return None
+    base = q[: -len(suffix)].strip()
+    return base[1:-1].strip() if base.startswith("(") and base.endswith(")") else base
+
+
 def _split_top_level_and(query: str) -> list[str]:
     """Split a boolean query on top-level AND operators (outside parentheses and quotes)."""
     import re
@@ -358,6 +385,16 @@ class PubTatorAPI:
         res_json = await send_search_query(query, self.sort, session=session)
 
         total_articles = int(res_json["count"])
+        base_query = without_mechanism_focus(query)
+        if base_query and total_articles < MIN_MECHANISM_FOCUS_ARTICLES:
+            broader = await send_search_query(base_query, self.sort, session=session)
+            if int(broader["count"]) > total_articles:
+                logger.info(
+                    f"Mechanism focus left {total_articles} articles; searching without it: "
+                    f"'{base_query}' ({broader['count']} articles)"
+                )
+                res_json, query, self.query = broader, base_query, base_query
+                total_articles = int(res_json["count"])
         if total_articles == 0:
             for relaxed_query in _relax_zero_hit_query(query):
                 logger.info(f"Initial query returned 0 articles; trying relaxed query: {relaxed_query}")

@@ -108,6 +108,7 @@ def callbacks(app):
             State("weighting-method", "value"),
             State("node-type", "value"),
             State("ai-search-toggle", "value"),
+            State("mechanism-focus-toggle", "value"),
             State("edge-method", "value"),
             State("semantic-threshold", "value"),
             # LLM Configuration States (to handle background process isolation)
@@ -180,6 +181,7 @@ def callbacks(app):
         weighting_method,
         node_type,
         ai_search_toggle,
+        mechanism_focus_toggle,
         edge_method,
         semantic_threshold,
         llm_provider,
@@ -560,6 +562,11 @@ def callbacks(app):
                             )
                         logger.warning("Removed untranslated CJK text from query: %r -> %r", query, cleaned)
                         query = cleaned
+                    if mechanism_focus_toggle and query:
+                        from netmedex.pubtator import with_mechanism_focus
+
+                        query = with_mechanism_focus(query)
+                        set_progress((0, 1, "", f"Mechanism focus: {query}"))
                     logger.info("Final PubTator query: %s", query)
                     pubtator_query = query
 

@@ -987,6 +987,13 @@ class LLMClient:
             "explicitly asks for BOTH the broad category AND the specific family) — broad tags match almost "
             "every biomedical paper and completely dilute the family filter. Do NOT replace the family term "
             "with @GENE or @CHEMICAL alone. "
+            "TRADITIONAL CHINESE MEDICINE RULE: For Chinese herbal medicine / traditional Chinese medicine (中草藥, 中藥, 中醫, 漢方) "
+            'use Chinese-specific terms: ("traditional Chinese medicine" OR "Chinese herbal medicine" OR "Chinese herb" OR "Chinese herbs"). '
+            'Do NOT use generic herbal phrases such as "herbal compounds", "herbal medicine" or "herbal extract" for it: they also match '
+            "Ayurvedic and other non-Chinese herbal papers. "
+            "WORD FORM RULE: PubTator3 does not stem words, so a noun does not match its adjective form. For neurodegeneration "
+            '(神經退化) always write (neurodegeneration OR "neurodegenerative disease" OR "neurodegenerative diseases"). '
+            'For dementia symptoms (失智症狀, 認知退化) include "cognitive impairment" next to dementia. '
             "Examples: "
             "'骨質疏鬆的基因' -> '\"Osteoporosis\" AND @GENE' "
             "'Lung cancer genes' -> '\"Lung Neoplasms\" AND @GENE' "
@@ -1003,6 +1010,8 @@ class LLMClient:
             "'アルツハイマー病におけるレスベラトロールの神経炎症への効果' -> '\"Resveratrol\" AND \"Alzheimer\\'s disease\" AND (\"neuroinflammation\" OR \"inflammation\")' "
             "'알츠하이머병에서 레스베라트롤의 신경염증 조절 기능' -> '\"Resveratrol\" AND \"Alzheimer\\'s disease\" AND (\"neuroinflammation\" OR \"inflammation\")' "
             "'covid 19 treatment with aspirin' -> '\"COVID-19\" AND \"Aspirin\"' "
+            '\'中草藥衍生物對神經退化或是失智等症狀的效果\' -> \'("traditional Chinese medicine" OR "Chinese herbal medicine" OR "Chinese herb" OR "Chinese herbs") AND ("Alzheimer\\\'s disease" OR dementia OR "cognitive impairment" OR neurodegeneration OR "neurodegenerative disease" OR "neurodegenerative diseases")\' '
+            '\'人參皂苷對帕金森氏症的神經保護機制\' -> \'("ginsenoside" OR "ginsenosides") AND ("Parkinson\\\'s disease" OR "Parkinson disease")\' '
             "Return ONLY the English boolean query string. Do not include explanations, quotes around the result, or markdown blocks."
         )
 
