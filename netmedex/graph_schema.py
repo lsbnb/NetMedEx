@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 CURRENT_GRAPH_SCHEMA_VERSION = 2
-CURRENT_NER_SCHEMA_VERSION = "pubtator-go-hpo-kegg-reactome-v1"
+CURRENT_NER_SCHEMA_VERSION = "pubtator-go-hpo-kegg-reactome-hgnc-v2"
 
 
 def graph_schema_status(graph) -> dict:

@@ -194,6 +194,34 @@ def apply_node_acronym_and_mesh_standardization(G: nx.Graph) -> int:
     return modified_count
 
 
+_NO_ID = {"-", "none", "null", "n/a", "na"}
+
+
+def _remap_edge_direction(data: dict, merging_map: dict) -> dict:
+    """Edge data with its direction fields pointing at merged node ids.
+
+    `source_id` (and each mechanism event's source / target) name the node a
+    relation starts from. After a merge they would name a node that no longer
+    exists, and the network drew such an edge pointing the wrong way."""
+    data = dict(data)
+    if data.get("source_id") is not None:
+        data["source_id"] = merging_map.get(data["source_id"], data["source_id"])
+    events = data.get("mechanism_events")
+    if isinstance(events, dict):
+        remapped = {}
+        for pmid, by_rel in events.items():
+            remapped[pmid] = {}
+            for rel, ev in (by_rel or {}).items():
+                if isinstance(ev, dict):
+                    ev = dict(ev)
+                    for key in ("source_id", "target_id"):
+                        if ev.get(key) is not None:
+                            ev[key] = merging_map.get(ev[key], ev[key])
+                remapped[pmid][rel] = ev
+        data["mechanism_events"] = remapped
+    return data
+
+
 def normalize_knowledge_graph(
     G: nx.Graph, llm_client, threshold: float = 0.96, progress_callback=None
 ):
@@ -232,7 +260,15 @@ def normalize_knowledge_graph(
     ]
     node_types = [data.get("type", "unknown") for data in node_data_list]
     node_cuis = [data.get("mesh") for data in node_data_list]
-    node_cuis = [c if c and str(c).strip() else None for c in node_cuis]
+    # "-" marks an entity without an identifier (PubTator's placeholder). It is
+    # not a shared identifier: treated as one, the CUI pass below merged every
+    # unidentified Chemical of a search into a single node (bilosome, Se
+    # nanoparticles, liraglutide, cashew nut shell liquid, ... -> "3',5'-cyclic
+    # adenosine monophosphate", 13 articles and 33 edges).
+    node_cuis = [
+        c if c and str(c).strip() and str(c).strip().lower() not in _NO_ID else None
+        for c in node_cuis
+    ]
 
     merging_map = {}
 
@@ -465,6 +501,7 @@ def normalize_knowledge_graph(
     for u, v, data in G.edges(data=True):
         u_new = merging_map.get(u, u)
         v_new = merging_map.get(v, v)
+        data = _remap_edge_direction(data, merging_map)
 
         if u_new == v_new:
             continue  # Skip self-loops created by merging

@@ -5,6 +5,262 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.2] - 2026-11-11
+
+### Added
+
+- **Search History in the Search tab** (replaces the "Recent:" query chips). It lists this browser's finished searches and graph uploads, newest first, up to 30. Each entry shows the query, the time, articles and nodes, and the edge method.
+  - **View** reopens the saved network without searching again.
+  - **Re-run** restores the query and its search settings, then submits.
+  - **Delete** asks for confirmation, then removes the entry and its saved results on the server.
+  - The network on screen is marked and cannot be deleted. Entries whose results were removed show "results expired".
+  - Each search saves a small `history.json` record next to its graph. Sessions with a record are kept for 30 days (`NETMEDEX_HISTORY_RETENTION_DAYS`) instead of 24 hours.
+  - The list lives in the browser, and each entry carries the session's signed token, so a browser can only open or delete its own searches.
+  - Checked in the browser on the test server: two searches, View of the older one, Delete of the other (its folder removed), Re-run (a new entry), and the list after a page reload.
+- **The last addition to the network is marked.** Nodes and links added by the most recent Expand / Connect / bridge-path / chat-path action get a dashed green outline or dashed line, and a "Newly added" legend entry. The mark moves with each new addition, and Undo clears it.
+- **Chat is a resident AI Assistant at the top right of the network** (replaces the right-hand strip). It floats over the canvas below the camera button, so the graph keeps its width. It stops above the Edge / Node Info panels and the legend.
+  - **When it appears:** as soon as a network is shown. It is open on screens 1200 px or wider, and starts as an "AI Assistant" button below that.
+  - **Closing:** X and the minimize button both collapse it into the button; clicking the button opens it again.
+  - **Width:** drag the left edge; the width is remembered.
+  - **Other modes:** maximize, a free floating window, or "Dock to sidebar" (remembered; Pop out brings the assistant back).
+  - **Sidebar Chat tab:** keeps the scope / Analyze controls and points to the assistant instead of showing the conversation twice.
+- **Chat asks before answering from the network on screen.** Before the first question about a network, the chat window asks whether to answer from the network on screen (for example "27 nodes, 68 edges, 9 highlighted") and its PubMed abstracts.
+  - **Analyze this network** sends that request in the language of the search (Chinese, Japanese, Korean or English).
+  - **Ask something else** closes the card and focuses the input.
+  - Checked in the browser: the card appeared on auto-open, "Ask something else" focused the input, and "Analyze this network" answered from the 27 displayed nodes.
+- **Paths in chat replies are clickable and show on the network** (`webapp/callbacks/chat_path_show.py`). Any reply line that names a path — "**A** —[inhibits]→ **B**", "`A` —[rel]→ `B` —[rel]→ `C`", "A → B → C: [PMID]" — is underlined; clicking it highlights the path and zooms to it.
+  - **Nodes not in the view are added:** the question focus shows a few dozen of several hundred nodes. Names are matched against the full network (name, aliases, "Sirtuin-1 (SIRT1)", plurals), and missing nodes are placed next to the path. Expand → Undo removes them.
+  - **Unlinked names:** two named entities without a direct edge are joined through the network (up to 3 edges). Names not in the network are reported in a short message.
+  - **Off again:** click the line again, or tap the canvas.
+  - **Names as written in replies:** models often translate entity names ("白藜蘆醇", "レスベラトロール") or put several in one step ("SIRT1上昇／miR-134低下", "STAT3／IL-1β"). These are now matched:
+    - a step can name several entities, and English names are found inside mixed text;
+    - a table of common Chinese / Japanese names is used;
+    - a partial name matches a whole word in a node name ("alzheimer" → "alzheimer's disease").
+    - On the user's Resveratrol / Alzheimer's session, path lines matched to the network went from 4 of 12 to 8 of 12; the other 4 name no single entity ("營養保健成分").
+  - **Generic categories:** "microRNA", "SNP" and "lncRNA" use the category mapping of chat retrieval and graph building, and expand to the members linked to the neighbouring path steps. For example, Resveratrol → microRNA → Neuroinflammation shows the miRNAs linked to either end, or the most-cited members when none is linked. Other group words (gene, protein, pathway, cytokine) have no category mapping and are not matched.
+  - **The chat prompt now asks the model to keep knowledge-graph node names untranslated in path and relation lines**, with an optional translation in parentheses, and to put one entity per path step.
+- **Questions that name no entity got an empty knowledge-graph context** (`netmedex/chat.py`). For example, "請由此圖來討論一下結果" made the reply say the graph had no nodes. Chat now uses the subnetwork shown in the Network panel:
+  - **Highlighted nodes first:** nodes highlighted by a search, a path or a selection are used before everything visible. A large view is cut to its 40 best-connected nodes.
+  - **When it applies:**
+    - The question refers to the network on screen ("此圖", "圖中", "this network", "この図"). Entities the question names are added.
+    - The question names no entity.
+    - A specific question ("Which miRNAs regulate tau?") is unaffected.
+  - **Last fallback:** with nothing on screen, the question the graph was built for (14 nodes instead of 0 on the reported session). A chat session restored after a reload reads that question from the graph file.
+  - **Checked in the browser:** the Network panel reports its visible and highlighted nodes: question focus 27, a search highlight 9, full network 443, Isolate 32. Asking "請由此圖來討論一下結果" with 9 nodes highlighted answered from those 9 nodes.
+- **Pop-out Chat opens as a strip on the right of the page**. It is full height and the graph narrows to fit, so the chat never covers the network.
+  - **Width:** drag the strip's left edge (320 px to 70% of the window; default about a third of the window). The width is remembered.
+  - **Minimize** shrinks it to a 46 px column with the chat icon; click it to restore.
+  - **Floating window:** a new header button switches between strip and floating window. The choice is remembered in the browser.
+  - **No horizontal scrolling in the chat window:** long words, code and PMID lists wrap. A table too wide for the window (the 8-column causal evidence table needs about 900 px) is shown as one card per row, each value labelled with its column name. Checked at 1366 and 1600 px wide: no horizontal scroll in the chat or on the page.
+- **Save the network as an image**: a camera menu at the top-right of the graph canvas and an "Image (PNG)" button under Export save the network as drawn (layout, filters, highlights).
+  - **Choices:** PNG of the whole network (high resolution, up to ~6,000 px on the long side; 4,280 × 4,208 px on the test graph), PNG of the current view (3× screen resolution), PNG with a transparent background, or JPG.
+  - **Details:** a margin keeps edge labels from being cut off. Files are named `netmedex_network_<date>-<time>.png`. Images are made in the browser; nothing is sent to the server.
+- **Question focus: the Graph tab opens on the part of the network that answers the question** (`netmedex/question_focus.py`). A network built from hundreds of articles is too dense to read whole (443 nodes and 1,050 edges on the test graph); the Graph tab now opens on a question subnetwork of 18–31 nodes on the test graphs.
+  - **What it contains:**
+    - the entities named in the question (whole-word match against the original question, the LLM-converted query and the LLM-inferred query; a generic "microRNA"/"SNP"/"lncRNA" adds that category's 10 most-cited nodes);
+    - the best A–B–C bridges between them;
+    - each one's 5 strongest-evidence neighbours.
+  - **Layout:** radial, with the question entities in the centre and outlined in amber, and other nodes on rings by hop distance.
+  - **Base map:** the whole literature network stays available. Expand Network, tapping a node and Connect pull nodes from it; filters apply to the base before the subnetwork is taken; nodes the user added survive filter changes.
+  - **Controls:** a "Question focus / Full network" toggle with a status line ("6 question entities · 25 of 443 nodes shown") sits at the top of Find & Focus. Reset or a view switch returns to the question.
+  - **Fallback:** with no question entity in the graph (e.g. a PMID list), the full network is shown.
+  - **Fixes found on the way:**
+    - the existing substring anchor match also matched "rat" in "resveratrol" and "inflammation" in "neuroinflammation";
+    - category anchors and the layout depended on the process hash seed, so the two gunicorn workers could draw different views. Both are now deterministic (identical positions across processes).
+  - **Verified** in headless Chrome: open, expand (+2 nodes), filter round trip (additions kept, no drift), view toggle and Reset; no node overlaps, no console errors. Exports still contain the full filtered network.
+- **Original question and LLM query kept with every graph**:
+  - **Data Source panel:** now opens with the user's original question and the query that was used. The query is labelled by origin:
+    - "LLM-converted query" (AI search or translation);
+    - "Query sent to PubTator3", or "(same as the original question)";
+    - "(file header)";
+    - "LLM-inferred query".
+  - **PubTator files:** files saved by NetMedEx (web search and `netmedex search`) carry `##QUERY:` and `##PUBTATOR-QUERY:` headers (`netmedex/headers.py`). A network built from such a file later, by upload or `netmedex network`, records both.
+  - **Files without a recorded query:** the LLM infers one from the article titles and most frequent entities (`LLMClient.infer_search_query_from_articles`, one call). It is stored as "LLM-inferred query … (inferred from N articles; for reference only)"; without an LLM, the main entities are listed instead.
+  - **CLI:** `netmedex network` now writes the build provenance too (interface "CLI"). This is best-effort and never blocks saving the graph.
+  - **Saved graphs:** everything is stored in the `.pkl` and shown again when it is re-uploaded.
+  - **Verified end to end:** an inferred query from a header-less file, header queries with no LLM call, the same record after re-uploading the `.pkl`, and API search headers. The only LLM call was the single cloud inference request.
+- **Build provenance stored in the graph file and shown in the Graph tab**: previously a saved graph kept only `edge_method`, `weighting_method` and the raw query text, so it could not be reproduced. The search sort order, full text, max articles and the query actually sent to PubTator3 (after translation or AI search) were all missing.
+  - **What is stored:** every build now writes `graph.graph["build_provenance"]` (`netmedex/provenance.py`), so the record travels with the `.pkl`:
+    - data source and input type;
+    - user query and the PubTator3 query sent;
+    - AI search and query language;
+    - sort, max articles, full text, MeSH vocabulary and citation counts;
+    - node filter;
+    - edge construction method, semantic threshold, LLM model and what it was used for;
+    - relation verification and its model, SapBERT normalization, weighting method and network profile;
+    - article / node / edge counts, NetMedEx version and UTC timestamp.
+  - **No credentials:** API keys are never recorded.
+  - **Graph tab "Data Source" section:** shows the record, with "Copy as text" for a Methods section. Graphs built before this change show the fields they do carry, with a note to rebuild them to record the full settings.
+  - **Older graphs:** graphs saved before the weighting method was stored get it inferred from their stored edge weights. `infer_weighting_method` checks which formula reproduces ≥ 95 % of `edge_weight` values (on the 443-node test graph, 1050/1050 match Frequency and 0 match NPMI) and shows it as "(inferred from edge weights)". When neither or both fit, nothing is shown rather than a guess. Their recorded query language is shown as well.
+  - **Exports:** the HTML export starts with the record as a comment, and XGMML carries it as a network attribute.
+  - **Verified** end to end in headless Chrome: a PubTator3 search with Recency sort and co-occurrence edges, with no LLM calls.
+
+- **Triad Bridge Discovery for Directly Connected Pairs** (`webapp/callbacks/node_connect.py`, `webapp/assets/clientside_scripts_v10.js`, `netmedex/graph_rag.py`):
+  - `find_bridge_paths(G, u, v, max_hops, top_k)` uncovers intermediate bridge nodes (`u — B — v`) between directly connected 1-hop pairs using literature-weighted, hub-penalised common-neighbor triad enumeration (`N(u) ∩ N(v)`) with a direct-edge-masked Dijkstra fallback for 3+-hop paths.
+  - **Connect to Core Nodes** automatically pulls in top mediating bridges when a selected entity has a direct 1-hop link to a core node (at `Max hops >= 2`) or when 2+ entities are selected together.
+  - **Graph Node Search** (`apply_graph_visual_filters`) highlights top 2-hop common bridges (teal outline) and direct-edge-masked indirect paths alongside direct 1-hop edges when 2+ anchors are queried.
+  - **Graph RAG** (`_score_path_anchors`, `_select_gated_candidate_paths`) recognises closed 2-hop triads (`A → B → C`) between query-matched endpoints when both hops carry complete Tier-A evidence and at least one directional relation, and prevents 1-hop-only candidate pools from crowding out claim-safe 2-hop bridges.
+  - Every discovered `A → B → C` path is listed as a clickable pill (plus an `All (N) Paths` pill) under Search Nodes, Connect to Core Nodes and the edge panel's `Find Bridges`; clicking one spotlights that path on the canvas (endpoints cyan, bridge amber, path edges rose). Path highlighting now also works while the search box has text.
+  - One switch (`Uncover Triad Bridges (A—B—C) for Direct Pairs`) now controls bridge discovery for both Search Nodes and Connect to Core Nodes; the duplicate checkbox under Connect to Core Nodes was removed.
+- **Subnetwork focus tools** (`webapp/components/sidebar.py`, `webapp/assets/clientside_scripts_v10.js`):
+  - `Isolate Subnetwork` switch: hides (rather than dims) every node and edge outside the focused subnetwork -- search anchors and their neighbours, shortest/triad paths, or a clicked path pill -- and re-lays out what remains. With nothing focused it hides nothing.
+  - `A→B→C Flow` button and a `Hierarchical Flow (A → B → C)` Graph Layout option: a directed top-down breadthfirst layout rooted at the path's start node (or, failing that, nodes with no incoming edge inside the subnetwork).
+  - `⚡ Causal Only` button: keeps directional relations (activation, inhibition, regulation, treatment) and hides association, `interacts_with` and co-mention edges; a second click on the button restores all relation types.
+
+### Changed
+
+- **Sidebar readability (WCAG AA)**: all sidebar text was measured in headless Chrome and now reaches at least 4.5:1. Before, section titles were 2.9:1, section hints 2.2:1, panel text 3.3–3.8:1 and the off-state relation buttons 1.1–2.1:1. Changes:
+  - **Backgrounds:** same hue, slightly darker: Search/Chat `#508c9b` → `#427380`, Graph `#509B84` → `#3d7664`. Text is white.
+  - **Section headers:** white text on a deep-blue bar.
+  - **Secondary text:** hints and muted text are 90 % white.
+  - **Relation category buttons:** off = outlined with white text, on = solid fill (green, orange, red and blue darkened so white text passes).
+  - **Other text and icons:** status text uses pale tints, and the ⓘ icons are rendered light.
+  - **White surfaces:** chat messages, the context banner and the pop-out keep dark text.
+  - **Graph stats bar with a selection:** "53 (2 selected)" wrapped the bar onto three lines. It now reads "**2**/53 articles": the selected count in a navy pill, followed by the total, with a tooltip "2 selected of 53 articles". The bar stays on one line, and very large counts wrap whole chips to a second row instead of overflowing.
+  - **Advanced Settings:** this light panel sits inside the sidebar, so it inherited the dark-sidebar overrides: white info icons and white-on-beige status text (1.3:1). It now keeps dark text and icons, with darker success, danger and warning colours. Checked before and after Verify Connection.
+  - **Tab icons:** the emoji (🔍 🕸️ 💬) are replaced by larger line icons: Bootstrap Icons search and chat, plus a custom network glyph for Graph (CSS mask, since Bootstrap Icons 1.10 has no network icon). The active Chat tab colour is darkened to `#0f766e`.
+
+- **Graph tab reorganised** into five collapsible sections in task order — *Find & Focus* (search, path pills, bridge/isolate switches, Re-layout / A→B→C Flow / Causal Only), *Filter* (relationship categories, node types, minimal degree, confidence, edge weight), *Layout & Display*, *Expand Network* and *Export*. Find & Focus and Filter start open; the open/closed state of each section is remembered per browser. The statistics card is now a one-line bar, and the sidebar is ~25% shorter with everything expanded. All component IDs are unchanged.
+- Removed the duplicate `⚡ Causal Only` link beside the relation categories (the button in Find & Focus does the same and also toggles back); renamed *Select All / Clear All* to *Show all / Hide all* with readable contrast.
+- Search Nodes help now describes the outlines actually drawn (cyan = searched endpoint, amber = bridge, purple = @Type) instead of the old orange/green.
+- Minimal Degree slider marks no longer overlap (plain numbers; the All / Backbone / Hubs buttons carry the names).
+- **Search tab reorganised** with the same collapsible sections as the Graph tab: *Data Source & Query* (open), *Search Options* (sort, MeSH, full text, citations — hidden automatically for PubTator / .pkl file sources) and *Network Construction* (node filter, edge method, semantic threshold, weighting). Submit / Reset and the progress card sit in a block that stays visible at the bottom of the sidebar. The old *Search Options* / *Advanced Network Options* toggle buttons and their stores were replaced by the shared section component; open/closed state is remembered per browser.
+- **Chat tab reorganised**: a one-line stats bar (articles / nodes / edges, same style as the Graph tab), a collapsible *Scope* section (scope button, selection progress, Reset to Full Network), and a *Conversation* header with compact Clear / Pop out / Save buttons instead of three full-width buttons. In full-network scope the bar now shows the real totals (e.g. 145 articles · 443 nodes · 1050 edges) as soon as a graph is built or loaded, instead of "All" until the selection changed.
+
+### Fixed & Hardened
+
+- **Clicking a node no longer zooms the network.** With text in Search Nodes (for example after a chat entity button filled it in), every click re-applied the filters and zoomed back to the searched nodes; the first click after a chat path highlight zoomed out to the whole network. The camera now moves only when the search or the highlighted path changes.
+- **Chat "Focus Network Path" and "Highlight Entity" buttons work like Find Bridges paths.** The first click adds the missing nodes next to their neighbours, marks them as newly added, and highlights the path or entity on the network as it is, with nothing dimmed. Clicking again turns the highlight off.
+- **Path labels show each link's real direction.** Bridge and search path buttons always used "→", so "alzheimer's disease → phytocannabinoid → neurodegeneration" contradicted the canvas, where phytocannabinoid treats both. The labels now read "alzheimer's disease ← phytocannabinoid → neurodegeneration".
+  - "—" marks symmetric relations and co-mention links.
+  - Hovering a button shows the relations, for example "phytocannabinoid treats alzheimer's disease".
+- **Connect to Core Nodes found no core nodes for questions in Chinese.** Core nodes were matched against the question text only. They now also include the question entities of the Question focus view, which come from the PubTator query. On the test graph, the core nodes went from 0 to 6, including chinese herbal medicine, dementia and neurodegeneration. When there are still none, the message explains why.
+- **Find Bridges paths are added to the network, not shown alone.** Clicking a path pill (or All paths) used to dim everything else to 6% and zoom onto the path. Now:
+  - The rest of the network stays as it was. The path's nodes and links are highlighted in place: amber bridge nodes, cyan endpoints, red links.
+  - Nodes and links the click added get a green background glow as well as the dashed "Newly added" outline.
+  - The camera only zooms out when part of the path is off screen.
+  - Checked on the test network: adding sirtuin 1 → atg7 → autophagy left 0 of 28 nodes dimmed, moved 0 existing nodes, and put the glow on atg7. Toggling the pill off and on, and the All pill, kept the network visible too.
+  - Chat reply paths keep the spotlight (everything else dimmed).
+- **The network no longer moves on clicks that are not layout actions.** Measured on a 443-node test network in the browser:
+  - **Adding or removing nodes re-ran the layout on the whole graph.** dash-cytoscape's `autoRefreshLayout` (on by default) re-runs the current layout whenever elements are added or removed. In the full network view that layout is fcose, so Expand moved all 157 existing nodes on a Hubs view, and Undo moved them all again; chat and bridge paths did the same.
+    - It is now off. A layout runs only when a rebuild sends one (`run_layout` gives every rebuild a fresh layout object, so the component's shallow diff still applies it).
+    - Expand, Undo, chat paths and bridge paths now move 0 existing nodes. View switch, Hubs, All and Reset still run one layout each.
+  - **With Isolate on, any tap cleared the isolated path.** The whole network came back and nodes were moved back to their earlier positions. A tap no longer clears the path while Isolate is on; turn off the path pill or Isolate instead.
+- **Layouts leave more room between nodes and labels.**
+  - **Server layouts** (`webapp/callbacks/graph_update.py`): fcose and cose use larger node separation, repulsion and edge length, and cose counts labels.
+  - **Arrange** (`netmedexRelayoutSubnetwork`): higher repulsion, and subnetworks of up to 80 nodes start from a fresh random layout with wider spacing. Every layout counts labels and uses larger spacing.
+- **The AI Assistant can be dragged by its header.** A drag starts after 3 px of movement, and releasing a drag no longer restores a minimized assistant.
+- **Graph tab simplified (merged controls).**
+  - **Find & Focus:** the layout dropdown and one **Arrange** toggle replace Re-layout and A→B→C Flow. Arrange re-lays out the highlighted nodes (or the whole view) with the chosen layout; another layout re-arranges them while Arrange is on, and Arrange off puts every node back. Choosing a layout no longer re-lays out the whole network on the server.
+  - **Relationship Types:** **Causal only** is now a preset chip next to the relation categories.
+  - **Edge Strength:** one slider replaces Edge Weight Cutoff and Evidence Strength. It hides the weakest share of the edges on screen: semantic edges by evidence score, co-occurrence edges by weight (frequency / NPMI), each losing the same share. The weight cutoff stays at the full range, so it never filters unseen.
+  - **Minimal Degree:** only the All / Backbone / Hubs presets; the 1–20 slider is gone, since above about 5 a question-focus view keeps only the question entities.
+  - **Undo:** a single "Undo last addition" in the legend replaces the Undo buttons of Expand, Connect and Find Bridges, and covers chat paths too.
+  - **Display** (formerly Layout & Display): edge labels and Reset. The bridges switch, Show Communities and fCoSE repulsion moved into its **Advanced** box.
+  - **Export:** the PNG button is removed; the canvas camera menu saves images.
+  - **Checked in the browser:** 33 of 33 Graph-tab checks pass, including Arrange on / change layout / off (0 nodes away from the start), Edge strength 25% (68 → 51 edges), Hubs (27 → 19 nodes), and the canvas Undo after Expand and Connect.
+- **Graph-tab audit: 30 controls exercised in the browser** on a question-focus view and a full network. These were fixed:
+  - **Edge Weight Cutoff was hidden for semantic graphs while still filtering:** the NPMI default of 0.3 removed edges that could not be adjusted. The slider is now always shown. Evidence Strength is shown when the graph on the canvas has semantic edges, rather than following the Search form's edge method, which a loaded .pkl does not set.
+  - **Relationship chips missed relations:**
+    - With Association off, `related_to` and `interacts_with` edges stayed visible.
+    - `prevents` and `triggers` belonged to two chips at once.
+    - Relations such as `phosphorylates` and `carries` had no chip.
+    - Every relation now belongs to exactly one category, the same one Causal Only uses: symmetric relations are associations, other directional relations not listed count as regulation.
+  - **The legend covered the right end of Edge / Node Info, so the edge CSV button could not be clicked.** The info panels now leave room for it.
+  - **PubTator download did nothing for a network loaded from a .pkl.** The button is now disabled and its tooltip says why.
+  - **Checked and working as described:** view toggle, search (one name, A–B paths, @Type outline, clear), bridges switch, Isolate, Causal Only, Hide / Show all, individual relation types, node types, Minimal Degree, Evidence Strength, edge labels, communities (with its "one community" note), layout, Reset Graph View, Expand + Undo, Connect + Undo, Find Bridges, and the PNG / HTML / XGMML / RIS / .pkl / edge CSV exports.
+- **Minimal Degree and Evidence Strength did not match what was on screen** (`webapp/callbacks/graph_utils.py`, `graph_update.py`, `clientside_scripts_v10.js`). Measured on a 27-node question focus view of a 443-node network:
+  - **Minimal Degree:**
+    - **Before:** links were counted in the whole network, before the focus view was chosen, and in a single pass. At "≥ 16" the view still had 17 nodes, some with one link on screen.
+    - **Now:** links are counted in the view itself, repeatedly, so every remaining node has at least N links on screen. Question entities and nodes the user added always stay.
+    - On the test graph: ≥ 3 → 19 nodes, ≥ 5 → 12, ≥ 10 → only the 7 question entities.
+    - The All / Backbone / Hubs buttons now show which preset is selected.
+  - **Evidence Strength:**
+    - **Before:** the share to hide was taken of the whole network's ranking, so "-25%" hid 22% of the view and "-90%" hid 82%. A rebuild also removed edges server-side by that global rank before the browser hid more, filtering twice on two different bases.
+    - **Now:** the slider hides exactly that share of the semantic edges on screen (25% → 51 of 68 shown, 50% → 34 of 68), only in the browser. Marks read "Show all / 25% / 50% / 75% / 90%".
+- **Find Bridges no longer rearranges the whole network.** It used to add every bridge path's nodes and re-run the force layout, so the network jumped on every search.
+  - It now only lists the paths. Clicking a path adds just that path's missing nodes next to its neighbours, without moving anything else, and highlights it; Undo removes them.
+  - The "All paths" pill adds them all the same way.
+  - Checked in the browser: Find Bridges moved 0 of 27 nodes, and clicking "sirtuin 1 → atg7 → autophagy" added atg7 with 0 existing nodes moved.
+- **Edge Info kept the bridge paths of the previous edge, and labelled semantic edges "undefined 1 / undefined 2"** (`webapp/callbacks/node_connect.py`, `clientside_scripts_v10.js`).
+  - Find Bridges results are now tagged with their edge. Selecting another edge replaces them with a prompt to search that edge; results stay while the same edge remains selected, including after the bridge nodes are added.
+  - Endpoint labels: a directed (semantic) relation shows Source / Target, other edges Node 1 / Node 2, and community edges Community 1 / 2.
+  - Checked in the browser: bridges of sirtuin 1 → autophagy were cleared on selecting cv → alzheimer's disease, and that edge's own 4 bridges appeared after Find Bridges.
+- **Semantic graphs lost most edges in the NPMI view** (`netmedex/graph.py`). The two-article minimum added to NPMI (a guard against chance co-mention) also zeroed relations the LLM extracted from a single article, which is most of a semantic graph: 604 of 740 edges on a 50-article Resveratrol / Alzheimer's graph. With NPMI's default 0.3 cutoff, 336 nodes / 740 edges became 57 / 85, and the question focus showed 12 nodes / 22 edges.
+  - **Fixed:** semantic edges no longer need two articles; co-occurrence edges still do. Shrinkage still applies, so a one-article relation scores at most 0.5, below relations supported by more articles.
+  - **Effect (recomputed from the saved graph's stored counts, not rebuilt):** 283 of the 740 edges pass 0.3.
+  - Takes effect when a graph is built; graphs built before keep their stored scores.
+- **Drug names starting with "mir" were taken for miRNAs** (`netmedex/utils.py`, `is_mirna_node`). The name test accepted any "mir..." prefix, so mirtazapine became a question entity of a "microRNA" question, and was also counted in miRNA listings and category expansion. "mir" / "mirna" / "microrna" must now be followed by a number or a hyphen, or end the name. miR-21, mir21, hsa-mir-4295, let-7b and MIR155HG still match; mirtazapine, mirabegron and "mirror neurons" no longer do.
+- **Some network arrows pointed the wrong way, and unrelated chemicals were merged into one node** (`netmedex/normalization.py`, `netmedex/edge_direction.py`).
+  - **Cause, part 1 (merge):** knowledge-graph normalization merges nodes that share a MeSH ID. It treated PubTator's "-" (no identifier) as an ID, so every unidentified Chemical of a search became one node. On the Resveratrol / Alzheimer's graph this was "3',5'-cyclic adenosine monophosphate", made from bilosome, Se nanoparticles, liraglutide, cashew nut shell liquid and others: 13 articles and 33 edges.
+  - **Cause, part 2 (direction):** the merge kept each edge's `source_id` pointing at the absorbed node. Both the network drawing and Chat's graph context then read such edges backwards. For example, "Se nanoparticles ameliorates neuroinflammation" was drawn as neuroinflammation → the merged node. 30 of 555 edges were affected on that graph and 41–52 on other semantic graphs.
+  - **Fixed:** "-" no longer counts as an identifier, and merges move `source_id` and mechanism-event endpoints to the kept node.
+  - **Graphs saved before the fix:** the source is recovered from the absorbed node's type or name (28 of the 30 edges on the example graph). An edge whose source cannot be recovered is drawn without an arrow instead of a wrong one. Rebuild these graphs to split the wrongly merged node.
+- **The network rearranged itself and did not go back**. Measured on the test graph (27-node question focus, 443-node full network):
+  - **Enter in Search Nodes** moved 9 nodes; clearing the search left them there. Clearing the search now puts them back.
+  - **Isolate** moved 8–9 nodes; switching it off left them there. Switching it off now puts them back. It also re-arranges only when the focused set changes.
+  - **Changing the layout while nodes are highlighted** now counts as Re-layout: the button lights up, and clicking it puts the nodes back.
+  - All of these share the Re-layout / A→B→C Flow mechanism, which records the positions from before the first arrangement.
+  - **The same network was drawn differently each time**: switching Full network → Question focus → Full network moved all 443 nodes, because fCoSE uses random numbers. Layouts now run with a fixed seed, and the same network and settings give identical positions.
+- **Chat replies came back in English to questions in Chinese** (`netmedex/chat.py`). The reply language was detected correctly, but the model often translated only the section headings and copied English prose from the abstracts. In the saved chats, 15 of 37 replies in Chinese sessions were mostly English.
+  - **Prompt:** the Layer 1 / Layer 3 labels (Evidence Source, Key Finding, Direct Quote, Causal Path) now have translations, and the prompt states that the findings themselves must be in the question's language.
+  - **Check after every reply:** a reply with two or more prose lines in another language is rewritten into the question's language by one extra LLM call. This covers CJK, English, and Spanish / French / German / Portuguese / Italian / Dutch.
+  - **What the rewrite keeps:** entity names, PMIDs, URLs and study-type tags are swapped for placeholders first, so the answer's paths still match graph nodes for "Focus Network Path".
+  - **Fallback:** if the rewrite fails, is truncated or loses entity names, the original reply is kept.
+- **The Re-layout, A→B→C Flow and Causal Only buttons always looked pressed**: the sidebar's generic button style painted them solid navy whether they were on or off, and clicking Re-layout or Flow again did nothing useful.
+  - **On/off look:** off is an outline; on is filled amber with a pressed shadow (`aria-pressed` is set too).
+  - **Re-layout and Flow are now toggles**, one at a time. Turning one off puts the nodes back where they were before the first arrangement. A graph rebuild turns both off.
+- **"osteoblasts" in a question matched no entity**: the graph had no osteoblast node at all. PubTator3 has no primary-cell category, and NetMedEx's cell-type dictionary (`netmedex/cell_type_ner.py`) covered only stem, immune and liver cells and vesicles.
+  - **Cell-type dictionary:** now adds bone and cartilage cells (osteoblast, osteoclast, osteocyte, chondrocyte, adipocyte, fibroblast), neural cells (microglia, astrocyte, oligodendrocyte, neuron) and other primary cells (cardiomyocyte, smooth muscle, epithelial, keratinocyte, podocyte, pancreatic beta, mast, eosinophil, platelet, erythrocyte). Each has a Cell Ontology id.
+  - **No false matches:** "fibroblast growth factor", "platelet-derived" and "platelet activating factor" are not matched.
+  - **Plural matching:** question entities (`find_question_anchors`, used by Question focus and the NPMI topic nodes) now match singular and plural forms ("osteoblasts" ↔ osteoblast, "therapies" ↔ therapy) and still match whole words only.
+  - **Result:** on a 200-article icariin search, osteoblast is a node in 71 articles and a question entity next to icariin.
+- **Osteoporosis appeared as two nodes**: PubTator's MeSH Disease (D010024) and the HPO Phenotype (HP:0000939) that NetMedEx's phenotype NER adds split its evidence 96 / 98 articles.
+  - **Merged by default:** same-name Disease / Phenotype / BiologicalProcess / Pathway / CellularComponent nodes are now merged on every build (`PubTatorGraphBuilder(merge_concepts=True)`; pass False to keep them apart). The full duplicate merge (gene orthologs, gene alias pairs, other same-name nodes) stays opt-in.
+  - **Which node is kept:** when a Phenotype node merges with a same-name node of another type, the other one is kept, so osteoporosis stays a Disease (colour, Disease filter).
+  - **Effect on the test search:** 53 groups merged, 57 nodes removed, and osteoporosis is one node in 99 articles.
+- **NPMI edge weights** (`netmedex/npmi.py`, `PubTatorGraphBuilder._build_edges`). A review found three defects; on saved test graphs 77–81 % of edges with NPMI ≥ 0.5 rested on a single article.
+  - **Citation weights put probabilities above 1:** with "Citation counts" on, entity and pair counts were summed citation weights (≥ 1.04 per article) but N stayed the article count, so p(x) could exceed 1 and broad hub pairs were forced to NPMI 1.0 (a pair at 0.55 unweighted scored 1.0). N is now the summed weight of all articles, and counts are clipped to N.
+  - **Semantic / BioREx edges mixed units:** the joint count was the articles where the LLM (or BioREx) found a relation, while the marginals count every article mentioning the entity, so each missed extraction pulled NPMI down. The joint count is now the articles mentioning both entities (stored as `num_comention_articles`). The relations themselves still decide which edges exist and still drive Frequency weighting. On the test graphs 33–34 % of edges had more co-mention articles than extracted relations.
+  - **Single co-occurrences scored up to 1.0:** two entities seen twice and together once scored 0.74. Pairs co-mentioned in fewer than 2 articles now score 0, and the score is scaled by support / (support + 1).
+  - **Edges of the searched topic all fell below the cutoff:**
+    - **Cause:** N is the retrieved articles, so the searched entity (Alzheimer's disease in 92 % of an Alzheimer search, icariin in 86 %) has p(x) near 1 and NPMI near 0 with every partner. At the default 0.3 cutoff it kept 0 of 143 and 0 of 170 edges.
+    - **Damping starts early:** at p(x) = 0.27 even a partner that only ever occurs with x scores at most log p(x) / log p(y). Alzheimer's disease at 27 % kept 4 of 51 edges.
+    - **Fix:** entities named in the question or query that are in at least 20 % of the articles (corpora of 20+ articles) are "topic nodes". The question texts are the user's question, the query sent to PubTator3 and a PubTator file's `##QUERY` headers, matched whole-word as in Question focus. Their edges are scored by relative co-mention, log(1 + c_xy) / log(1 + max c_xy'), which ranks partners by P(y | x) and gives the most co-mentioned partner 1.0.
+    - **What is kept:** the raw NPMI as `npmi_raw`, and the Data Source panel lists the topic nodes.
+    - **Not changed:** frequent entities the question does not name ("cancer" at 83 % of a Metformin/NSCLC search, "patients") keep plain NPMI, and graphs without a question have no topic nodes.
+    - **Result:** Alzheimer's disease keeps 56/143 and 31/51 edges, icariin 62/170 and non-small cell lung cancer 34/62. They are led by abeta / resveratrol / neuroinflammation and osteogenesis / osteogenic differentiation.
+  - **Effect on three test graphs:** edges at NPMI ≥ 0.5 dropped from 64–83 (mostly single-article) to 15–22 (none single-article), and negative scores from 215–267 to 38–66. Frequency weighting is unchanged. Graphs saved earlier keep their old NPMI values until rebuilt.
+- **Progress bar stalled while the search was still running**: traced every 0.5 s in headless Chrome on a 1,000-article co-occurrence search, the card first sat at an empty 0 % for 6.6 s while the background job started, then at "Generating network... 0/1" for 62.7 s with no update. Of those 62.7 s:
+  - 27.3 s was the force layout of the unfiltered 3,281-node graph, which is never shown because `rebuild_graph` lays out the filtered view;
+  - 7.6 s wrote an 80 MB `output.html` that the Export button regenerates anyway;
+  - 20.5 s was co-mention extraction with no progress reporting.
+  Changes:
+  - `build(with_layout=False)` is used by the web pipeline. The CLI keeps the layout, falling back to the previous circular layout above 1,500 nodes.
+  - The pipeline no longer writes the build-time HTML.
+  - Co-mention extraction reports "Extracting entities and co-mentions: i/N" about every 2 %.
+  - "Building network" and "Saving graph" have their own status messages.
+  - Submit shows "Starting…" at once (Dash `running` outputs).
+  Result: that phase took 24 s instead of 62.7 s with no pause longer than 3 s, the whole run 147 s instead of 186 s, and the graph renders as before.
+- **Network layout was tangled and reshuffled on every filter change**: the backend layout never reached the browser. networkx returns positions as numpy arrays, and the Cytoscape exporter accepted only `list`/`tuple`, so every node fell back to a hash-based ring (139k edge crossings on the 443-node / 1050-edge test graph) and fCoSE, with 300 iterations, could not untangle it. The backend layout itself was also weak: an unseeded `spring_layout(k=1.5, iterations=50)` (127k crossings, different on every rebuild), or a plain circle above 1,500 edges. Now:
+  - The exporter accepts any numeric sequence (`_xy`).
+  - The new `netmedex/layout.py` provides a seeded Fruchterman–Reingold layout (vectorised NumPy, unweighted, 100/50/30 iterations by graph size). Connected components are laid out separately and packed under the largest. It replaces the circle fallback.
+  - `rebuild_graph` computes the layout once per graph file (`reference_layout`, cached) and filtered views reuse those positions.
+  - A browser `layoutstop` hook keeps small components next to the main network after fCoSE, so the viewport fit no longer shrinks the main graph.
+  - Measured in headless Chrome on the test graph:
+    - crossings 40,882 → 32,695 and node overlaps 132 → 62;
+    - after All → Hubs → All, the layout matches the original (pairwise-distance correlation 0.95, previously 0.48);
+    - the Hubs view keeps the full graph's arrangement (0.73, previously 0.47).
+  - The exported HTML now also gets the real layout.
+- **Edge Confidence Threshold had almost no effect → replaced by an Evidence Strength Filter**: LLM confidences cluster at 0.8–0.97 and the build already drops edges below the semantic threshold, so on real graphs (7,204 semantic edges) the old slider hid 0–1 % of edges up to 0.7 and then most of the graph by 0.9; it also could not distinguish an edge reported by 14 papers from a single sentence (90 % of edges are single-paper). Each semantic edge now gets an evidence-strength score (`netmedex/edge_evidence.py`: paper support 40 %, LLM confidence rescaled from 0.5–1.0 30 %, cross-paper agreement 15 %, relation specificity 15 %) and a rank within the graph; the slider sets the share of the weakest edges to hide (All / −25 % / −50 % / −75 % / −90 %). On the 443-node test graph: 1050 → 685 → 341 → 215 edges (443 → 355 → 226 → 166 nodes), whereas the old slider at 0.25 / 0.5 / 0.75 kept 100 % / 100 % / 93 % of edges. A live line under the slider shows "Showing N of M semantic edges · K supported by ≥2 papers", and the edge info panel shows the edge's score, rank and paper count. Ranks are computed once on the full graph in `rebuild_graph`, so the backend removal and the browser filter apply the same rule (previously the backend used the maximum confidence and the browser the mean, and the backend filter only ran when some other control triggered a rebuild). Co-occurrence edges are unaffected.
+- **Chinese / CJK searches returned fewer PubMed articles than the same search in English**: with AI Search off, a CJK query was translated into an English *question* ("How does resveratrol regulate neuroinflammation through microRNAs to achieve neuroprotection in Alzheimer's disease?"), whose question words narrow PubTator3's free-text match (270 articles, and 270–373 from run to run because the prompt "restructured" the query); an empty or partial translation sent raw CJK text, which matches nothing (0 articles). The search now uses a dedicated `translate_search_query_to_english()` that keeps English terms the user already typed ("Resveratrol（白藜蘆醇）" → "Resveratrol"), drops question words, and is followed by deterministic keyword segmentation (`keywordize_search_query`: filler-word removal, `X-mediated` → `X`, Greek letters kept). A failed, empty or still-CJK translation falls back to the English terms already in the query, and a final guard never sends CJK text to PubTator3. Result for the example: 403 articles with gpt-4o-mini and gpt-5.6-terra, identical to the English keyword search and stable across runs (also Icariin 796 = 796, H. pylori 33,214 = 33,214). The AI Search path already matched English (2,492) and now gets the same empty/partial-translation fallback.
+- **Truncated-empty LLM replies from local reasoning models**: `chat_completion_text` retried an empty `finish_reason=length` reply only for GPT-5/o-series models, and translation budgets (200 tokens) only recognised those families, so a local `gpt-oss` / DeepSeek-R1 / QwQ / Qwen3 model could spend the whole budget on hidden reasoning and return "". Any model now gets the larger-budget retry, and `is_reasoning_model_name()` recognises these open-weight reasoners.
+- **Causal Only hid every edge on co-mention graphs**: a network built without Semantic Analysis has no directional relation, so the preset unchecked every relation type and the canvas went blank with no explanation (2,972 → 0 edges on a 534-node co-mention graph). The preset now leaves such a graph unchanged and shows an inline notice suggesting a Semantic Analysis rebuild.
+- **Clicked path pill lost its highlight**: clicking a pill updates `twohop-highlight-paths`, which re-runs `apply_graph_visual_filters` and rebuilds the pill row, so the new pill came back unselected. The selected path is remembered and restored on rebuild (cleared again by a canvas tap or a second click).
+- **Causal Only did not apply around a search or path spotlight**: the search auto-reveal and the path spotlight re-showed every edge on the focused path, including the association edges the relation filter had just hidden (hypoxia, mir4435-2hg spotlight: the `associated_with` edge stayed). Edges hidden by a relation-type filter are now never rescued, toggling Causal Only clears a stale path spotlight so the paths are re-derived over the remaining edges, and `related_to`, `co_occurs_with` and `correlated_with` count as non-directional.
+- `Causal Only` sidebar button text was dark on the dark button background; it now uses the button's own text colour.
+- Verified in a real browser (headless Chrome) on a 47-node semantic graph and a 534-node co-mention graph: Causal Only (70 → 58 → 70 edges), Isolate Subnetwork (43 background nodes hidden, ghosts restored when off), A→B→C Flow and the Hierarchical Flow layout option (all directional edges top-down), path-pill selection and spotlight, no console errors.
+
 ## [1.10.1] - 2026-10-14
 
 ### Fixed & Hardened

@@ -1,14 +1,20 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import threading
 
 import dash
 from dash import ALL, Input, Output, State, dcc, html, no_update
+import networkx as nx
 
 from webapp.callbacks.pipeline import detect_query_language
+from webapp.chat_scope import (read_chat_scope, write_chat_scope, scope_signature,
+                               restrict_graph_to_scope, ChatTurnLock)
 from webapp.chat_backend import build_project_session
+from webapp.chat_language import (chat_label, default_questions, infer_display_language,
+                                  resolve_reply_language)
 from webapp.utils import SessionPathError, resolve_session_savepath
 
 logger = logging.getLogger(__name__)
@@ -70,6 +76,8 @@ def _abstract_documents_from_graph(
 
     documents = []
     for pmid, raw_pmid, weight in weighted_pmids:
+        meta = pmid_metadata.get(raw_pmid, pmid_metadata.get(pmid, {}))
+        meta = meta if isinstance(meta, dict) else {}
         documents.append(
             AbstractDocument(
                 pmid=pmid,
@@ -81,9 +89,259 @@ def _abstract_documents_from_graph(
                 entities=[],
                 edges=[],
                 weight=weight,
+                pub_date=meta.get("date"),
+                citation_count=meta.get("citation_count"),
+                study_category=meta.get("study_category"),
             )
         )
     return documents
+
+
+def _extract_topology_paths_from_response(
+    G,
+    response: dict,
+    cited_pmids: list[str] | set[str] | None = None,
+    search_query: str | None = None,
+) -> list[dict]:
+    """
+    Extract or synthesize topology path records for Cytoscape highlighting.
+    Ensures that whenever Chat responds, relevant network topology is surfaced
+    including paths explicitly stated in Layer 2 (Hypothesis / Graph Path) and
+    Layer 3 (Causal Mechanism / Causal Path), even if the initial retrieval didn't
+    form a closed multi-hop mechanism chain.
+    """
+    existing_paths = list(response.get("twohop_paths", []) or [])
+    if G is None or not hasattr(G, "nodes"):
+        return existing_paths
+
+    resp_text = str(response.get("message") or response.get("content") or "")
+    synthesized_paths = []
+    seen_path_tuples = set()
+
+    def _edge_in_g(u_node, v_node):
+        return G.has_edge(u_node, v_node) or G.has_edge(v_node, u_node)
+
+    for p in existing_paths:
+        p_nodes = p.get("path") or []
+        if len(p_nodes) >= 2:
+            if all(_edge_in_g(p_nodes[i], p_nodes[i + 1]) for i in range(len(p_nodes) - 1)):
+                p_tuple = tuple(p_nodes)
+                if p_tuple not in seen_path_tuples:
+                    seen_path_tuples.add(p_tuple)
+                    synthesized_paths.append(p)
+        elif len(p_nodes) == 1 and G.has_node(p_nodes[0]):
+            p_tuple = tuple(p_nodes)
+            if p_tuple not in seen_path_tuples:
+                seen_path_tuples.add(p_tuple)
+                synthesized_paths.append(p)
+
+    # Build quick lookup map: lowercase name/label/id/alias -> canonical node ID in G
+    name_to_node = {}
+    for n, data in G.nodes(data=True):
+        nid_str = str(n).strip()
+        name_to_node[nid_str.lower()] = nid_str
+        if "name" in data and data["name"]:
+            name_to_node[str(data["name"]).strip().lower()] = nid_str
+        if "label" in data and data["label"]:
+            name_to_node[str(data["label"]).strip().lower()] = nid_str
+        for a in data.get("aliases") or []:
+            if a:
+                name_to_node[str(a).strip().lower()] = nid_str
+
+    COMMON_SYNONYMS = {
+        "阿茲海默症": "alzheimer",
+        "阿茲海默": "alzheimer",
+        "阿爾茨海默病": "alzheimer",
+        "老年癡呆": "alzheimer",
+        "神經炎症": "neuroinflammation",
+        "神經發炎": "neuroinflammation",
+        "三甲胺氧化物": "tmao",
+        "氧化三甲胺": "tmao",
+        "膽鹼": "choline",
+        "乙醯膽鹼": "acetylcholine",
+        "白藜蘆醇": "resveratrol",
+        "認知衰退": "cognitive decline",
+        "認知障礙": "cognitive decline",
+        "tau蛋白": "tau",
+        "tau 蛋白": "tau",
+        "β澱粉樣蛋白": "abeta",
+        "澱粉樣蛋白": "abeta",
+        "aβ": "abeta",
+    }
+
+    def _resolve(term: str) -> str | None:
+        clean = re.sub(r"[`\*_]", "", str(term)).strip().lower()
+        if not clean:
+            return None
+        norm = COMMON_SYNONYMS.get(clean, clean)
+        if norm in name_to_node:
+            return name_to_node[norm]
+        for k, real_id in name_to_node.items():
+            if len(k) >= 3 and (k == norm or k in norm or norm in k):
+                return real_id
+        return None
+
+    # 1. Parse explicit Graph Path / Causal Path lines from the response text
+    if resp_text:
+        path_line_regex = re.compile(
+            r"(?:\*\*|\*|#|-)?\s*(?:Graph Path|圖譜路徑|Causal Path|因果路徑|Causal Chain|因果鏈|Path|路徑)[:：]\s*([^\n]+)",
+            re.IGNORECASE,
+        )
+        for m in path_line_regex.finditer(resp_text):
+            line = m.group(1).strip()
+            parts = re.split(r"\s*(?:→|->|—\[[^\]]*\]→|—[^-]*—>)\s*", line)
+            clean_parts = [re.sub(r"[`\*_]", "", p).strip() for p in parts if p.strip()]
+            if len(clean_parts) >= 2:
+                matched_nodes = []
+                matched_names = []
+                for p in clean_parts:
+                    nid = _resolve(p)
+                    if nid:
+                        matched_nodes.append(nid)
+                        matched_names.append(G.nodes[nid].get("name", p))
+                if len(matched_nodes) >= 2:
+                    # Validate if continuous walk or find shortest path
+                    is_continuous_walk = all(
+                        _edge_in_g(matched_nodes[i], matched_nodes[i + 1])
+                        for i in range(len(matched_nodes) - 1)
+                    )
+                    if is_continuous_walk:
+                        p_tuple = tuple(matched_nodes)
+                        if p_tuple not in seen_path_tuples:
+                            seen_path_tuples.add(p_tuple)
+                            synthesized_paths.append({
+                                "path": matched_nodes,
+                                "names": matched_names,
+                                "hop_count": len(matched_nodes) - 1,
+                                "score": 1.0,
+                                "source": "text_hypothesis",
+                            })
+                    else:
+                        # Sub-segments or shortest paths in G between matched nodes
+                        for i in range(len(matched_nodes) - 1):
+                            u, v = matched_nodes[i], matched_nodes[i + 1]
+                            if _edge_in_g(u, v):
+                                p_tuple = (u, v)
+                                if p_tuple not in seen_path_tuples:
+                                    seen_path_tuples.add(p_tuple)
+                                    synthesized_paths.append({
+                                        "path": [u, v],
+                                        "names": [matched_names[i], matched_names[i + 1]],
+                                        "hop_count": 1,
+                                        "score": 0.9,
+                                        "source": "text_hypothesis_valid_segment",
+                                    })
+                            elif nx.has_path(G, u, v):
+                                sp = nx.shortest_path(G, u, v)
+                                if len(sp) <= 4:
+                                    p_tuple = tuple(sp)
+                                    if p_tuple not in seen_path_tuples:
+                                        seen_path_tuples.add(p_tuple)
+                                        synthesized_paths.append({
+                                            "path": sp,
+                                            "names": [G.nodes[n].get("name", str(n)) for n in sp],
+                                            "hop_count": len(sp) - 1,
+                                            "score": 0.95,
+                                            "source": "text_hypothesis_bridged",
+                                        })
+
+        # 2. Parse bullet arrow expressions: `A` —[...]→ `B` or - A → B:
+        bullet_regex = re.compile(
+            r"(?:•|\*|-)\s*[`\*]{0,2}([^`\*:\n—→\-]+)[`\*]{0,2}\s*(?:—\[[^\]]*\]→|—[^-]*—>|→|->)\s*[`\*]{0,2}([^`\*:\n—→\-]+)[`\*]{0,2}"
+        )
+        for m in bullet_regex.finditer(resp_text):
+            n1_raw, n2_raw = m.group(1).strip(), m.group(2).strip()
+            n1_id = _resolve(n1_raw)
+            n2_id = _resolve(n2_raw)
+            if n1_id and n2_id and n1_id != n2_id:
+                if _edge_in_g(n1_id, n2_id):
+                    p_tuple = (n1_id, n2_id)
+                    if p_tuple not in seen_path_tuples:
+                        seen_path_tuples.add(p_tuple)
+                        synthesized_paths.append({
+                            "path": [n1_id, n2_id],
+                            "names": [G.nodes[n1_id].get("name", n1_raw), G.nodes[n2_id].get("name", n2_raw)],
+                            "hop_count": 1,
+                            "score": 0.9,
+                            "source": "text_finding",
+                        })
+                elif nx.has_path(G, n1_id, n2_id):
+                    sp = nx.shortest_path(G, n1_id, n2_id)
+                    if len(sp) <= 4:
+                        p_tuple = tuple(sp)
+                        if p_tuple not in seen_path_tuples:
+                            seen_path_tuples.add(p_tuple)
+                            synthesized_paths.append({
+                                "path": sp,
+                                "names": [G.nodes[n].get("name", str(n)) for n in sp],
+                                "hop_count": len(sp) - 1,
+                                "score": 0.95,
+                                "source": "text_finding_bridged",
+                            })
+
+    # 3. If no paths yet, map edges supported by cited PMIDs to 1-hop topology paths
+    if not synthesized_paths:
+        pmid_set = set(str(p) for p in (cited_pmids or response.get("sources") or []))
+        seen_node_pairs = set()
+        if pmid_set:
+            for u, v, data in G.edges(data=True):
+                edge_pmids = data.get("pmids") or []
+                if isinstance(edge_pmids, str):
+                    edge_pmids = [edge_pmids]
+                elif isinstance(edge_pmids, (set, tuple)):
+                    edge_pmids = list(edge_pmids)
+
+                if any(str(p) in pmid_set for p in edge_pmids):
+                    pair = tuple(sorted([str(u), str(v)]))
+                    if pair not in seen_node_pairs:
+                        seen_node_pairs.add(pair)
+                        u_name = G.nodes[u].get("name", str(u)) if G.has_node(u) else str(u)
+                        v_name = G.nodes[v].get("name", str(v)) if G.has_node(v) else str(v)
+                        synthesized_paths.append({
+                            "path": [str(u), str(v)],
+                            "names": [u_name, v_name],
+                            "hop_count": 1,
+                            "score": 1.0,
+                            "edge_id": data.get("id"),
+                            "source": "citation_support",
+                        })
+                    if len(synthesized_paths) >= 20:
+                        break
+
+    # 4. If still no paths, check query-relevant entities
+    if not synthesized_paths and search_query:
+        query_lower = search_query.lower()
+        matched_nodes = []
+        for n, data in G.nodes(data=True):
+            n_name = str(data.get("name", n)).lower()
+            if len(n_name) >= 3 and n_name in query_lower:
+                matched_nodes.append((n, data.get("name", str(n))))
+                if len(matched_nodes) >= 10:
+                    break
+        for n, n_name in matched_nodes:
+            neighbors = list(G.neighbors(n))
+            if neighbors:
+                nb = neighbors[0]
+                nb_name = G.nodes[nb].get("name", str(nb)) if G.has_node(nb) else str(nb)
+                edge_data = G.get_edge_data(n, nb) or {}
+                synthesized_paths.append({
+                    "path": [str(n), str(nb)],
+                    "names": [n_name, nb_name],
+                    "hop_count": 1,
+                    "score": 0.8,
+                    "edge_id": edge_data.get("id"),
+                    "source": "query_context",
+                })
+            else:
+                synthesized_paths.append({
+                    "path": [str(n)],
+                    "names": [n_name],
+                    "hop_count": 0,
+                    "source": "query_context",
+                    "score": 0.8,
+                })
+
+    return synthesized_paths
 
 
 def _initialize_llm_from_callback_state(
@@ -227,7 +485,15 @@ def _rebuild_chat_session_from_graph(savepath, llm_client, topic: str | None = N
     from netmedex.graph_rag import GraphRetriever
     from netmedex.rag import AbstractRAG
 
-    G = load_graph(savepath["graph"])
+    scope = read_chat_scope(savepath["graph"])
+    signature = scope_signature(scope)
+    index_signature = scope_signature({"scope": scope["scope"], "pmids": scope.get("pmids", [])})
+    G = restrict_graph_to_scope(load_graph(savepath["graph"]), scope)
+    # A session restored after a reload may not know its search query; the
+    # graph remembers it (chat falls back to it when a question names no entity).
+    topic = topic or str(
+        G.graph.get("query") or (G.graph.get("build_provenance") or {}).get("user_query") or ""
+    ).strip() or None
     project = build_project_session(G, llm_client, topic)
     if project:
         session, rag_system = project
@@ -241,9 +507,10 @@ def _rebuild_chat_session_from_graph(savepath, llm_client, topic: str | None = N
         # server restart reloads its index instead of re-embedding every abstract.
         rag_system = AbstractRAG(
             llm_client,
-            persist_directory=str(_pathlib.Path(savepath["graph"]).parent / "rag_index"),
+            persist_directory=str(_pathlib.Path(savepath["graph"]).parent / f"rag_index_{index_signature}"),
         )
         rag_system.index_abstracts(documents, reuse_persisted=True)
+        _prune_rag_indexes(_pathlib.Path(savepath["graph"]).parent, keep=f"rag_index_{index_signature}")
         graph_retriever = GraphRetriever(G, node_rag=None)
         session = ChatSession(
             rag_system,
@@ -260,6 +527,8 @@ def _rebuild_chat_session_from_graph(savepath, llm_client, topic: str | None = N
         "session": session,
         "rag": rag_system,
         "rebuilt_from_graph": True,
+        "scope_signature": signature,
+        "query_language": getattr(session, "session_language", "English"),
     }
     logger.info(
         "Rebuilt chat session from graph file: %s abstracts indexed",
@@ -268,33 +537,127 @@ def _rebuild_chat_session_from_graph(savepath, llm_client, topic: str | None = N
     return _sessions[savepath["graph"]]
 
 
+RAG_INDEXES_KEPT = 3
+
+
+def _prune_rag_indexes(session_dir, keep: str) -> None:
+    """Each chat scope (full network, or one selection) persists its own
+    rag_index_<signature>; keep the current one and the most recently used
+    others so switching between a few selections still reuses them."""
+    import shutil
+
+    current = session_dir / keep
+    if current.is_dir():
+        os.utime(current)  # reuse counts as use: reloading leaves its mtime unchanged
+    others = sorted(
+        (d for d in session_dir.glob("rag_index_*") if d.is_dir() and d.name != keep),
+        key=lambda d: d.stat().st_mtime,
+        reverse=True,
+    )
+    for stale in others[RAG_INDEXES_KEPT - 1:]:
+        shutil.rmtree(stale, ignore_errors=True)
+        logger.info("Removed stale chat index %s", stale)
+
+
+_abstract_count_cache: dict[str, tuple[float, int]] = {}
+
+
+def _graph_abstract_count(graph_path: str) -> int:
+    """Abstracts in a session graph, cached per file version: the selection
+    counter runs on every selection change and after every chat turn, and
+    loading the whole graph pickle each time just to count them was wasted."""
+    mtime = os.path.getmtime(graph_path)
+    cached = _abstract_count_cache.get(graph_path)
+    if cached and cached[0] == mtime:
+        return cached[1]
+    from netmedex.graph import load_graph
+
+    count = len(load_graph(graph_path).graph.get("pmid_abstract", {}))
+    _abstract_count_cache[graph_path] = (mtime, count)
+    return count
+
+
+def _mark_session_scope(graph_path: str, built_scope: str | None = None) -> None:
+    """Record the on-disk chat scope a cached session was built for.
+
+    send_message rebuilds any session whose recorded signature differs from
+    chat_scope.json, so every path that stores a session must call this after
+    writing the scope -- otherwise the first question discards the session
+    (and a selection-focused session's focus nodes with it).
+
+    built_scope: for callers that build a session without writing the scope
+    (auto-initialisation always builds the full network), the scope actually
+    built; the signature is recorded only if the saved scope is that one, so a
+    saved selection still triggers a rebuild on the first question."""
+    cached = _sessions.get(graph_path)
+    if cached is None:
+        return
+    try:
+        scope = read_chat_scope(graph_path)
+    except (ValueError, OSError):
+        cached.pop("scope_signature", None)
+        return
+    if built_scope is not None and scope["scope"] != built_scope:
+        cached.pop("scope_signature", None)
+        return
+    cached["scope_signature"] = scope_signature(scope)
+
+
+def _pmid_titles(session) -> dict[str, str]:
+    """PMID -> "Title (year)" from the session's indexed abstracts, for citation hover text."""
+    docs = getattr(getattr(session, "rag", None), "documents", None) or {}
+    out: dict[str, str] = {}
+    for pmid, doc in docs.items():
+        title = str(getattr(doc, "title", "") or "").strip()
+        if not title or title == f"PMID {pmid}":
+            continue
+        year = re.search(r"\d{4}", str(getattr(doc, "pub_date", "") or ""))
+        out[str(pmid)] = f"{title} ({year.group(0)})" if year else title
+    return out
+
+
 def _strip_message_suggestions(messages: list) -> list:
     """Remove .message-suggestions div from all rendered message components.
 
-    Dash serialises component trees as nested dicts. This walks the tree and
-    removes any node whose className contains 'message-suggestions', so that
-    only the *latest* assistant message shows its pill questions.
+    Dash serialises component trees as nested dicts or Component instances.
+    This walks the tree and removes any node whose className contains 'message-suggestions',
+    so that only the *latest* assistant message shows its pill questions.
     """
+    import copy
 
     def _strip(node):
-        if not isinstance(node, dict):
+        if node is None:
+            return None
+
+        # Handle dictionary representation (serialized by Dash)
+        if isinstance(node, dict):
+            props = node.get("props", {})
+            cls = props.get("className", "") or ""
+            if "message-suggestions" in cls:
+                return None
+            children = props.get("children")
+            if isinstance(children, list):
+                new_children = [c for c in (_strip(c) for c in children) if c is not None]
+                return {**node, "props": {**props, "children": new_children}}
+            elif children is not None:
+                new_child = _strip(children)
+                return {**node, "props": {**props, "children": new_child if new_child is not None else []}}
             return node
-        props = node.get("props", {})
-        cls = props.get("className", "") or ""
+
+        # Handle Dash component instance
+        cls = getattr(node, "className", "") or ""
         if "message-suggestions" in cls:
             return None
-        children = props.get("children")
-        if isinstance(children, list):
-            new_children = [c for c in (_strip(c) for c in children) if c is not None]
-            if len(new_children) != len(children):
-                node = {**node, "props": {**props, "children": new_children}}
-        elif isinstance(children, dict):
-            new_child = _strip(children)
-            if new_child is None:
-                node = {**node, "props": {**props, "children": []}}
-            elif new_child is not children:
-                node = {**node, "props": {**props, "children": new_child}}
-        return node
+
+        node_copy = copy.copy(node)
+        if hasattr(node_copy, "children") and node_copy.children is not None:
+            children = node_copy.children
+            if isinstance(children, list):
+                node_copy.children = [c for c in (_strip(c) for c in children) if c is not None]
+            else:
+                new_child = _strip(children)
+                node_copy.children = new_child if new_child is not None else []
+        return node_copy
 
     return [_strip(m) for m in (messages or []) if m is not None]
 
@@ -313,7 +676,7 @@ def rename_suggested_question_ids(node, suffix="-modal"):
         props = node.get("props", {})
         # If node has props and id is a dict
         comp_id = props.get("id")
-        if isinstance(comp_id, dict) and comp_id.get("type") == "suggested-question":
+        if isinstance(comp_id, dict) and comp_id.get("type") in ("suggested-question", "path-focus-btn"):
             new_id = comp_id.copy()
             idx = str(comp_id.get("index", ""))
             if not idx.endswith(suffix):
@@ -338,7 +701,7 @@ def rename_suggested_question_ids(node, suffix="-modal"):
 
     # Check for id attribute
     comp_id = getattr(node_copy, "id", None)
-    if isinstance(comp_id, dict) and comp_id.get("type") == "suggested-question":
+    if isinstance(comp_id, dict) and comp_id.get("type") in ("suggested-question", "path-focus-btn"):
         new_id = comp_id.copy()
         idx = str(comp_id.get("index", ""))
         if not idx.endswith(suffix):
@@ -384,32 +747,20 @@ def parse_suggestions(content, language=None):
         return [], ""
 
     def _default_questions(text: str) -> list[str]:
-        if language == "English":
-            return [
-                "Which evidence most strongly supports the current conclusion",
-                "Which PMIDs provide direct mechanistic evidence",
-                "What is the highest-priority hypothesis to validate next",
-            ]
-        has_cjk = any("\u4e00" <= c <= "\u9fff" for c in text)
-        if has_cjk or (language and language != "English"):
-            return [
-                "哪些證據最能支持目前的核心結論",
-                "哪些 PMID 提供直接機制證據",
-                "下一步最值得驗證的研究假說是什麼",
-            ]
-        return [
-            "Which evidence most strongly supports the current conclusion",
-            "Which PMIDs provide direct mechanistic evidence",
-            "What is the highest-priority hypothesis to validate next",
-        ]
+        return default_questions(language or infer_display_language(text))
 
     def _clean_questions(raw_list: list) -> list:
         suggestions: list = []
         seen: set = set()
         for q in raw_list:
             q = re.sub(r"\s+", " ", q).strip()
-            # Strip markdown bolding, quotes, brackets, list prefixes
-            q = re.sub(r"^[\s*_\[\]()\"'•\d.:-]+|[\s*_\[\]()\"'-]+$", "", q).strip()
+            # Strip markdown bolding, quotes, brackets, then a list marker
+            # ("1. ", "2) ", "- ", "• "). Only a marker: a bare leading-digit
+            # strip turned "5-HT receptors ..." into "HT receptors ..." and
+            # "17β-estradiol ..." into "β-estradiol ...".
+            q = re.sub(r"^[\s*_\[\]()\"'•]+|[\s*_\[\]()\"'-]+$", "", q)
+            q = re.sub(r"^(?:\d{1,2}[.):]|[-•])\s+", "", q)
+            q = re.sub(r"^[\s*_\[\]\"']+", "", q).strip()
             q = q.rstrip("?？.！!").strip()
             if language == "English" and any("\u4e00" <= c <= "\u9fff" for c in q):
                 continue
@@ -494,40 +845,6 @@ def parse_suggestions(content, language=None):
 
 
 def callbacks(app):
-    # Client-side callback for immediate feedback
-    app.clientside_callback(
-        """
-        function(n_clicks) {
-            if (n_clicks) {
-                return [
-                    {
-                        "props": {"className": "bi bi-arrow-clockwise bi-spin me-2"},
-                        "type": "I",
-                        "namespace": "dash_html_components"
-                    },
-                    "Processing",
-                    {
-                        "props": {
-                            "className": "loading-dots",
-                            "children": [
-                                {"props": {}, "type": "Span", "namespace": "dash_html_components"},
-                                {"props": {}, "type": "Span", "namespace": "dash_html_components"},
-                                {"props": {}, "type": "Span", "namespace": "dash_html_components"}
-                            ]
-                        },
-                        "type": "Span",
-                        "namespace": "dash_html_components"
-                    }
-                ];
-            }
-            return window.dash_clientside.no_update;
-        }
-        """,
-        Output("analyze-selection-btn", "children"),
-        Input("analyze-selection-btn", "n_clicks"),
-        prevent_initial_call=True,
-    )
-
     # Show progress bar when analysis starts, hide when children revert to original
     app.clientside_callback(
         """
@@ -547,7 +864,7 @@ def callbacks(app):
             if (container) {
                 container.style.display = isRunning ? 'block' : 'none';
             }
-            return [window.dash_clientside.no_update, isRunning];
+            return [window.dash_clientside.no_update, isRunning ? true : window.dash_clientside.no_update];
         }
         """,
         [
@@ -564,45 +881,88 @@ def callbacks(app):
             Output("chat-edge-count", "children"),
             Output("chat-abstract-count", "children"),
             Output("analyze-selection-btn", "disabled", allow_duplicate=True),
+            Output("analyze-selection-btn", "children", allow_duplicate=True),
+            Output("analyze-selection-btn", "color", allow_duplicate=True),
+            Output("analyze-selection-btn", "outline", allow_duplicate=True),
+            Output("floating-chat-scope-badge", "children", allow_duplicate=True),
+            Output("floating-chat-scope-badge", "className", allow_duplicate=True),
         ],
         [
             # Use 'cy' as the ID for the actual Cytoscape component
             Input("cy", "selectedNodeData"),
             Input("cy", "selectedEdgeData"),
+            Input("chat-scope-state", "data"),
+            Input("chat-send-btn", "disabled"),
+            # Fires when a graph is built/loaded/reset, so the stats bar shows the
+            # full-network totals without waiting for a selection change.
+            Input("total-stats", "data"),
+        ],
+        [
+            State("current-session-path", "data"),
+            State("cy", "elements"),
         ],
         prevent_initial_call=True,
     )
-    def update_selection_count(selected_nodes, selected_edges):
+    def update_selection_count(
+        selected_nodes,
+        selected_edges,
+        scope_state,
+        is_sending,
+        total_stats=None,
+        session_data=None,
+        elements=None,
+    ):
         """
         Update selection count based on graph selection.
-
-        Args:
-            selected_nodes: List of selected node data
-            selected_edges: List of selected edge data
-            graph_data: Full graph data with metadata
-
-        Returns:
-            Tuple of (node_count, edge_count, abstract_count, button_disabled)
+        Dynamically adapts the scope button and floating chat badge:
+        - When nothing is selected & scope is full: Shows 'Scope: Full Network (Ready)' (disabled outline).
+        - When nothing is selected & scope is subnetwork: Shows 'Reset to Full Network' (active outline).
+        - When nodes/edges are selected: Shows 'Focus Chat on Selection (N)' (active primary).
         """
-        if (not selected_edges or len(selected_edges) == 0) and (
-            not selected_nodes or len(selected_nodes) == 0
-        ):
-            return "0", "0", "0", True
+        if is_sending:
+            return no_update, no_update, no_update, True, no_update, no_update, no_update, no_update, no_update
+
+        # Guard: If elements list is explicitly empty (canvas has no network loaded), stats are 0
+        totals = total_stats if isinstance(total_stats, dict) else {}
+        # total-stats is written before the canvas receives its elements, so a
+        # non-zero node total also counts as "network loaded".
+        if elements is not None and not elements and not totals.get("nodes"):
+            btn_children = [html.I(className="bi bi-globe me-2"), "Scope: No Network Loaded"]
+            badge_children = [html.I(className="bi bi-globe me-1"), "No Network"]
+            return "0", "0", "0", True, btn_children, "secondary", True, badge_children, "badge bg-secondary ms-2 small"
 
         # Filter out community nodes from count
         real_selected_nodes = []
         if selected_nodes:
             for node in selected_nodes:
-                # Check if it's a community node (c0, c1, etc.)
                 if "id" in node and COMMUNITY_NODE_PATTERN.match(node["id"]):
                     continue
                 real_selected_nodes.append(node)
+
+        if not selected_edges and not real_selected_nodes:
+            if scope_state == "subnetwork":
+                btn_children = [html.I(className="bi bi-arrow-counterclockwise me-2"), "Reset to Full Network"]
+                badge_children = [html.I(className="bi bi-diagram-3-fill me-1"), "Sub-network"]
+                return "—", "—", "—", False, btn_children, "info", True, badge_children, "badge bg-info ms-2 small"
+            else:
+                total_articles = 0
+                if session_data:
+                    try:
+                        total_articles = _graph_abstract_count(_resolve_savepath(session_data)["graph"])
+                    except Exception:
+                        pass
+                total_articles = total_articles or int(totals.get("articles") or 0)
+                node_label = str(totals["nodes"]) if totals.get("nodes") else "All"
+                edge_label = str(totals["edges"]) if totals.get("edges") else "All"
+                article_label = str(total_articles) if total_articles > 0 else "All"
+                btn_children = [html.I(className="bi bi-globe me-2"), "Scope: Full Network (Ready)"]
+                badge_children = [html.I(className="bi bi-globe me-1"), "Full Network"]
+                return node_label, edge_label, article_label, True, btn_children, "secondary", True, badge_children, "badge bg-secondary ms-2 small"
 
         node_count = len(real_selected_nodes)
         edge_count = len(selected_edges) if selected_edges else 0
 
         # Extract unique PMIDs from selected edges AND nodes
-        # This matches the RAG indexing logic which indexes documents from both sources
         pmids = set()
         if selected_edges:
             for edge in selected_edges or []:
@@ -613,7 +973,6 @@ def callbacks(app):
                     elif isinstance(edge_pmids, str) and edge_pmids:
                         pmids.add(edge_pmids)
 
-        # Also include PMIDs from selected nodes (union, not fallback)
         if real_selected_nodes:
             for node in real_selected_nodes or []:
                 if isinstance(node, dict) and "pmids" in node:
@@ -624,11 +983,18 @@ def callbacks(app):
                         pmids.add(node_pmids)
 
         article_count = len(pmids)
+        btn_children = [html.I(className="bi bi-bullseye me-2"), f"Focus Chat on Selection ({article_count})"]
+        btn_disabled = article_count == 0
+        badge_children = [html.I(className="bi bi-check-circle-fill me-1"), f"Selection ({node_count} nodes)"]
 
-        # Enable button if we have at least one article
-        button_disabled = article_count == 0
+        return str(node_count), str(edge_count), str(article_count), btn_disabled, btn_children, "primary", False, badge_children, "badge bg-primary ms-2 small"
 
-        return str(node_count), str(edge_count), str(article_count), button_disabled
+    @app.callback(
+        Output("chat-reset-scope-btn", "style"),
+        Input("chat-scope-state", "data"),
+    )
+    def show_full_network_reset(scope):
+        return {"display": "block" if scope == "subnetwork" else "none"}
 
     @app.callback(
         [
@@ -681,6 +1047,7 @@ def callbacks(app):
             State("chat-override-custom-model", "value"),
             State("chat-override-base-url", "value"),
             State("chat-messages", "children"),
+            State("cy", "elements"),
         ],
         prevent_initial_call=True,
     )
@@ -720,6 +1087,7 @@ def callbacks(app):
         chat_override_custom_model,
         chat_override_base_url,
         current_messages,
+        elements,
     ):
         """
         Automatically initialize chat with an overall summary when a new graph is loaded.
@@ -727,7 +1095,8 @@ def callbacks(app):
         # Trigger conditions:
         # 1. User must be in the chat tab
         # 2. Graph session path must be active
-        if current_tab != "chat" or not session_data:
+        # 3. Graph canvas must have active elements loaded
+        if current_tab != "chat" or not session_data or not elements:
             raise dash.exceptions.PreventUpdate
 
         global _sessions
@@ -755,6 +1124,30 @@ def callbacks(app):
         import pathlib as _pathlib
 
         history_file = _pathlib.Path(savepath["graph"]).parent / "chat_history.json"
+
+        # Cross-worker consistency: if another worker cleared chat (bumping
+        # chat_scope.json's revision or deleting chat_history.json), evict any
+        # stale in-memory session on this worker so it cannot resurrect old turns.
+        if session_key in _sessions:
+            try:
+                disk_scope = read_chat_scope(session_key)
+                if (
+                    scope_signature(disk_scope) != _sessions[session_key].get("scope_signature")
+                    or (not history_file.exists() and bool(disk_scope.get("revision")))
+                ):
+                    stale = _sessions.pop(session_key, None)
+                    stale_gr = getattr(
+                        getattr((stale or {}).get("session"), "graph_retriever", None),
+                        "node_rag",
+                        None,
+                    )
+                    if stale_gr is not None:
+                        try:
+                            stale_gr.close()
+                        except Exception:
+                            pass
+            except (ValueError, OSError):
+                _sessions.pop(session_key, None)
 
         has_history_in_memory = (
             session_key in _sessions
@@ -885,6 +1278,7 @@ def callbacks(app):
                         )
                     session.load_from_file(str(history_file))
                     _sessions[session_key] = {"session": session, "rag": rag_system}
+                    _mark_session_scope(session_key, built_scope="full")
                 else:
                     session = _sessions[session_key]["session"]
                     if has_history_on_disk:
@@ -906,7 +1300,8 @@ def callbacks(app):
                         comp = create_message_component("user", msg.content, msg_id=msg.msg_id)
                     else:
                         display_text = getattr(msg, "full_content", None) or msg.content
-                        suggestions, clean_content = parse_suggestions(display_text)
+                        message_language = getattr(msg, "language", None) or infer_display_language(display_text)
+                        suggestions, clean_content = parse_suggestions(display_text, language=message_language)
 
                         cited_in_msg = sorted(
                             set(re.findall(r"(?i)PMID[:\s]\s*(\d{7,10})", display_text))
@@ -920,6 +1315,8 @@ def callbacks(app):
                             cited_in_msg or msg.sources,
                             msg_id=msg.msg_id,
                             suggestions=suggestions,
+                            language=message_language,
+                            pmid_titles=_pmid_titles(session),
                         )
                     ui_messages.append(comp)
 
@@ -1036,10 +1433,10 @@ def callbacks(app):
 
         if not llm_client.client and not llm_client.anthropic_client:
             return (
+                True,
+                "⚠️ Configure your LLM provider in Settings to chat with all indexed literature.",
                 False,
-                "❌ Error: LLM not configured for auto-summary.",
-                True,
-                True,
+                False,
                 {"display": "none"},
                 no_update,
                 {"display": "none"},
@@ -1049,7 +1446,6 @@ def callbacks(app):
             )
 
         try:
-            import os
 
             if not os.path.exists(savepath["graph"]):
                 return (
@@ -1163,96 +1559,62 @@ def callbacks(app):
                 "query_language": effective_language,
                 "initial_language": effective_language,
             }
+            _mark_session_scope(session_id, built_scope="full")
             if hasattr(session, "session_language"):
                 session.session_language = effective_language
 
-            prompt_lang = effective_language
-            # The bootstrap prompt is kept short and uses a special sentinel so that
-            # send_message() can detect it as an internal call and:
-            #   1. Set search_query = self.topic  (the real search terms, not this prompt)
-            #   2. Skip all translation passes
-            # The actual 5-layer response format is governed entirely by the system_prompt
-            # in ChatSession, so we do NOT duplicate format instructions here.
-            topic_display = effective_query if effective_query else "the provided abstracts"
-            bootstrap_prompt = (
-                f"[INTERNAL_BOOTSTRAP] Provide a comprehensive integrated summary of {topic_display} "
-                f"based on all provided PubMed abstracts. "
-                f"Respond in {prompt_lang}."
+            # Update context banner
+            if has_selection:
+                banner_text = (
+                    f"Selected Sub-network · {effective_query}"
+                    if effective_query
+                    else "Selected Sub-network"
+                )
+            else:
+                banner_text = (
+                    f"Full Dataset · '{effective_query}'"
+                    if effective_query
+                    else "Full Dataset Summary"
+                )
+            context_banner = [
+                html.Div(
+                    [
+                        html.Span("🔍 Research Context: ", className="fw-bold"),
+                        html.Span(banner_text),
+                    ],
+                    className="chat-context-query",
+                )
+            ]
+
+            return (
+                True,
+                "🟢 Ready to chat (All abstracts indexed)",
+                False,
+                False,
+                {"display": "block"},
+                context_banner,
+                {"display": "block"},
+                no_update,
+                no_update,
+                False,  # Reset is-new-graph so this doesn't re-trigger
             )
-
-            summary_result = session.send_message(
-                bootstrap_prompt,
-                session_language=effective_language,
-                skip_translation=True,
-            )
-
-            if summary_result.get("success"):
-                summary_msg = summary_result.get("assistant_msg")
-                from webapp.components.chat import create_message_component
-
-                summary_content = summary_result.get("message") or (
-                    summary_msg.content if summary_msg else ""
-                )
-                suggestions, clean_content = parse_suggestions(summary_content, language=effective_language)
-                summary_component = create_message_component(
-                    "assistant",
-                    clean_content,
-                    summary_msg.sources if summary_msg else None,
-                    msg_id=summary_msg.msg_id if summary_msg else None,
-                    suggestions=suggestions,
-                )
-                messages = [summary_component]
-
-                # Update context banner
-                if has_selection:
-                    banner_text = (
-                        f"Selected Sub-network · {effective_query}"
-                        if effective_query
-                        else "Selected Sub-network"
-                    )
-                else:
-                    banner_text = (
-                        f"Overall Findings for '{effective_query}'"
-                        if effective_query
-                        else "Full Dataset Summary"
-                    )
-                context_banner = [
-                    html.Div(
-                        [
-                            html.Span("🔍 Research Context: ", className="fw-bold"),
-                            html.Span(banner_text),
-                        ],
-                        className="chat-context-query",
-                    )
-                ]
-
-                return (
-                    True,
-                    "",
-                    False,
-                    False,
-                    {"display": "block"},
-                    context_banner,
-                    {"display": "block"},
-                    messages,
-                    suggestions,  # replace Search A's stale suggestions with Search B's
-                    False,  # Reset is-new-graph so this doesn't re-trigger
-                )
-            raise ValueError("LLM Summary failed")
 
         except Exception as e:
-            logger.error(f"Error in auto_initialize_chat: {e}")
-            # Reset all chat outputs to avoid stale data from previous search leaking through
+            logger.exception("Error in auto_initialize_chat")
+            # Input stays enabled: send_message rebuilds the session from the
+            # graph on the first question. But say that indexing failed -- a
+            # green "all abstracts indexed" hid the failure and its cause.
             return (
+                True,
+                f"⚠️ Chat index not ready ({type(e).__name__}: {str(e)[:120]}); "
+                "the first question will retry",
                 False,
-                f"⚠️ Chat initialization failed: {str(e)[:120]}",
-                True,
-                True,
+                False,
+                {"display": "block"},
+                no_update,
                 {"display": "none"},
-                [],
-                {"display": "none"},
-                [],
-                [],  # clear suggested questions from previous search
+                no_update,
+                no_update,
                 False,
             )
 
@@ -1270,12 +1632,15 @@ def callbacks(app):
             Output("suggested-question-store", "data", allow_duplicate=True),
             Output("sidebar-panel-toggle", "active_tab", allow_duplicate=True),
             Output("twohop-highlight-paths", "data", allow_duplicate=True),
+            Output("chat-scope-state", "data", allow_duplicate=True),
         ],
-        Input("analyze-selection-btn", "n_clicks"),
+        [Input("analyze-selection-btn", "n_clicks"),
+         Input("chat-reset-scope-btn", "n_clicks")],
         [
             State("cy", "selectedNodeData"),
             State("cy", "selectedEdgeData"),
             State("current-session-path", "data"),
+            State("chat-scope-state", "data"),
             State("session-language", "data"),
             State("data-input", "value"),
             State("llm-provider-selector", "value"),
@@ -1307,6 +1672,7 @@ def callbacks(app):
             State("chat-override-base-url", "value"),
         ],
         running=[
+            (Output("chat-reset-scope-btn", "disabled", allow_duplicate=True), True, False),
             (
                 Output("analyze-selection-btn", "disabled", allow_duplicate=True),
                 True,
@@ -1314,8 +1680,8 @@ def callbacks(app):
             ),
             (
                 Output("analyze-selection-btn", "children", allow_duplicate=True),
-                [html.I(className="bi bi-arrow-repeat bi-spin me-2"), "Analyzing..."],
-                [html.I(className="bi bi-chat-dots me-2"), "Analyze Selection"],
+                [html.I(className="bi bi-arrow-repeat bi-spin me-2"), "Updating Scope..."],
+                no_update,
             ),
         ],
         progress=[
@@ -1328,9 +1694,11 @@ def callbacks(app):
     def initialize_chat(
         set_progress,
         n_clicks,
+        reset_clicks,
         selected_nodes,
         selected_edges,
         session_data,
+        scope_state,
         session_language,
         search_query,
         llm_provider,
@@ -1364,14 +1732,13 @@ def callbacks(app):
         logger.info("initialize_chat (MANUAL) triggered")
         global _sessions
 
-        # Reset button content
-        reset_btn = [html.I(className="bi bi-chat-dots me-2"), "Analyze Selection"]
-
-        if not n_clicks or not (selected_edges or selected_nodes):
+        if not n_clicks and not reset_clicks:
             raise dash.exceptions.PreventUpdate
 
+        if dash.callback_context.triggered_id == "chat-reset-scope-btn":
+            selected_nodes, selected_edges = [], []
+
         try:
-            import os
             import time
 
             from netmedex.chat import ChatSession
@@ -1380,6 +1747,7 @@ def callbacks(app):
 
             t0 = time.time()
             logger.info("Starting Chat Analysis...")
+            reset_btn = no_update
 
             # Compact the diskcache WAL before starting so accumulated writes
             # from previous runs don't block set_progress() calls mid-callback.
@@ -1412,6 +1780,7 @@ def callbacks(app):
                     no_update,
                     "chat",
                     [],
+                    scope_state,
                 )
 
             llm_client = _initialize_llm_from_callback_state(
@@ -1462,6 +1831,7 @@ def callbacks(app):
                     no_update,
                     "chat",
                     [],
+                    scope_state,
                 )
 
             # Load the graph to get abstracts
@@ -1479,6 +1849,7 @@ def callbacks(app):
                     no_update,
                     "chat",
                     [],
+                    scope_state,
                 )
 
             set_progress((5, "🔬 Loading graph..."))
@@ -1503,6 +1874,56 @@ def callbacks(app):
                 effective_language = session_language
             else:
                 effective_language = "English"
+
+            # Check if user clicked "Reset to Full Network" (no selection present)
+            if not (selected_edges or selected_nodes):
+                set_progress((30, "🌐 Restoring Full Network scope..."))
+                documents = _abstract_documents_from_graph(G)
+                rag_system = AbstractRAG(llm_client)
+                rag_system.index_abstracts(documents)
+                from netmedex.graph_rag import GraphRetriever
+                graph_retriever = GraphRetriever(G, node_rag=None)
+                session = ChatSession(
+                    rag_system,
+                    chat_llm_client,
+                    graph_retriever=graph_retriever,
+                    topic=search_query if search_query else "biomedical research overview",
+                )
+                session_id = savepath["graph"]
+                _sessions[session_id] = {
+                    "session": session,
+                    "rag": rag_system,
+                    "query_language": effective_language,
+                    "initial_language": effective_language,
+                }
+                context_banner = [
+                    html.Div(
+                        [
+                            html.Span("🔍 Research Context: ", className="fw-bold"),
+                            html.Span(f"Full Dataset Summary · '{search_query}'" if search_query else "Full Dataset Summary"),
+                        ],
+                        className="chat-context-query",
+                    )
+                ]
+                reset_btn = [html.I(className="bi bi-globe me-2"), "Scope: Full Network (Ready)"]
+                write_chat_scope(savepath["graph"])
+                _mark_session_scope(savepath["graph"])
+                set_progress((100, "✅ Full Network restored!"))
+                return (
+                    True,
+                    "🟢 Scope: Full Network restored (All abstracts indexed)",
+                    False,
+                    False,
+                    {"display": "block"},
+                    context_banner,
+                    {"display": "block"},
+                    no_update,
+                    reset_btn,
+                    None,
+                    "chat",
+                    [],
+                    "full",
+                )
 
             raw_id_to_node = {str(nid): (nid, data) for nid, data in G.nodes(data=True)}
             cy_id_to_raw_id = {
@@ -1674,6 +2095,9 @@ def callbacks(app):
                     entities=[],
                     edges=[_resolve_edge(e) for e in data["edges"]],
                     weight=weight,
+                    pub_date=meta.get("date") if isinstance(meta, dict) else None,
+                    citation_count=meta.get("citation_count") if isinstance(meta, dict) else None,
+                    study_category=meta.get("study_category") if isinstance(meta, dict) else None,
                 )
                 documents.append(doc)
 
@@ -1691,6 +2115,7 @@ def callbacks(app):
                     no_update,
                     "chat",
                     [],
+                    scope_state,
                 )
 
             set_progress((12, f"📄 Preparing {len(documents)} abstracts..."))
@@ -1920,6 +2345,12 @@ def callbacks(app):
 
             # Extract 2-hop paths from the initial summary for Graph highlighting
             twohop_paths = summary_result.get("twohop_paths", [])
+            if G is not None:
+                twohop_paths = _extract_topology_paths_from_response(
+                    G,
+                    summary_result,
+                    search_query=search_query,
+                )
             # Store in session for subsequent messages
             _sessions[session_id]["twohop_paths"] = twohop_paths
             # Cache focus_nodes so follow-up messages reuse the same node set
@@ -1942,27 +2373,21 @@ def callbacks(app):
                     cited_in_summary or (summary_msg.sources if summary_msg else None),
                     msg_id=summary_msg.msg_id if summary_msg else None,
                     suggestions=suggestions,
+                    paths=twohop_paths,
+                    language=effective_language,
+                    pmid_titles=_pmid_titles(session),
                 )
                 messages = [summary_component]
             else:
-                fallback_summary = (
-                    "I have analyzed the current research context. Here is an overview:\n\n"
-                    "- I've indexed the search results and generated a semantic knowledge graph.\n"
-                    "- You can ask me questions about mechanisms, clinical findings, or therapeutic options.\n"
-                    "- Mention specific entities to get detailed evidence and literature citations.\n"
-                    "- Once you ask a focused question, I will provide one hypothesis tied to cited PMIDs.\n\n"
-                )
-                suggestions = [
-                    "Which mechanisms are most strongly supported?",
-                    "Which PMIDs provide direct evidence?",
-                    "What are the key research gaps?",
-                ]
+                fallback_summary = chat_label("summary_error", effective_language)
+                suggestions = default_questions(effective_language)
                 messages = [
                     create_message_component(
                         "assistant",
                         fallback_summary,
                         msg_id="bootstrap-msg",
                         suggestions=suggestions,
+                        language=effective_language,
                     )
                 ]
 
@@ -1981,6 +2406,9 @@ def callbacks(app):
             except Exception as _e:
                 logger.error(f"Failed to save initial chat history: {_e}")
 
+            write_chat_scope(savepath["graph"], [doc.pmid for doc in documents])
+            _mark_session_scope(savepath["graph"])
+            reset_btn = [html.I(className="bi bi-arrow-counterclockwise me-2"), "Reset to Full Network"]
             return (
                 True,
                 _index_summary,
@@ -1994,6 +2422,7 @@ def callbacks(app):
                 None,  # ⚠️ FIX: Clear suggested-question-store on re-initialization
                 "chat",
                 twohop_paths,
+                "subnetwork",
             )
 
         except Exception as e:
@@ -2011,7 +2440,120 @@ def callbacks(app):
                 no_update,
                 "chat",
                 [],
+                scope_state,
             )
+
+    @app.callback(
+        [
+            Output("chat-enable-auditor", "value", allow_duplicate=True),
+            Output("modal-chat-enable-auditor", "value", allow_duplicate=True),
+        ],
+        [
+            Input("chat-enable-auditor", "value"),
+            Input("modal-chat-enable-auditor", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def sync_enable_auditor(main_val, modal_val):
+        """Keep the sidebar and popped-out chat Critic Agent checkboxes in sync."""
+        triggered = dash.callback_context.triggered_id
+        if triggered == "chat-enable-auditor":
+            return no_update, bool(main_val)
+        if triggered == "modal-chat-enable-auditor":
+            return bool(modal_val), no_update
+        raise dash.exceptions.PreventUpdate
+
+    @app.callback(
+        [
+            Output("chat-use-graph-network", "value", allow_duplicate=True),
+            Output("modal-chat-use-graph-network", "value", allow_duplicate=True),
+        ],
+        [
+            Input("chat-use-graph-network", "value"),
+            Input("modal-chat-use-graph-network", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def sync_use_graph_network(main_val, modal_val):
+        """Keep the sidebar and popped-out chat graph-network checkboxes in sync."""
+        triggered = dash.callback_context.triggered_id
+        if triggered == "chat-use-graph-network":
+            return no_update, bool(main_val)
+        if triggered == "modal-chat-use-graph-network":
+            return bool(modal_val), no_update
+        raise dash.exceptions.PreventUpdate
+
+    @app.callback(
+        [
+            Output("suggested-question-store", "data", allow_duplicate=True),
+            Output("sidebar-panel-toggle", "active_tab", allow_duplicate=True),
+            Output("chat-use-graph-network", "value", allow_duplicate=True),
+            Output("modal-chat-use-graph-network", "value", allow_duplicate=True),
+        ],
+        Input("synthesize-from-view-btn", "n_clicks"),
+        [
+            State("data-input", "value"),
+            State("current-session-path", "data"),
+            State("session-language", "data"),
+        ],
+        prevent_initial_call=True,
+    )
+    def synthesize_answer_from_view(n_clicks, search_query, session_data, session_language):
+        """NetMedEx V2 closing-the-loop action: take the user's original research
+        question + currently curated subnetwork on screen and send a focused
+        synthesis request to Chat."""
+        if not n_clicks:
+            raise dash.exceptions.PreventUpdate
+
+        original_q = str(search_query or "").strip()
+        try:
+            savepath = resolve_session_savepath(session_data)
+            if savepath and os.path.exists(savepath.get("graph", "")):
+                G = load_graph_cached(savepath["graph"])
+                graph_q = str(G.graph.get("question") or "").strip()
+                if graph_q:
+                    original_q = graph_q
+        except Exception:
+            pass
+
+        lang = str(session_language or "").strip()
+        if not lang and original_q:
+            lang = infer_display_language(original_q)
+
+        if lang == "Traditional Chinese" or (not lang and re.search(r"[\u4e00-\u9fff]", original_q)):
+            if original_q:
+                prompt = (
+                    f"請根據目前畫面上策展好的子網路（所有可見節點、方向性路徑、橋接路徑與對應文獻），"
+                    f"以不重複的精簡報告結構直接回答我的研究問題：「{original_q}」。"
+                    "請先給出 2–3 句核心結論，接著用一張證據分級表清楚區分「多篇原始研究共識／單篇實驗研究／臨床研究／綜述文獻」，"
+                    "並聚焦指出最關鍵的 1–2 個調控機制與最值得驗證的實驗假說（各段落切勿重複貼上相同內容）。"
+                )
+            else:
+                prompt = (
+                    "請根據目前畫面上策展好的子網路（所有可見節點、方向性路徑、橋接路徑與對應文獻），"
+                    "以不重複的精簡報告結構先給出 2–3 句核心結論，再用證據分級表區分多篇原始研究共識與單篇／綜述證據，"
+                    "並聚焦提出最關鍵的 1–2 個調控機制與最值得驗證的實驗假說。"
+                )
+        else:
+            if original_q:
+                prompt = (
+                    f"Based on the currently displayed curated subnetwork (all visible nodes, directional pathways, "
+                    f"bridges, and supporting papers), answer my original research question concisely without repeating "
+                    f"findings across sections: \"{original_q}\". Start with a 2–3 sentence core takeaway, include the "
+                    "compact evidence-tier summary table distinguishing multi-study original research consensus vs. "
+                    "single-study vs. clinical vs. review-only evidence, and highlight the top 1–2 regulatory mechanisms "
+                    "with the highest-priority experimental validation hypotheses."
+                )
+            else:
+                prompt = (
+                    "Based on the currently displayed curated subnetwork (all visible nodes, directional pathways, "
+                    "bridges, and supporting papers), synthesize a non-redundant report: start with a 2–3 sentence "
+                    "core takeaway, include the evidence-tier summary table distinguishing multi-study original research "
+                    "consensus vs. single-study vs. clinical vs. review-only evidence, and highlight the top 1–2 regulatory "
+                    "mechanisms and highest-priority experimental validation hypotheses."
+                )
+
+        return prompt, "chat", True, True
 
     @app.callback(
         [
@@ -2019,12 +2561,13 @@ def callbacks(app):
             Output("modal-chat-content", "children", allow_duplicate=True),
             Output("chat-input-box", "value", allow_duplicate=True),
             Output("modal-chat-input", "value", allow_duplicate=True),
-            Output("chat-processing-status", "children"),
-            Output("modal-chat-processing-status", "children"),
+            Output("chat-processing-status", "children", allow_duplicate=True),
+            Output("modal-chat-processing-status", "children", allow_duplicate=True),
             Output("suggested-question-store", "data", allow_duplicate=True),
             Output("chat-send-btn", "disabled", allow_duplicate=True),
             Output("modal-chat-send-btn", "disabled", allow_duplicate=True),
             Output("twohop-highlight-paths", "data", allow_duplicate=True),
+            Output("clear-chat-btn", "style", allow_duplicate=True),
         ],
         [
             Input("chat-send-btn", "n_clicks"),
@@ -2067,6 +2610,21 @@ def callbacks(app):
             State("chat-override-custom-model", "value"),
             State("chat-override-base-url", "value"),
             State("strict-pmid-grounding-toggle", "value"),
+            State("chat-visible-subnetwork", "data"),
+            State("chat-use-graph-network", "value"),
+            State("modal-chat-use-graph-network", "value"),
+            State("chat-enable-auditor", "value"),
+            State("modal-chat-enable-auditor", "value"),
+            State("relation-verifier-provider", "value"),
+            State("relation-verifier-api-key", "value"),
+            State("relation-verifier-model", "value"),
+            State("relation-verifier-custom-model", "value"),
+            State("relation-verifier-base-url", "value"),
+        ],
+        running=[
+            (Output("chat-reset-scope-btn", "disabled", allow_duplicate=True), True, False),
+            (Output("chat-send-btn", "disabled", allow_duplicate=True), True, False),
+            (Output("modal-chat-send-btn", "disabled", allow_duplicate=True), True, False),
         ],
         prevent_initial_call=True,
     )
@@ -2109,6 +2667,16 @@ def callbacks(app):
         chat_override_custom_model,
         chat_override_base_url,
         strict_pmid_grounding_toggle,
+        visible_subnetwork=None,
+        main_use_graph_network=True,
+        modal_use_graph_network=True,
+        main_enable_auditor=False,
+        modal_enable_auditor=False,
+        relation_verifier_provider=None,
+        relation_verifier_api_key=None,
+        relation_verifier_model=None,
+        relation_verifier_custom_model=None,
+        relation_verifier_base_url=None,
     ):
         """
         Process user message and get AI response.
@@ -2144,14 +2712,24 @@ def callbacks(app):
         except SessionPathError:
             savepath = None
 
-        if savepath and savepath["graph"] not in _sessions:
+        def needs_rebuild():
+            if not savepath:
+                return False
+            cached = _sessions.get(savepath["graph"])
+            try:
+                signature = scope_signature(read_chat_scope(savepath["graph"]))
+            except (ValueError, OSError):
+                return True
+            return cached is None or cached.get("scope_signature") != signature
+
+        rebuild_failed = False
+        if needs_rebuild():
             with _session_rebuild_lock:
                 # Re-check inside the lock: another thread may have already
                 # rebuilt this exact session while we were waiting -- reuse its
                 # result instead of racing a second, concurrent rebuild.
-                if savepath["graph"] not in _sessions:
+                if needs_rebuild():
                     try:
-                        import os
 
                         if os.path.exists(savepath["graph"]):
                             llm_client = _initialize_llm_from_callback_state(
@@ -2198,78 +2776,68 @@ def callbacks(app):
                                 chat_llm_client,
                                 topic=search_query,
                             )
+                        else:
+                            raise ValueError("Graph session is no longer available")
                     except Exception as e:
+                        rebuild_failed = True
                         logger.error(f"Failed to rebuild chat session from graph: {e}")
 
-        if not savepath or savepath["graph"] not in _sessions:
+        if rebuild_failed or not savepath or savepath["graph"] not in _sessions:
             from webapp.components.chat import create_message_component
 
             err_msg = create_message_component(
                 "assistant",
-                "⚠️ Session expired and the chat context could not be rebuilt. Please verify the LLM settings or run a new search.",
+                "⚠️ " + chat_label("context_error", _session_language or infer_display_language(user_input)),
+                suggestions=[],  # no follow-up question buttons on an error
             )
             msgs = list(current_messages or []) + [err_msg]
             return (
                 msgs,
                 [rename_suggested_question_ids(m, suffix="-modal") for m in msgs] if msgs else [],
-                "",
-                "",
+                main_input,
+                modal_input,
                 "",
                 "",
                 None,
                 False,
                 False,
                 [],
+                no_update,
             )
 
         session_data = _sessions[savepath["graph"]]
         session = session_data["session"]
 
+        turn_lock = session_data.setdefault("turn_lock", threading.Lock())
+        if not turn_lock.acquire(blocking=False):
+            raise dash.exceptions.PreventUpdate
+
+        worker_lock = ChatTurnLock(savepath["graph"])
         try:
-            from webapp.callbacks.pipeline import detect_query_language
+            acquired = worker_lock.acquire()
+        except Exception:
+            turn_lock.release()
+            raise
+        if not acquired:
+            turn_lock.release()
+            raise dash.exceptions.PreventUpdate
+
+        try:
             from webapp.components.chat import create_message_component
 
-            # Maintain language consistency with the session's initial query
-            saved_lang = session_data.get("initial_language") or session_data.get("query_language")
-            if not saved_lang and hasattr(session, "session_language"):
-                saved_lang = session.session_language
-            if not saved_lang and _session_language:
-                saved_lang = _session_language
-            if not saved_lang and search_query:
-                saved_lang = detect_query_language(search_query)
-            if not saved_lang:
-                saved_lang = "English"
+            # Other Gunicorn workers may have completed the preceding turn.
+            from pathlib import Path
+            history_file = Path(savepath["graph"]).parent / "chat_history.json"
+            if history_file.exists():
+                session.load_from_file(str(history_file))
 
-            # Check if user explicitly typed in a CJK language (e.g. >= 2 characters)
-            cjk_chars = [
-                c
-                for c in user_input
-                if "\u4e00" <= c <= "\u9fff"
-                or "\u3040" <= c <= "\u30ff"
-                or "\uac00" <= c <= "\ud7af"
-            ]
-            has_cjk_intent = len(cjk_chars) >= 2
-
-            if has_cjk_intent:
-                # User intentionally typed Chinese/Japanese/Korean text
-                effective_language = detect_query_language(user_input)
-            elif (
-                saved_lang != "English"
-                and len(user_input.split()) <= 4
-                and not re.search(
-                    r"\b(what|how|why|which|can|is|are|tell|explain|show|describe)\b",
-                    user_input,
-                    re.IGNORECASE,
-                )
-            ):
-                # The user is querying a biomedical entity or symbol (e.g. "EGFR", "T790M", "osimertinib")
-                # within an ongoing non-English session. Maintain the original session language!
-                effective_language = saved_lang
-            elif saved_lang == "English":
-                # If the session was initialized in English, strictly keep English unless explicit CJK intent
-                effective_language = "English"
-            else:
-                effective_language = detect_query_language(user_input)
+            previous_language = (
+                getattr(session, "session_language", None)
+                or session_data.get("query_language") or _session_language or "English"
+            )
+            effective_language = resolve_reply_language(
+                user_input, previous_language, getattr(session, "llm", None)
+            )
 
             # Persist language state
             session_data["query_language"] = effective_language
@@ -2279,12 +2847,90 @@ def callbacks(app):
             # Pass focus_nodes=None so find_relevant_nodes() runs fresh on each
             # user question — reusing the initial selection caused every follow-up
             # to receive identical graph context, producing repetitive responses.
+            use_graph_network = (
+                True
+                if (
+                    (modal_use_graph_network if trigger_id == "modal-chat-send-btn" else main_use_graph_network)
+                    is None
+                )
+                else bool(
+                    modal_use_graph_network if trigger_id == "modal-chat-send-btn" else main_use_graph_network
+                )
+            )
+            enable_auditor = bool(
+                modal_enable_auditor if trigger_id == "modal-chat-send-btn" else main_enable_auditor
+            )
+            auditor_llm_client = None
+            if enable_auditor:
+                try:
+                    from webapp.llm import LLMClient
+
+                    base_client = getattr(session, "llm", None)
+                    v_provider = (relation_verifier_provider or "").strip().lower()
+                    main_prov = (getattr(base_client, "provider", None) or llm_provider or "openai").strip().lower()
+                    v_model = (
+                        relation_verifier_custom_model
+                        if relation_verifier_model == "custom"
+                        else relation_verifier_model
+                    )
+                    if not v_provider or v_provider == main_prov:
+                        if v_model and base_client and v_model != getattr(base_client, "model", None):
+                            cand = LLMClient()
+                            cand.initialize_client(
+                                provider=main_prov,
+                                api_key=getattr(base_client, "api_key", None),
+                                base_url=getattr(base_client, "base_url", None),
+                                model=v_model,
+                            )
+                            if cand.is_available():
+                                auditor_llm_client = cand
+                        if auditor_llm_client is None:
+                            auditor_llm_client = base_client
+                    else:
+                        cand = LLMClient()
+                        cand.initialize_client(
+                            provider=v_provider,
+                            api_key=(relation_verifier_api_key or "").strip() or None,
+                            base_url=(relation_verifier_base_url or "").strip() or None,
+                            model=v_model or None,
+                        )
+                        auditor_llm_client = cand if cand.is_available() else base_client
+                except Exception as _ae:
+                    logger.warning(f"Auditor LLM setup fallback to main chat LLM: {_ae}")
+                    auditor_llm_client = getattr(session, "llm", None)
+
+            pre_send_sig = None
+            if savepath:
+                try:
+                    pre_send_sig = scope_signature(read_chat_scope(savepath["graph"]))
+                except (ValueError, OSError):
+                    pre_send_sig = None
+
             response = session.send_message(
                 user_input,
                 session_language=effective_language,
                 focus_nodes=None,
                 strict_pmid_grounding="enabled" in (strict_pmid_grounding_toggle or []),
+                view_nodes=(
+                    visible_subnetwork
+                    if (use_graph_network and isinstance(visible_subnetwork, dict))
+                    else None
+                ),
+                auditor_llm=auditor_llm_client,
+                enable_audit=enable_auditor,
             )
+
+            if savepath and pre_send_sig is not None:
+                try:
+                    post_send_sig = scope_signature(read_chat_scope(savepath["graph"]))
+                except (ValueError, OSError):
+                    post_send_sig = None
+                if post_send_sig and post_send_sig != pre_send_sig:
+                    logger.info(
+                        "send_message: conversation cleared/reset while LLM call was in flight; discarding stale reply"
+                    )
+                    _sessions.pop(savepath["graph"], None)
+                    raise dash.exceptions.PreventUpdate
 
             if response["success"]:
                 # Use returned message objects for stability instead of relying on history indexing
@@ -2312,8 +2958,25 @@ def callbacks(app):
                     | set(response.get("sources") or [])
                 )
 
-                # Update 2-hop paths from the latest response
+                # Update 2-hop / topology paths from the latest response
                 twohop_paths = response.get("twohop_paths", [])
+                graph_obj = None
+                if hasattr(session, "graph_retriever") and session.graph_retriever:
+                    graph_obj = getattr(session.graph_retriever, "graph", None)
+                if graph_obj is None and savepath and os.path.exists(savepath.get("graph", "")):
+                    try:
+                        from netmedex.graph import load_graph
+                        graph_obj = load_graph(savepath["graph"])
+                    except Exception:
+                        pass
+                if graph_obj is not None:
+                    twohop_paths = _extract_topology_paths_from_response(
+                        graph_obj,
+                        response,
+                        cited_in_response,
+                        search_query=user_input,
+                    )
+
                 if twohop_paths and savepath:
                     _sessions[savepath["graph"]]["twohop_paths"] = twohop_paths
 
@@ -2330,13 +2993,10 @@ def callbacks(app):
                     for label in ("[Direct Answer]", "[直接回答]", "[직접 답변]")
                 )
                 if response.get("suggest_semantic_edge_method") and not is_compact_mode_answer:
-                    clean_content += (
-                        "\n\n---\n"
-                        "💡 *This network was built without directional (causal) edges, so "
-                        "Layer 3 above is limited to association-level inference. Rebuild the "
-                        "network with **Semantic Analysis (LLM)** as the Edge Construction Method "
-                        "to enable graph-grounded causal-mechanism reasoning.*"
-                    )
+                    notice = chat_label("semantic", effective_language)
+                    if notice:
+                        clean_content += f"\n\n---\n💡 {notice}"
+
 
                 # Retrieval quietly ran on the untranslated query (query translation
                 # was needed but the LLM call was unavailable or failed -- see
@@ -2346,13 +3006,10 @@ def callbacks(app):
                 # into the same "not is_compact_mode_answer" guard above: this is a
                 # retrieval-quality warning independent of which answer layers ran.
                 if response.get("translation_degraded"):
-                    clean_content += (
-                        "\n\n---\n"
-                        "⚠️ *Your question could not be translated to English before "
-                        "retrieval (translation service unavailable or failed), so search "
-                        "ran on the original-language text. Results may be less complete "
-                        "than usual -- retry the question if this persists.*"
-                    )
+                    notice = chat_label("translation", effective_language)
+                    if notice:
+                        clean_content += f"\n\n---\n⚠️ {notice}"
+
 
                 ai_msg = create_message_component(
                     "assistant",
@@ -2360,6 +3017,9 @@ def callbacks(app):
                     cited_in_response or assistant_msg_obj.sources,
                     msg_id=assistant_msg_obj.msg_id,
                     suggestions=suggestions,
+                    paths=twohop_paths,
+                    language=effective_language,
+                    pmid_titles=_pmid_titles(session),
                 )
             else:
                 # Handle error case
@@ -2367,7 +3027,9 @@ def callbacks(app):
                 user_msg = create_message_component("user", user_input)
                 ai_msg = create_message_component(
                     "assistant",
-                    f"❌ {response.get('message', 'Error processing request')}",
+                    "❌ " + chat_label("error", effective_language),
+                    suggestions=[],  # no follow-up question buttons on an error
+                    language=effective_language,
                     msg_id=assistant_msg_obj.msg_id if assistant_msg_obj else None,
                 )
                 twohop_paths = []
@@ -2390,6 +3052,9 @@ def callbacks(app):
                     logger.error(f"Failed to save chat history: {_e}")
 
             logger.info(f"send_message SUCCESS for trigger: {trigger_id}")
+            # Do not auto-overwrite the user's canvas highlight when Chat replies:
+            # the reply still embeds clickable path lines and entity pills so the
+            # user can highlight any specific entity or path on demand.
             return (
                 messages,
                 [rename_suggested_question_ids(m, suffix="-modal") for m in messages]
@@ -2402,14 +3067,20 @@ def callbacks(app):
                 None,
                 False,
                 False,
-                twohop_paths,
+                no_update,
+                {"display": "inline-block"},
             )
 
+        except dash.exceptions.PreventUpdate:
+            raise
         except Exception as e:
             logger.error(f"Error sending message: {e}")
             from webapp.components.chat import create_message_component
 
-            error_msg = create_message_component("assistant", f"❌ Error: {str(e)}")
+            error_language = locals().get("effective_language") or _session_language or infer_display_language(user_input)
+            error_msg = create_message_component(
+                "assistant", "❌ " + chat_label("error", error_language),
+                suggestions=[], language=error_language)
             messages = list(current_messages) if current_messages else []
             messages.append(error_msg)
             return (
@@ -2417,15 +3088,20 @@ def callbacks(app):
                 [rename_suggested_question_ids(m, suffix="-modal") for m in messages]
                 if messages
                 else [],
-                "",
-                "",
+                main_input,
+                modal_input,
                 "",
                 "",
                 None,
                 False,
                 False,
-                [],
+                no_update,
+                {"display": "inline-block"},
             )
+        finally:
+            worker_lock.release()
+            turn_lock.release()
+
 
     @app.callback(
         [
@@ -2438,17 +3114,38 @@ def callbacks(app):
             Output("chat-context-banner", "children", allow_duplicate=True),
             Output("chat-context-banner", "style", allow_duplicate=True),
             Output("twohop-highlight-paths", "data", allow_duplicate=True),
+            Output("modal-chat-content", "children", allow_duplicate=True),
+            Output("chat-scope-state", "data", allow_duplicate=True),
+            Output("chat-input-box", "value", allow_duplicate=True),
+            Output("modal-chat-input", "value", allow_duplicate=True),
+            Output("chat-processing-status", "children", allow_duplicate=True),
+            Output("modal-chat-processing-status", "children", allow_duplicate=True),
+            Output("modal-chat-send-btn", "disabled", allow_duplicate=True),
         ],
-        Input("clear-chat-btn", "n_clicks"),
+        [
+            Input("clear-chat-btn", "n_clicks"),
+            Input("modal-clear-chat-btn", "n_clicks"),
+        ],
         State("current-session-path", "data"),
         prevent_initial_call=True,
     )
-    def clear_chat(n_clicks, session_data):
+    def clear_chat(n_clicks, modal_n_clicks, session_data):
         """Clear chat history, reset session, and remove sub-network highlighting"""
         global _sessions
 
-        if not n_clicks:
+        if not n_clicks and not modal_n_clicks:
             raise dash.exceptions.PreventUpdate
+
+        try:
+            ctx = dash.callback_context
+            trigger_id = (
+                ctx.triggered[0]["prop_id"].split(".")[0]
+                if getattr(ctx, "triggered", None)
+                else "clear-chat-btn"
+            )
+        except dash.exceptions.MissingCallbackContextException:
+            trigger_id = "modal-clear-chat-btn" if modal_n_clicks and not n_clicks else "clear-chat-btn"
+        logger.info("clear_chat triggered by %s", trigger_id)
 
         # Clear session
         try:
@@ -2457,17 +3154,27 @@ def callbacks(app):
             savepath = None
 
         if savepath and savepath["graph"] in _sessions:
-            session_data = _sessions.pop(savepath["graph"])
-            gr = getattr(
-                getattr(session_data.get("session"), "graph_retriever", None), "node_rag", None
-            )
-            if gr is not None:
-                gr.close()
-            session_data["session"].clear()
-            session_data["rag"].clear()
+            cached_session = _sessions.pop(savepath["graph"], None) or {}
+            try:
+                gr = getattr(
+                    getattr(cached_session.get("session"), "graph_retriever", None),
+                    "node_rag",
+                    None,
+                )
+                if gr is not None:
+                    gr.close()
+                if cached_session.get("session") is not None:
+                    cached_session["session"].clear()
+                if cached_session.get("rag") is not None:
+                    cached_session["rag"].clear()
+            except Exception as _ce:
+                logger.warning("clear_chat in-memory cleanup warning: %s", _ce)
 
-        # Delete chat history file from disk
+        # Delete chat history file from disk and bump chat_scope revision so
+        # other workers or in-flight LLM turns cannot restore stale history.
         if savepath:
+            write_chat_scope(savepath["graph"], reset_history=True)
+            _mark_session_scope(savepath["graph"])
             import pathlib as _pathlib
 
             history_file = _pathlib.Path(savepath["graph"]).parent / "chat_history.json"
@@ -2484,24 +3191,32 @@ def callbacks(app):
                         "💬 Welcome to AI Chat!", className="text-primary fw-bold text-center mb-2"
                     ),
                     html.Div(
-                        "Select edges in the graph, then click 'Analyze Selection' to start chatting.",
+                        "Ask a question directly, or select nodes and edges to focus on a sub-network.",
                         className="text-muted text-center small",
                     ),
                 ],
                 id="chat-welcome-message",
             )
         ]
+        modal_messages = [rename_suggested_question_ids(m, suffix="-modal") for m in messages]
 
         return (
             messages,
             False,  # Session not active
             "",  # Clear status
-            True,  # Disable input
-            True,  # Disable send button
+            False,  # Allow direct questions after rebuilding context
+            False,  # Allow direct questions after rebuilding context
             {"display": "none"},  # Hide clear button
             None,
             {"display": "none"},
-            [],  # ← Clear sub-network highlight paths (unlocks the graph)
+            [],  # Clear sub-network highlight paths
+            modal_messages,  # Show clean welcome message in floating AI Assistant
+            "full",  # Reset the scope indicator
+            "",
+            "",
+            "",  # chat-processing-status
+            "",  # modal-chat-processing-status
+            False,  # modal-chat-send-btn.disabled
         )
 
     @app.callback(
@@ -2866,48 +3581,50 @@ def callbacks(app):
 
     @app.callback(
         [
-            Output("chat-modal", "is_open"),
+            Output("chat-modal", "style"),
             Output("modal-chat-content", "children"),
+            Output("sidebar-panel-toggle", "active_tab", allow_duplicate=True),
         ],
         [
             Input("expand-chat-btn", "n_clicks"),
             Input("close-modal-btn", "n_clicks"),
+            Input("floating-chat-dock-btn", "n_clicks"),
         ],
         [
-            State("chat-modal", "is_open"),
+            State("chat-modal", "style"),
             State("chat-messages", "children"),
+            State("sidebar-panel-toggle", "active_tab"),
         ],
         prevent_initial_call=True,
     )
-    def toggle_chat_modal(n1, n2, is_open, current_content):
-        """Toggle chat modal and sync content"""
+    def toggle_chat_modal(n1, n2, n3, current_style, current_content, current_tab):
+        """Toggle floating chat window display, sync content, and coordinate sidebar tab"""
         ctx = dash.callback_context
+        is_open = isinstance(current_style, dict) and current_style.get("display") not in ("none", None)
 
-        if not ctx.triggered:
-            modal_content = (
-                [rename_suggested_question_ids(c, suffix="-modal") for c in current_content]
-                if current_content
-                else []
-            )
-            return is_open, modal_content
+        button_id = ctx.triggered[0]["prop_id"].split(".")[0] if ctx.triggered else ""
+        logger.info(f"Floating chat toggle triggered by: {button_id}")
 
-        button_id = ctx.triggered[0]["prop_id"].split(".")[0]
-        logger.info(f"Modal toggle triggered by: {button_id}")
-
-        if button_id in ["expand-chat-btn", "close-modal-btn"]:
-            modal_content = (
-                [rename_suggested_question_ids(c, suffix="-modal") for c in current_content]
-                if current_content
-                else []
-            )
-            return not is_open, modal_content
+        next_tab = no_update
+        if button_id in ("close-modal-btn", "floating-chat-dock-btn"):
+            new_open = False
+            if button_id == "floating-chat-dock-btn":
+                next_tab = "chat"
+        elif button_id == "expand-chat-btn":
+            new_open = not is_open
+            # When popping out chat from sidebar, automatically switch sidebar to graph so network is clear
+            if new_open and current_tab == "chat":
+                next_tab = "graph"
+        else:
+            new_open = is_open
 
         modal_content = (
             [rename_suggested_question_ids(c, suffix="-modal") for c in current_content]
             if current_content
             else []
         )
-        return is_open, modal_content
+        new_style = {"display": "flex"} if new_open else {"display": "none"}
+        return new_style, modal_content, next_tab
 
     # Callback to handle suggested question clicks by populating the input box (Backported from Pediatric Portal)
     @app.callback(
@@ -3013,6 +3730,16 @@ def callbacks(app):
                 } else {
                     chatContainer.scrollTop = chatContainer.scrollHeight;
                 }
+
+                // Clean up any lingering micro-spinners in suggested questions
+                document.querySelectorAll('.suggested-question-btn').forEach(function(btn) {
+                    btn.classList.remove('processing');
+                    var spinner = btn.querySelector('.spinner-border');
+                    if (spinner) spinner.remove();
+                    delete btn.dataset.clicked;
+                    btn.style.pointerEvents = '';
+                    btn.style.opacity = '';
+                });
             }, 150);
             return window.dash_clientside.no_update;
         }
@@ -3050,6 +3777,16 @@ def callbacks(app):
                 } else {
                     chatContainer.scrollTop = chatContainer.scrollHeight;
                 }
+
+                // Clean up any lingering micro-spinners in suggested questions
+                document.querySelectorAll('.suggested-question-btn').forEach(function(btn) {
+                    btn.classList.remove('processing');
+                    var spinner = btn.querySelector('.spinner-border');
+                    if (spinner) spinner.remove();
+                    delete btn.dataset.clicked;
+                    btn.style.pointerEvents = '';
+                    btn.style.opacity = '';
+                });
             }, 150);
             return window.dash_clientside.no_update;
         }
@@ -3059,24 +3796,11 @@ def callbacks(app):
         prevent_initial_call=True,
     )
 
-    # ── Sub-network Freeze Fix ──────────────────────────────────────────────────
-    # After a chat response, twohop-highlight-paths holds path data that causes
-    # the graph to stay dimmed/highlighted ("frozen"). Tapping any node or edge
-    # clears the paths so apply_graph_visual_filters removes the dimming effect.
-    @app.callback(
-        Output("twohop-highlight-paths", "data", allow_duplicate=True),
-        Input("cy", "tapNodeData"),
-        Input("cy", "tapEdgeData"),
-        State("twohop-highlight-paths", "data"),
-        prevent_initial_call=True,
-    )
-    def clear_twohop_on_graph_tap(tap_node, tap_edge, current_paths):
-        """Clear 2-hop path highlighting when user taps any node/edge in the graph.
+    # Path focus is cleared explicitly by the user (Clear button, toggling off
+    # the active path pill, typing a new search, or Reset Graph View). Do NOT
+    # auto-clear twohop-highlight-paths on canvas taps (tapNodeData/tapEdgeData),
+    # because dimmed background nodes/edges sit under visually blank areas and
+    # tapping to inspect evidence or pan would abruptly reset the pathway view.
 
-        This allows users to 'unlock' the sub-network after a chat response has
-        applied the 2-hop path highlight without requiring a full chat clear.
-        """
-        if not current_paths:
-            raise dash.exceptions.PreventUpdate
-        logger.debug("Graph tap detected — clearing twohop-highlight-paths")
-        return []
+    # Path controls update twohop-highlight-paths client-side, including modal
+    # copies and toggle-off. Do not add a competing server-side writer here.

@@ -1,0 +1,67 @@
+根據目前網頁的 *Nucleic Acids Research* (NAR) Web Server Issue「Submission」與「Stand-alone applications」規範，這份寄給編輯部（[ds.narwbsrv@gmail.com](mailto:ds.narwbsrv@gmail.com)）的 **One-page summary PDF** 主要是用來進行「投稿資格審查（Pre-submission screening）」。
+
+以下是專為僅提供 Docker image 的獨立應用程式（Stand-alone application）量身打造的一頁式提案大綱與各區塊撰寫重點（建議以英文撰寫，並嚴格控制在 **1 頁 A4** 內）：
+
+---
+
+### 一頁式提案（One-page Summary）結構大綱與撰寫重點
+
+#### 1. 標題與基本資訊（Header & Metadata）
+
+* **內容項目：**
+* 軟體名稱與簡短副標題（例如：*ToolName: A containerized stand-alone application for...*）
+* 作者姓名與所屬機構（包含通訊作者 Email）
+* **投稿類別標註：** 明確註明 `Category: Stand-alone application (Containerized / Docker)`
+* **專案與容器連結：** GitHub 網址、Docker Hub / Quay.io 映像檔連結（必須已處於可公開存取與測試的狀態）。
+
+
+
+#### 2. 軟體簡介與適用範圍（Overview & Scope）
+
+* **對應網頁規範：** 證明軟體具備廣泛適用性，非單一疾病或非模式單一物種專屬。
+* **撰寫重點（約 1 段）：**
+* 用 2–3 句話點出該工具解決的核心生物資訊或核酸研究問題。
+* **主動排除退稿雷區：** 明確說明軟體適用的物種範圍（例如：支援所有物種、人類或多種常見模式生物）與廣泛的生物學場景，避免讓編輯誤以為是過度狹隘的工具。
+
+
+
+#### 3. 輸入資料、核心方法與輸出結果（Input, Methods, and Output）
+
+* **對應網頁規範：** 網頁明文要求提案必須包含 `input and output data, methods used`，且不能需要額外外部工具前處理，也不能只是單一步驟或單純串接腳本。
+* **撰寫重點（建議分點條列，最清晰易讀）：**
+* **Input Data（輸入資料）：** 列出支援的標準原始檔案格式（如 FASTA, FASTQ, BAM, VCF, CSV 等），強調使用者可直接輸入原始資料，**無需先透過其他外部軟體轉檔或前處理**。
+* **Core Methods（核心處理方法）：** 簡述演算法架構、統計模型或核心運算邏輯。務必強調這是一個**端到端（End-to-end）的完整分析工具**，而非僅涵蓋單一步驟或單純把現有第三方工具用腳本串接起來。
+* **Output & Visualization（輸出結果與解讀）：** 說明產出的報告格式（如互動式 HTML 報告、圖表、結構化表格），並提及軟體內附有完整的結果解讀說明與範例輸出。
+
+
+
+#### 4. 創新性與現有工具比較（Novelty & Advantages over Existing Software）
+
+* **對應網頁規範：** 網頁明文要求說明 `unique novelty or advantages over existing software (such as higher ease of use)`。這是決定編輯是否發出邀請信的**最關鍵段落**。
+* **撰寫重點（約 1–2 段或 3 個條列）：**
+* 點名 2–3 個目前領域內最主流的同類工具（網站或軟體），直接指出它們的痛點（例如：網頁版有檔案大小限制、現有指令列工具環境相依性極難安裝、運算速度過慢、或缺乏直覺的結果視覺化）。
+* 具體說明您的工具帶來的實質改進：
+* **方法創新：** 演算法準確度提升或支援全新的分析維度。
+* **工程與易用性優勢（對 Docker 工具極為重要）：** 強調透過 Docker 容器化實現「跨平台（Windows/macOS/Linux）零配置一鍵執行」、能處理大規模高通量資料（不受網頁伺服器上傳限制），且具備極高的再現性（Reproducibility）。
+
+
+
+
+
+#### 5. 可用性、測試與授權聲明（Availability, Testing & License）
+
+* **對應網頁規範：** 確認符合所有硬性發布門檻（免註冊、開源授權、內建測試資料、英文教學文件）。
+* **撰寫重點（簡短 3–4 行聲明）：**
+* 說明軟體已打包為完整的 Docker/Podman image，包含所有相依套件，使用者無需註冊即可免費下載使用。
+* 確認 GitHub 頁面與容器內已附帶 **英文使用手冊（Tutorial）**、**結果解讀指南** 以及 **內建範例資料（Sample data）**（可附上一行測試指令如 `docker run ... --test` 展現極高易用性）。
+* 明確寫出採用的開源與非商業免費授權條款（例如：`Licensed under the MIT License, free for academic and non-commercial use`）。
+
+
+
+---
+
+### 寄信前排版與檢查提醒
+
+* **嚴格限制 1 頁：** 務必匯出為 **PDF 格式**，版面總長度絕對不能超過 1 頁（建議字體 10.5–11 pt，留白適中）。
+* **收件信箱與主旨：** 寄送至 `ds.narwbsrv@gmail.com`，信件主旨建議寫明：`Pre-submission inquiry for NAR Web Server Issue: [軟體名稱] (Stand-alone application)`。
+* **測試連結有效性：** 在寄出 PDF 前，請務必確認編輯或審稿人點擊 PDF 裡的 GitHub 連結與執行 `docker pull` 指令時，能立刻順暢跑通範例資料。

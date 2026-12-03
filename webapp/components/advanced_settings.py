@@ -79,23 +79,17 @@ normalization_toggle = html.Div(
 relation_verification_toggle = html.Div(
     [
         generate_param_title(
-            "Relation-Direction Verification (v1.4)",
+            "Verifier / Auditor LLM (KG Direction Check & Chat Critic Agent)",
             (
-                "Adds a second LLM pass that checks each directional semantic edge "
-                "(e.g. inhibits, upregulates, treats) against its supporting evidence quote, "
-                "to catch direction-reversal errors (e.g. mistaking passive-voice text for an "
-                "active relation) that the first extraction pass can still make.\n\n"
-                "💡 An edge that fails verification is downgraded to a neutral 'associated_with' "
-                "relation, not dropped -- the evidence likely still supports some relationship, "
-                "just not confidently in the claimed direction.\n\n"
+                "Configure a dedicated Verifier / Auditor LLM (same provider with a different "
+                "model, or a completely separate provider) used for:\n"
+                "1. KG Relation-Direction Verification during semantic graph construction.\n"
+                "2. Chat Scientific Critic Auditing (when '🛡️ Audit report' is checked in Chat) "
+                "to catch Review-as-Causal errors, formulation conflation, and In silico mix-ups.\n\n"
                 "🔎 Pick a verifier provider different from your main LLM provider when possible: "
-                "verifying a candidate edge is an easier task than the original extraction, so an "
-                "independent second model is more likely to catch an error than the same model "
-                "re-asked. Leave the provider as 'Same as main provider' to just pick a different "
-                "model with your existing key, or choose a different provider to also enter its key.\n\n"
-                "⚠️ Only edges with a directional relation type are re-checked (one extra LLM call "
-                "per article with at least one such edge), so this adds graph-build time and cost. "
-                "Symmetric relations (associated_with, etc.) are never re-checked."
+                "an independent second model is more likely to catch errors than the same model "
+                "re-asked. Leave the provider as 'Same as main provider' to pick a different "
+                "model with your existing key, or choose another provider to enter its key."
             ),
         ),
         dbc.Checklist(
@@ -395,26 +389,34 @@ llm_config = html.Div(
     [
         dcc.Store(id="llm-settings-store", storage_type="local"),
         html.Div(id="active-llm-banner", className="mb-3"),
-        generate_param_title(
-            "LLM Provider",
-            "Choose your LLM provider for AI-powered features",
-        ),
-        dbc.RadioItems(
-            id="llm-provider-selector",
-            options=[
-                {"label": "OpenAI", "value": "openai"},
-                {"label": "Google Gemini", "value": "google"},
-                {"label": "OpenRouter", "value": "openrouter"},
-                {"label": "NVIDIA NIM", "value": "nvidia"},
-                {"label": "Groq", "value": "groq"},
-                {"label": "Anthropic Claude", "value": "anthropic"},
-                {"label": "Local Ollama", "value": "local"},
+        html.Div(
+            [
+                html.Div("LLM Provider", className="settings-section-title"),
+                generate_param_title(
+                    "Provider",
+                    "Choose your LLM provider for AI-powered features",
+                ),
+                dbc.RadioItems(
+                    id="llm-provider-selector",
+                    options=[
+                        {"label": "OpenAI", "value": "openai"},
+                        {"label": "Google Gemini", "value": "google"},
+                        {"label": "OpenRouter", "value": "openrouter"},
+                        {"label": "NVIDIA NIM", "value": "nvidia"},
+                        {"label": "Groq", "value": "groq"},
+                        {"label": "Anthropic Claude", "value": "anthropic"},
+                        {"label": "Local Ollama", "value": "local"},
+                    ],
+                    value="openai",  # Default to OpenAI
+                    inline=False,
+                    className="mb-1",
+                ),
             ],
-            value="openai",  # Default to OpenAI
-            inline=False,
-            className="mb-3",
+            className="settings-section-card",
         ),
-        html.H6("Connectivity", className="mt-2"),
+        html.Div(
+            [
+                html.Div("Connectivity & Model", className="settings-section-title"),
         # OpenAI Configuration (shown by default)
         html.Div(
             [
@@ -1001,9 +1003,12 @@ llm_config = html.Div(
             id="local-llm-config",
             style={"display": "none"},
         ),
-        html.H6("Parameters", className="mt-3"),
+            ],
+            className="settings-section-card",
+        ),
         html.Div(
             [
+                html.Div("Parameters", className="settings-section-title"),
                 generate_param_title(
                     "Gemini Model",
                     (
@@ -1055,46 +1060,43 @@ llm_config = html.Div(
                 ),
             ],
             id="google-params-config",
+            className="settings-section-card",
             style={"display": "none"},
         ),
         html.Div(
             [
+                html.Div("Connection & Save", className="settings-section-title"),
                 dbc.Button(
                     "Verify Connection",
                     id="verify-llm-connection-btn",
                     color="primary",
                     outline=True,
                     size="sm",
-                    className="mt-3",
                 ),
-            ]
-        ),
-        # Unified status message and connection light
-        html.Div(
-            [
-                html.Span(
-                    id="llm-status-light",
-                    className="status-indicator status-offline",
-                    style={"marginTop": "0"},
+                # Unified status message and connection light
+                html.Div(
+                    [
+                        html.Span(
+                            id="llm-status-light",
+                            className="status-indicator status-offline",
+                            style={"marginTop": "0"},
+                        ),
+                        html.Span(id="llm-config-status", className="small ms-1"),
+                    ],
+                    className="d-flex align-items-center mt-2",
+                    style={"minHeight": "20px"},
                 ),
-                html.Span(id="llm-config-status", className="small ms-1"),
-            ],
-            className="d-flex align-items-center mt-2",
-            style={"minHeight": "20px"},
-        ),
-        # Save LLM Settings button
-        html.Div(
-            [
+                # Save LLM Settings button
                 dbc.Button(
                     "💾 Save LLM Settings to .env",
                     id="save-llm-config-btn",
                     color="success",
                     size="sm",
-                    className="mt-3 w-100",
+                    className="mt-2 w-100",
                 ),
                 html.Div(id="llm-save-status", className="small mt-1 text-success"),
             ],
-            className="mt-2",
+            className="settings-section-card",
         ),
     ],
     className="param",
@@ -1134,14 +1136,61 @@ advanced_settings = html.Div(
                     ],
                     className="d-flex justify-content-between align-items-center mb-2",
                 ),
-                llm_config,
-                max_articles,
-                max_edges,
-                normalization_toggle,
-                relation_verification_toggle,
-                chat_model_override,
-                strict_pmid_grounding,
-                network_profile,
+                dbc.Tabs(
+                    [
+                        dbc.Tab(
+                            html.Div(llm_config, className="pt-2"),
+                            label="LLM & Model",
+                            tab_id="tab-llm",
+                        ),
+                        dbc.Tab(
+                            html.Div(
+                                [
+                                    html.Div(
+                                        [
+                                            html.Div(
+                                                "Literature & Graph Limits",
+                                                className="settings-section-title",
+                                            ),
+                                            max_articles,
+                                            max_edges,
+                                            network_profile,
+                                        ],
+                                        className="settings-section-card",
+                                    ),
+                                    html.Div(
+                                        [
+                                            html.Div(
+                                                "Quality & Grounding",
+                                                className="settings-section-title",
+                                            ),
+                                            normalization_toggle,
+                                            relation_verification_toggle,
+                                            strict_pmid_grounding,
+                                        ],
+                                        className="settings-section-card",
+                                    ),
+                                    html.Div(
+                                        [
+                                            html.Div(
+                                                "Chat Model Override",
+                                                className="settings-section-title",
+                                            ),
+                                            chat_model_override,
+                                        ],
+                                        className="settings-section-card",
+                                    ),
+                                ],
+                                className="pt-2",
+                            ),
+                            label="Search & Graph",
+                            tab_id="tab-graph",
+                        ),
+                    ],
+                    id="advanced-settings-tabs",
+                    active_tab="tab-llm",
+                    className="settings-tabs mb-2",
+                ),
                 dbc.Button(
                     "Close",
                     id="close-advanced-settings-btn-bottom",

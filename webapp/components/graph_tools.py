@@ -5,51 +5,47 @@ from dash import dcc, html
 from webapp.components.utils import generate_param_title
 from webapp.utils import display
 
-graph_layout = html.Div(
+# Layout used by the Arrange toggle (Find & Focus) and by graph rebuilds.
+graph_layout = dcc.Dropdown(
+    id="graph-layout",
+    options=[
+        {"label": "Preset", "value": "preset"},
+        {"label": "fCose", "value": "fcose"},
+        {"label": "Pathway Flow (A → … → B)", "value": "pathway_lr"},
+        {"label": "Hierarchical Flow (Top-Down)", "value": "hierarchical"},
+        {"label": "Cose", "value": "cose"},
+        {"label": "Circle", "value": "circle"},
+        {"label": "Grid", "value": "grid"},
+        {"label": "Random", "value": "random"},
+        {"label": "Concentric", "value": "concentric"},
+        {"label": "Breadthfirst", "value": "breadthfirst"},
+    ],
+    value="fcose",
+    clearable=False,
+    style={"color": "#1f0737"},
+    className="text-dark flex-grow-1",
+)
+
+# fCoSE node repulsion (Display > Advanced; shown when fCoSE is chosen).
+fcose_repulsion = html.Div(
     [
         generate_param_title(
-            "Graph Layout",
-            "Select a layout to arrange the nodes",
+            "Node Repulsion",
+            "Higher values push nodes further apart, reducing crowding in dense networks.",
         ),
-        dcc.Dropdown(
-            id="graph-layout",
-            options=[
-                {"label": "Preset", "value": "preset"},
-                {"label": "fCose", "value": "fcose"},
-                {"label": "Cose", "value": "cose"},
-                {"label": "Circle", "value": "circle"},
-                {"label": "Grid", "value": "grid"},
-                {"label": "Random", "value": "random"},
-                {"label": "Concentric", "value": "concentric"},
-                {"label": "Breadthfirst", "value": "breadthfirst"},
-            ],
-            value="fcose",
-            style={"width": "100%", "color": "#1f0737"},
-            className="text-dark",
-        ),
-        # Node Repulsion slider (visible only when fcose is selected)
-        html.Div(
-            [
-                generate_param_title(
-                    "Node Repulsion",
-                    "Higher values push nodes further apart, reducing crowding in dense networks.",
-                ),
-                dcc.Slider(
-                    id="fcose-node-repulsion",
-                    min=10000,
-                    max=200000,
-                    step=5000,
-                    value=45000,
-                    marks={10000: "10k", 45000: "45k", 100000: "100k", 200000: "200k"},
-                    tooltip={"placement": "bottom", "always_visible": True},
-                ),
-            ],
-            id="fcose-repulsion-wrapper",
-            className="mt-2",
-            style=display.hidden_panel,
+        dcc.Slider(
+            id="fcose-node-repulsion",
+            min=10000,
+            max=200000,
+            step=5000,
+            value=45000,
+            marks={10000: "10k", 45000: "45k", 100000: "100k", 200000: "200k"},
+            tooltip={"placement": "bottom", "always_visible": True},
         ),
     ],
-    className="param",
+    id="fcose-repulsion-wrapper",
+    className="mt-2",
+    style=display.hidden_panel,
 )
 
 
@@ -57,7 +53,35 @@ minimal_degree = html.Div(
     [
         generate_param_title(
             "Minimal Degree",
-            "Set the minimum node degree to filter the graph",
+            "Keep nodes with at least this many links on screen, to show the core of the network.\n"
+            "Links are counted in the current view (in Question focus, the focus subnetwork), "
+            "repeatedly, so no remaining node has fewer. Question entities and nodes you added "
+            "always stay.\n"
+            "Filtered nodes are removed from the view (Search Nodes cannot find them); "
+            "set the degree back to 1 to show them again.",
+        ),
+        html.Div(
+            [
+                html.Button(
+                    "All (Degree ≥ 1)",
+                    id="btn-degree-all",
+                    className="btn btn-sm btn-outline-secondary py-0 px-2 me-1 mb-1",
+                    title="Show all nodes in the network (including degree 1 nodes)",
+                ),
+                html.Button(
+                    "Backbone (Degree ≥ 2)",
+                    id="btn-degree-backbone",
+                    className="btn btn-sm btn-outline-primary py-0 px-2 me-1 mb-1",
+                    title="Filter degree 1 nodes to reveal the primary backbone structure",
+                ),
+                html.Button(
+                    "Hubs (Degree ≥ 3)",
+                    id="btn-degree-hubs",
+                    className="btn btn-sm btn-outline-success py-0 px-2 mb-1",
+                    title="Keep only core hub nodes with degree 3 or higher",
+                ),
+            ],
+            className="d-flex flex-wrap gap-1 mb-2",
         ),
         dcc.Slider(
             id="node-degree",
@@ -65,8 +89,11 @@ minimal_degree = html.Div(
             max=20,
             step=1,
             value=1,
-            marks={1: "1", 5: "5", 10: "10", 15: "15", 20: "20"},
+            marks={1: "1", 2: "2", 3: "3", 5: "5", 10: "10", 15: "15", 20: "20"},
             tooltip={"placement": "bottom", "always_visible": True},
+            # Presets only: in a question-focus view anything above ~5 leaves
+            # only the question entities, so the 1-20 slider is not shown.
+            className="d-none",
         ),
     ],
     className="param",
@@ -98,6 +125,9 @@ edge_weight_cutoff = html.Div(
     ],
     id="edge-weight-cutoff-wrapper",
     className="param",
+    # Replaced by the single Edge strength slider; kept at the full range so it
+    # never filters unseen (its NPMI default of 0.3 used to remove edges).
+    style={"display": "none"},
 )
 
 
@@ -147,6 +177,7 @@ core_connect = html.Div(
                     id="connect-undo-btn",
                     className="btn btn-outline-secondary btn-sm ms-2",
                     title="Remove the nodes added by the last Connect or Expand",
+                    style={"display": "none"},  # replaced by the canvas "Undo last addition"
                 ),
             ],
             className="d-flex align-items-center mt-2",

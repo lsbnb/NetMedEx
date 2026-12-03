@@ -26,6 +26,27 @@ from netmedex.pubtator_data import PubTatorAnnotation
 _DATA_PATH = Path(__file__).parent / "data" / "phenotype_terms.json"
 _MAX_NGRAM = 8
 _TOKEN_RE = re.compile(r"[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)*")
+# HPO clinical modifiers (pure temporal/severity/spatial adjectives) and overly
+# generic GO top-level single words that cause pervasive false positives in
+# ordinary biomedical prose (e.g. "acute inflammation", "drug development",
+# "left ventricle", "affected patients").
+_GENERIC_PHENOTYPE_BLOCKLIST = frozenset({
+    # HPO clinical modifiers (HP:0012823 branch)
+    "acute", "chronic", "subacute",
+    "affected", "unaffected",
+    "mild", "moderate", "severe", "profound", "borderline",
+    "left", "right", "bilateral", "unilateral",
+    "central", "peripheral", "distal", "proximal", "apical", "axial", "lateral",
+    "focal", "diffuse", "generalized",
+    "progressive", "nonprogressive", "recurrent", "intermittent", "episodic",
+    "fluctuating", "transient", "prolonged", "stable", "sporadic",
+    "frequent", "occasional", "refractory",
+    # Overly generic single-word GO / HPO terms
+    "development", "growth", "localization", "metabolism",
+    "signaling", "signalling", "transport", "translation",
+    "secretion", "degradation", "synthesis", "behavior", "behaviour",
+    "bouncing",
+})
 
 
 @lru_cache(maxsize=1)
@@ -34,7 +55,7 @@ def _load_term_index() -> dict[str, tuple[str, str, str]]:
         return {}
     with _DATA_PATH.open(encoding="utf-8") as handle:
         raw = json.load(handle)
-    return {k: tuple(v) for k, v in raw.items()}
+    return {k: tuple(v) for k, v in raw.items() if k not in _GENERIC_PHENOTYPE_BLOCKLIST}
 
 
 def find_phenotype_annotations(pmid: str, title: str, abstract: str | None) -> list[PubTatorAnnotation]:

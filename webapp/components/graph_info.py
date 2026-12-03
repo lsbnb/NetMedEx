@@ -18,11 +18,63 @@ def create_legend_box(icon, text):
     )
 
 
+edge_bridge_controls = html.Div(
+    [
+        html.Div(
+            [
+                dbc.Button(
+                    "Find Bridges (A—B—C)",
+                    id="find-edge-bridges-btn",
+                    size="sm",
+                    color="primary",
+                    title="Uncover intermediate bridge nodes (A — B — C) between this directly connected pair from the full graph",
+                ),
+                dbc.Select(
+                    id="edge-bridge-top-k",
+                    options=[{"label": f"Top {n}", "value": n} for n in (3, 5, 10)],
+                    value=5,
+                    size="sm",
+                    style={"width": "85px"},
+                ),
+                dbc.Select(
+                    id="edge-bridge-max-hops",
+                    options=[
+                        {"label": "2-hop", "value": 2},
+                        {"label": "3-hop", "value": 3},
+                    ],
+                    value=2,
+                    size="sm",
+                    style={"width": "80px"},
+                ),
+                dbc.Button(
+                    "Undo",
+                    id="edge-bridge-undo-btn",
+                    size="sm",
+                    color="secondary",
+                    outline=True,
+                    title="Remove the bridge nodes added by the last expansion",
+                    style={"display": "none"},  # replaced by the canvas "Undo last addition"
+                ),
+            ],
+            className="d-flex gap-2 align-items-center flex-wrap",
+        ),
+        html.Div(
+            id="edge-bridge-status",
+            className="small text-muted mt-1",
+            style={"whiteSpace": "pre-line"},
+        ),
+    ],
+    id="edge-bridge-controls",
+    className="mb-2 pb-2 border-bottom",
+)
+
+
 edge_info = html.Div(
     [
         html.H5("Edge Info", className="text-center"),
         dbc.Button([icon_download(), "CSV"], id="export-edge-btn", className="export-btn"),
         dcc.Download(id="export-edge-csv"),
+        edge_bridge_controls,
         html.Div(id="edge-info"),
     ],
     id="edge-info-container",
@@ -75,6 +127,7 @@ node_expand_controls = html.Div(
                     color="secondary",
                     outline=True,
                     title="Remove the nodes added by the last expansion",
+                    style={"display": "none"},  # replaced by the canvas "Undo last addition"
                 ),
             ],
             className="d-flex gap-2 align-items-center",
@@ -124,6 +177,22 @@ legend = html.Div(
         create_legend_box("icon_dnamutation.svg", "DNAMutation"),
         create_legend_box("icon_proteinmutation.svg", "ProteinMutation"),
         create_legend_box("icon_snp.svg", "SNP"),
+        # Shown while the canvas has a marked last addition (clientside_scripts_v10.js).
+        html.Div(
+            [html.Span(className="legend-new-swatch"), html.P("Newly added")],
+            className="legend-box legend-new",
+            id="legend-new-added",
+            title="Nodes and links from the last Expand / Connect / bridge / chat-path addition "
+            "(dashed). Undo removes them.",
+        ),
+        # One Undo for every way of adding to the network (Expand, Connect,
+        # bridge paths, chat paths); shown while there is something to undo.
+        html.Button(
+            [html.I(className="bi bi-arrow-counterclockwise me-1"), "Undo last addition"],
+            id="canvas-undo-btn",
+            className="btn btn-sm btn-outline-success legend-undo",
+            title="Remove the nodes and links added last",
+        ),
     ],
     id="legend-container",
 )

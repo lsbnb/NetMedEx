@@ -13,26 +13,49 @@ from dash import (
 )
 
 from netmedex.cytoscape_js import create_cytoscape_js
-from webapp.callbacks.graph_utils import rebuild_graph
+from webapp.callbacks.graph_utils import load_graph_cached, rebuild_graph
 from webapp.utils import SessionPathError, resolve_session_savepath
 
 logger = logging.getLogger(__name__)
 
 
 def build_pmid_citation_dict(graph_obj):
+    import re as _re
+
     pmid_metadata = graph_obj.graph.get("pmid_metadata", {}) if graph_obj is not None else {}
-    return {
-        pmid: meta.get("citation_count")
-        for pmid, meta in pmid_metadata.items()
-        if isinstance(meta, dict)
-    }
+    out = {}
+    for pmid, meta in pmid_metadata.items():
+        if not isinstance(meta, dict):
+            continue
+        m_yr = _re.search(r"(\d{4})", str(meta.get("date") or ""))
+        out[str(pmid)] = {
+            "year": m_yr.group(1) if m_yr else None,
+            "citations": meta.get("citation_count"),
+        }
+    return out
 
 
-def get_layout_config(layout_name, node_repulsion=45000, node_count=0):
+def run_layout(config):
+    """A layout Dash always applies: the cy component diffs the layout prop
+    shallowly and no longer re-runs it on element changes (autoRefreshLayout
+    off), so every rebuild sends a fresh object."""
+    return {**config, "_run": time.time()}
+
+
+def get_layout_config(layout_name, node_repulsion=45000, node_count=0, has_compound=False):
     """
     Get optimized layout configuration based on layout name.
     Targeting better visualization for compound/community graphs and viewport fitting.
     """
+    if node_count == 0:
+        return {"name": "preset", "fit": True, "padding": 60}
+
+    # When compound parent nodes exist (community mode), geometric layouts like circle or
+    # concentric crash Cytoscape.js because compound nodes lack standalone coordinates.
+    # Safely fallback to fcose in compound mode.
+    if has_compound and layout_name in ("circle", "concentric", "breadthfirst", "grid"):
+        layout_name = "fcose"
+
     if layout_name == "fcose":
         # Adaptive parameters: prevent browser freeze on dense graphs
         if node_count > 500:
@@ -54,13 +77,13 @@ def get_layout_config(layout_name, node_repulsion=45000, node_count=0):
             quality = "default"
             include_labels = False
         elif node_count > 100:
-            separation = 90
-            iterations = 400
+            separation = 110
+            iterations = 450
             quality = "default"
             include_labels = True
         else:
-            separation = 75
-            iterations = 500
+            separation = 115
+            iterations = 600
             quality = "default"
             include_labels = True
 
@@ -72,8 +95,8 @@ def get_layout_config(layout_name, node_repulsion=45000, node_count=0):
             "fit": True,
             "padding": 60,
             "nodeSeparation": separation,
-            "nodeRepulsion": max(node_repulsion, 5000) if node_repulsion else 45000,
-            "idealEdgeLength": 120,
+            "nodeRepulsion": max(node_repulsion, 5000) if node_repulsion else 65000,
+            "idealEdgeLength": 145 if node_count <= 250 else 120,
             "edgeElasticity": 0.45,
             "nestingFactor": 0.8,
             "gravity": 0.1,
@@ -89,14 +112,14 @@ def get_layout_config(layout_name, node_repulsion=45000, node_count=0):
     if layout_name == "cose":
         return {
             "name": "cose",
-            "idealEdgeLength": 80,
-            "nodeOverlap": 4,
+            "idealEdgeLength": 140,
+            "nodeOverlap": 24,
             "refresh": 20,
             "fit": True,
             "padding": 60,
             "randomize": False,
-            "componentSpacing": 60,
-            "nodeRepulsion": node_repulsion if node_repulsion else 10000,
+            "componentSpacing": 90,
+            "nodeRepulsion": node_repulsion if node_repulsion else 35000,
             "edgeElasticity": 100,
             "nestingFactor": 1.2,
             "gravity": 0.25,
@@ -104,6 +127,7 @@ def get_layout_config(layout_name, node_repulsion=45000, node_count=0):
             "initialTemp": 200,
             "coolingFactor": 0.95,
             "minTemp": 1.0,
+            "nodeDimensionsIncludeLabels": True,
         }
     if layout_name == "circle":
         spacing = (
@@ -126,6 +150,26 @@ def get_layout_config(layout_name, node_repulsion=45000, node_count=0):
             "padding": 60,
             "avoidOverlap": True,
             "minNodeSpacing": 30,
+            "spacingFactor": spacing,
+            "animate": False,
+            "nodeDimensionsIncludeLabels": True,
+        }
+    if layout_name == "pathway_lr":
+        return {
+            "name": "preset",
+            "fit": True,
+            "padding": 80,
+            "animate": True,
+        }
+    if layout_name == "hierarchical":
+        spacing = 0.8 if node_count > 200 else 1.25
+        return {
+            "name": "breadthfirst",
+            "fit": True,
+            "padding": 60,
+            "directed": True,
+            "circle": False,
+            "avoidOverlap": True,
             "spacingFactor": spacing,
             "animate": False,
             "nodeDimensionsIncludeLabels": True,
@@ -176,23 +220,29 @@ def get_layout_config(layout_name, node_repulsion=45000, node_count=0):
 def callbacks(app):
     @app.callback(
         Output("cy", "layout", allow_duplicate=True),
-        Output("node-degree", "value"),
+        Output("node-degree", "value", allow_duplicate=True),
         Output("graph-cut-weight", "value", allow_duplicate=True),
         Output("confidence-threshold", "value"),
         Output("graph-node-search", "value"),
         Output("graph-visible-node-types", "value"),
+        Output("graph-visible-edge-types", "value", allow_duplicate=True),
+        Output("edge-label-toggle", "value"),
         Input("graph-reset-view-btn", "n_clicks"),
         State("graph-layout", "value"),
         State("fcose-node-repulsion", "value"),
         State("weighting-method", "value"),
+        State("graph-visible-edge-types", "options"),
         prevent_initial_call=True,
     )
-    def reset_graph_view(n_clicks, layout_name, node_repulsion, weighting_method):
+    def reset_graph_view(n_clicks, layout_name, node_repulsion, weighting_method,
+                         edge_type_options):
         if not n_clicks:
-            return no_update, no_update, no_update, no_update, no_update, no_update
+            return no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update
 
         # Default cut weight depends on weighting method
-        default_cut = [0.3, 1.0] if weighting_method == "npmi" else [0, 20]
+        # Full range: the cutoff is no longer shown (Edge strength replaces it),
+        # so it must not filter anything.
+        default_cut = [0.0, 1.0] if weighting_method == "npmi" else [0, 20]
 
         # Reset layout (run it again to recalculate positions and fit)
         layout_config = get_layout_config(layout_name, node_repulsion)
@@ -203,6 +253,10 @@ def callbacks(app):
             "Gene",
             "Disease",
             "Chemical",
+            "Phenotype",
+            "Pathway",
+            "BiologicalProcess",
+            "CellularComponent",
             "Species",
             "CellLine",
             "DNAMutation",
@@ -210,14 +264,36 @@ def callbacks(app):
             "SNP",
             "Community",
         ]
+        # Every relation the graph actually has (options are built from the
+        # rendered edges); a fixed list hid semantic relations such as
+        # "upregulates" or "binds_to" that are not in it.
+        default_edge_types = [
+            o["value"] for o in (edge_type_options or []) if isinstance(o, dict) and "value" in o
+        ] or [
+            "activates",
+            "promotes",
+            "inhibits",
+            "suppresses",
+            "regulates",
+            "treats",
+            "causes",
+            "associated_with",
+            "interacts_with",
+            "co_mention",
+            "semantic",
+            "node",
+            "community",
+        ]
 
         return (
-            layout_config,
+            run_layout(layout_config),
             1,  # node-degree
             default_cut,  # graph-cut-weight
             0.0,  # confidence-threshold
             "",  # graph-node-search
             default_node_types,  # graph-visible-node-types
+            default_edge_types,  # graph-visible-edge-types
+            ["show_edge_labels"],  # edge-label-toggle
         )
 
     @app.callback(
@@ -274,12 +350,12 @@ def callbacks(app):
         Output("pmid-citation-dict", "data", allow_duplicate=True),
         Output("pmid-title-dict", "data", allow_duplicate=True),
         Input("is-new-graph", "data"),
-        Input("graph-layout", "value"),
         Input("node-degree", "value"),
         Input("graph-cut-weight", "value"),
         Input("cy-params", "value"),
-        Input("fcose-node-repulsion", "value"),
         Input("confidence-threshold", "value"),
+        Input("graph-view-mode", "value"),
+        Input("graph-reset-view-btn", "n_clicks"),
         State("memory-node-degree", "data"),
         State("memory-graph-cut-weight", "data"),
         State("memory-cy-params", "data"),
@@ -289,16 +365,24 @@ def callbacks(app):
         State("cy-graph-container", "style"),
         State("current-session-path", "data"),
         State("weighting-method", "value"),
+        State("graph-node-search", "value"),
+        State("twohop-highlight-paths", "data"),
+        State("cy", "selectedNodeData"),
+        State("focus-shown-nodes", "data"),
+        # The layout is applied by the Arrange toggle (in the browser), not by
+        # re-laying out the whole network on the server; rebuilds still use it.
+        State("graph-layout", "value"),
+        State("fcose-node-repulsion", "value"),
         prevent_initial_call=True,
     )
     def update_graph(
         is_new_graph,
-        graph_layout,
         new_node_degree,
         new_cut_weight,
         cy_params,
-        node_repulsion,
         new_confidence_threshold,
+        view_mode,
+        _reset_clicks,
         old_node_degree,
         old_cut_weight,
         old_cy_params,
@@ -308,8 +392,17 @@ def callbacks(app):
         container_style,
         session_data,
         weighting_method,
+        graph_node_search,
+        twohop_highlight_paths,
+        selected_node_data,
+        focus_shown_nodes,
+        graph_layout,
+        node_repulsion,
     ):
         triggered = [t["prop_id"] for t in callback_context.triggered]
+        view_mode = view_mode or "focus"
+        view_changed = "graph-view-mode.value" in triggered
+        reset_pressed = "graph-reset-view-btn.n_clicks" in triggered
         print(f"DEBUG: update_graph triggered by {triggered}")
 
         # Normalization
@@ -354,8 +447,13 @@ def callbacks(app):
             or new_cut_weight != old_cut_weight
             or new_node_degree != old_node_degree
             or set(cy_params) != set(old_cy_params)
+            or view_changed
+            or reset_pressed
         )
-        layout_changed = graph_layout != old_layout or node_repulsion != old_repulsion
+        # Layout changes are applied in the browser by the Arrange toggle; a
+        # filter change must not re-lay out the network because the dropdown
+        # changed since the last rebuild.
+        layout_changed = False
 
         # Avoid redundant reset cycles
         if (
@@ -378,7 +476,57 @@ def callbacks(app):
                 no_update,
             )
 
-        if rebuild_needed or layout_changed:
+        # When only layout/repulsion changed (topology unchanged)
+        if not rebuild_needed and layout_changed:
+            has_subnetwork_highlight = bool(
+                (graph_node_search and str(graph_node_search).strip())
+                or (twohop_highlight_paths and len(twohop_highlight_paths) > 0)
+                or (selected_node_data and len(selected_node_data) > 0)
+            )
+            if has_subnetwork_highlight:
+                # Subnetwork layout is handled entirely client-side on the highlighted nodes
+                return (
+                    no_update,
+                    no_update,
+                    False,
+                    new_node_degree,
+                    new_cut_weight,
+                    cy_params,
+                    graph_layout,
+                    node_repulsion,
+                    new_confidence_threshold,
+                    no_update,
+                    no_update,
+                )
+            else:
+                n_nodes = 100
+                graph_path = savepath.get("graph") if savepath else None
+                if graph_path and os.path.exists(graph_path):
+                    try:
+                        g_tmp = load_graph_cached(graph_path)
+                        n_nodes = len(g_tmp.nodes)
+                    except Exception:
+                        pass
+                if view_mode == "focus":
+                    n_nodes = min(n_nodes, 100)  # a focus view is small: never "preset only"
+                layout_config = get_layout_config(
+                    graph_layout, node_repulsion, node_count=n_nodes, has_compound=show_community
+                )
+                return (
+                    no_update,
+                    run_layout(layout_config),
+                    False,
+                    new_node_degree,
+                    new_cut_weight,
+                    cy_params,
+                    graph_layout,
+                    node_repulsion,
+                    new_confidence_threshold,
+                    no_update,
+                    no_update,
+                )
+
+        if rebuild_needed:
             try:
                 t0 = time.time()
                 # Defensive check: Ensure graph path exists before trying to load it
@@ -408,7 +556,20 @@ def callbacks(app):
                     graph_path=graph_path,
                     community=show_community,
                     weighting_method=weighting_method,
-                    confidence_threshold=new_confidence_threshold or 0.0,
+                    # The evidence slider hides the weakest share of the semantic
+                    # edges on screen in the browser. Removing edges here too (by
+                    # their rank in the whole network) filtered twice, with two
+                    # different bases, after every rebuild.
+                    confidence_threshold=0.0,
+                    view=view_mode,
+                    # A filter change keeps the nodes the user added; a new graph,
+                    # a view switch or Reset starts again from the question.
+                    keep_nodes=(
+                        set(focus_shown_nodes or [])
+                        if view_mode == "focus"
+                        and not (is_new_graph or view_changed or reset_pressed)
+                        else None
+                    ),
                 )
                 t_rebuild = time.time()
 
@@ -421,7 +582,17 @@ def callbacks(app):
 
                 elements = [*graph_json["elements"]["nodes"], *graph_json["elements"]["edges"]]
                 n_nodes = len(graph_json["elements"]["nodes"])
-                layout_config = get_layout_config(graph_layout, node_repulsion, node_count=n_nodes)
+                has_compound = show_community or any(
+                    isinstance(el, dict) and el.get("data", {}).get("is_community")
+                    for el in graph_json["elements"]["nodes"]
+                )
+                if G.graph.get("view") == "focus":
+                    # Radial positions from question_focus: show them as computed.
+                    layout_config = {"name": "preset", "fit": True, "padding": 60, "animate": False}
+                else:
+                    layout_config = get_layout_config(
+                        graph_layout, node_repulsion, node_count=n_nodes, has_compound=has_compound
+                    )
                 logger.info(
                     "Graph update timing: rebuild=%.2fs cytoscape_json=%.2fs total_server=%.2fs nodes=%s edges=%s layout=%s",
                     t_rebuild - t0,
@@ -440,7 +611,7 @@ def callbacks(app):
 
                 return (
                     elements,
-                    layout_config,
+                    run_layout(layout_config),
                     False,
                     new_node_degree,
                     new_cut_weight,
@@ -541,6 +712,136 @@ def callbacks(app):
         Input("graph-visible-node-types", "value"),
         Input("cy", "elements"),
         Input("twohop-highlight-paths", "data"),
+        Input("graph-visible-edge-types", "value"),
+        Input("edge-label-toggle", "value"),
+        Input("search-bridge-mode-toggle", "value"),
+        Input("isolate-subnetwork-toggle", "value"),
+        Input("graph-timeline-mode", "value"),
+        Input("graph-year-range", "value"),
+        Input("edge-recency-color-toggle", "value"),
         State("cy", "stylesheet"),
+        # Last batch added by Expand / Connect / Find Bridges / chat paths is marked.
+        State("expand-node-history", "data"),
         prevent_initial_call=False,
     )
+
+    clientside_callback(
+        ClientsideFunction(namespace="clientside", function_name="sync_year_range_slider"),
+        Output("graph-year-range", "min"),
+        Output("graph-year-range", "max"),
+        Output("graph-year-range", "value"),
+        Output("graph-year-range", "marks"),
+        Output("graph-year-range", "disabled"),
+        Input("cy", "elements"),
+        prevent_initial_call=False,
+    )
+
+    # Raw ids of the nodes the user added in Question focus (Expand / Connect):
+    # not part of the question core, so a filter change keeps them. Core nodes
+    # are re-derived from the question on every rebuild.
+    clientside_callback(
+        """
+        function(elements) {
+            if (!Array.isArray(elements)) return [];
+            const ids = [];
+            for (const el of elements) {
+                const d = el && el.data;
+                if (d && d.source === undefined && d.raw_node_id && !d.focus_core && !d.is_anchor) {
+                    ids.push(String(d.raw_node_id));
+                }
+            }
+            return ids;
+        }
+        """,
+        Output("focus-shown-nodes", "data"),
+        Input("cy", "elements"),
+    )
+
+    clientside_callback(
+        """
+        function(elements, viewMode, totals) {
+            if (!Array.isArray(elements) || elements.length === 0) return "";
+            let nodes = 0, anchors = 0;
+            for (const el of elements) {
+                const d = el && el.data;
+                if (!d || d.source !== undefined || d.is_community) continue;
+                nodes += 1;
+                if (d.is_anchor) anchors += 1;
+            }
+            const total = (totals && totals.nodes) || 0;
+            if ((viewMode || "focus") === "focus") {
+                if (anchors === 0) {
+                    return "No entity from the question matched this network, so the full network is shown.";
+                }
+                return [
+                    {type: "Span", namespace: "dash_html_components", props: {className: "anchor-swatch"}},
+                    anchors + " question " + (anchors === 1 ? "entity" : "entities") + " · " + nodes +
+                    (total ? " of " + total : "") + " nodes shown. Add more with Expand Network or by tapping a node."
+                ];
+            }
+            return "Full network: " + nodes + (total ? " of " + total : "") + " nodes after filters.";
+        }
+        """,
+        Output("graph-view-status", "children"),
+        Input("cy", "elements"),
+        Input("graph-view-mode", "value"),
+        Input("total-stats", "data"),
+    )
+
+    clientside_callback(
+        ClientsideFunction(namespace="clientside", function_name="evidence_filter_status"),
+        Output("confidence-threshold-status", "children"),
+        Input("confidence-threshold", "value"),
+        Input("cy", "elements"),
+    )
+
+    clientside_callback(
+        ClientsideFunction(namespace="clientside", function_name="update_edge_relationship_options"),
+        Output("graph-visible-edge-types", "options"),
+        Output("graph-visible-edge-types", "value", allow_duplicate=True),
+        Input("cy", "elements"),
+        State("graph-visible-edge-types", "value"),
+        State("graph-visible-edge-types", "options"),
+        prevent_initial_call=True,
+    )
+
+    clientside_callback(
+        ClientsideFunction(namespace="clientside", function_name="handle_graph_layout_change"),
+        Output("subnetwork-layout-trigger", "data"),
+        Input("graph-layout", "value"),
+        Input("fcose-node-repulsion", "value"),
+        prevent_initial_call=True,
+    )
+
+    # The quick buttons show which preset (if any) the slider is on.
+    clientside_callback(
+        """
+        function(value) {
+            const base = "btn btn-sm py-0 px-2 mb-1 ";
+            const cls = (v, color, extra) => base + (value === v ? "btn-" + color + " active" : "btn-outline-" + color) + extra;
+            return [cls(1, "secondary", " me-1"), cls(2, "primary", " me-1"), cls(3, "success", "")];
+        }
+        """,
+        Output("btn-degree-all", "className"),
+        Output("btn-degree-backbone", "className"),
+        Output("btn-degree-hubs", "className"),
+        Input("node-degree", "value"),
+    )
+
+    @app.callback(
+        Output("node-degree", "value", allow_duplicate=True),
+        Input("btn-degree-all", "n_clicks"),
+        Input("btn-degree-backbone", "n_clicks"),
+        Input("btn-degree-hubs", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def quick_set_node_degree(n_all, n_backbone, n_hubs):
+        ctx = callback_context.triggered_id
+        if ctx == "btn-degree-all":
+            return 1
+        elif ctx == "btn-degree-backbone":
+            return 2
+        elif ctx == "btn-degree-hubs":
+            return 3
+        return no_update
+

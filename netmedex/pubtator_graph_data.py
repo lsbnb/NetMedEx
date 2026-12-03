@@ -42,6 +42,7 @@ class PubTatorEdge:
     evidence: str | None = None  # Supporting text from abstract
     study_type: str | None = None  # Research model (Human/Animal/Cell-line)
     source_id: str | None = None  # Explicit source of a directed relationship
+    claim: dict | None = None  # Per-study structured claim (species, system, polarity, cell_or_tissue, ...)
 
 
 class NodeCollection(ABC):

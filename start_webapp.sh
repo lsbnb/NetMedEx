@@ -27,6 +27,9 @@ if [[ "${HOST:-}" =~ [a-zA-Z] || -z "${HOST:-}" ]]; then
   export HOST="0.0.0.0"
 fi
 export PORT="${PORT:-8050}"
+if [ -n "${NETMEDEX_PREVIEW_PORT:-}" ]; then
+  export PORT="${NETMEDEX_PREVIEW_PORT}"
+fi
 export ALLOW_UNSAFE_GRAPH_PICKLE_UPLOAD="${ALLOW_UNSAFE_GRAPH_PICKLE_UPLOAD:-true}"
 
 # Locate python3: prefer project .venv → conda netmedex env → activated env → PATH

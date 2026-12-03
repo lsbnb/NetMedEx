@@ -20,13 +20,45 @@ def generate_stable_id(input_str: str):
     return hashlib.sha1(input_str.encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
-def config_logger(is_debug: bool, filename: str | None = None):
+def _prune_logs(log_dir: str, filename: str, keep: int) -> None:
+    """Delete the oldest ``<filename>_<timestamp>.log`` files so that ``keep`` remain."""
+    prefix = f"{filename}_"
+    try:
+        logs = sorted(  # the yymmddHHMMSS timestamp sorts chronologically
+            f for f in os.listdir(log_dir) if f.startswith(prefix) and f.endswith(".log")
+        )
+    except OSError:
+        return
+    for old in logs[: max(len(logs) - keep, 0)]:
+        try:
+            os.remove(os.path.join(log_dir, old))
+        except OSError:
+            pass
+
+
+def config_logger(
+    is_debug: bool,
+    filename: str | None = None,
+    log_dir: str | os.PathLike | None = None,
+    keep: int | None = None,
+):
+    """Log to stdout and, with ``filename``, to ``<filename>_<timestamp>.log``.
+
+    ``log_dir``: directory for the log file (created if missing); default is the current
+    directory. ``keep``: after creating the new file, keep only the newest ``keep`` log files
+    of this name in that directory.
+    """
     handlers = [logging.StreamHandler(stream=sys.stdout)]
 
     if filename is not None:
         now = datetime.now().strftime("%y%m%d%H%M%S")
         logfile = f"{filename}_{now}.log"
+        if log_dir is not None:
+            os.makedirs(log_dir, exist_ok=True)
+            logfile = os.path.join(log_dir, logfile)
         handlers.append(logging.FileHandler(logfile, mode="w", encoding="utf-8"))
+        if keep is not None and keep > 0:
+            _prune_logs(os.path.dirname(logfile) or ".", os.path.basename(filename), keep)
 
     if is_debug:
         logging.basicConfig(
@@ -217,7 +249,12 @@ def is_mirna_node(name: str | None, aliases=None, node_type: str | None = None) 
         if not norm:
             continue
         clean = re.sub(r"^(?:hsa|mmu|rno|ptr|ggo|pon|mcc)-", "", norm)
-        if clean.startswith(("mir", "microrna", "let-", "mirna")):
+        # "mir" must be followed by a number, a hyphen or nothing: a bare prefix
+        # test made mirtazapine (and mirabegron, mirror ...) a miRNA, so a
+        # question about microRNA picked mirtazapine as a question entity.
+        if clean.startswith("let-") or re.match(
+            r"(?:microrna|mirna|mir)(?:s?$|[-_\s]?\d|-[a-z0-9])", clean
+        ):
             return True
         if re.search(r"\b(?:mir|microrna|let)-\d", norm):
             return True

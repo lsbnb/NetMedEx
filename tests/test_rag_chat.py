@@ -137,12 +137,9 @@ class TestRAGChat(unittest.TestCase):
         # Deterministic listing path should bypass LLM chat completion.
         self.assertFalse(self.llm_client.client.chat.completions.create.called)
 
-    def test_entity_listing_query_recognizes_which_x_are_related_phrasing(self):
-        """'哪一些miRNA與X有關' / 'Which miRNAs are related to X' name the entity
-        between the trigger words ('哪一些...有關', 'which...are'), not adjacent
-        to them like the original 'list'/'which are' triggers expected -- live
-        found via a real HCV/liver-cancer query that fell through to the normal
-        LLM reasoning path instead of the deterministic listing path."""
+    def test_contextual_entity_query_does_not_become_global_inventory(self):
+        """A disease-specific question must use retrieval, not list every miRNA
+        in the network regardless of its connection to that disease."""
         graph = nx.Graph()
         for i in range(1, 7):
             graph.add_node(
@@ -162,11 +159,7 @@ class TestRAGChat(unittest.TestCase):
             "哪一些miRNA與HCV引發的肝癌有關",
             "Which miRNAs are associated with HCV-induced liver cancer?",
         ):
-            result = session.send_message(question)
-            self.assertTrue(result["success"])
-            self.assertIn("miR-1", result["message"])
-            self.assertNotIn("TP53", result["message"])
-            self.assertFalse(self.llm_client.client.chat.completions.create.called)
+            self.assertIsNone(session._detect_entity_listing_request(question))
 
     def test_history_save_and_load(self):
         import tempfile

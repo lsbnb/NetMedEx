@@ -182,7 +182,13 @@ def pubtator_entry(args):
     try:
         collection = api.run()
         with open(savepath, "w") as f:
-            f.write(collection.to_pubtator_str(annotation_use_identifier_name=args.use_mesh))
+            f.write(
+                collection.to_pubtator_str(
+                    annotation_use_identifier_name=args.use_mesh,
+                    query=args.query,
+                    pubtator_query=query,
+                )
+            )
         logger.info(f"Save PubTator file to {savepath}")
     except (NoArticles, EmptyInput, UnsuccessfulRequest) as e:
         logger.error(str(e))
@@ -254,8 +260,64 @@ def network_entry(args):
     else:
         G = build_graph()
 
+    try:
+        _record_cli_provenance(G, args, collection, pubtator_filepath, llm_client)
+    except Exception as exc:  # provenance is metadata: never block saving the graph
+        logger.warning(f"Could not record build provenance: {exc}")
+
     # Save graph
     save_graph(G, savepath, output_filetype=args.format)
+
+
+def _record_cli_provenance(G, args, collection, pubtator_filepath, llm_client):
+    """Build settings for the saved graph; the query comes from the PubTator
+    file's ##QUERY headers (written by `netmedex search`), or is inferred by the
+    LLM when one is configured."""
+    from netmedex.headers import (
+        PUBTATOR_QUERY_HEADER,
+        QUERY_HEADER,
+        USE_MESH_VOCABULARY,
+        parse_kv_headers,
+    )
+    from netmedex.provenance import record_provenance, top_entity_names
+
+    kv = parse_kv_headers(collection.headers)
+    question, sent = kv.get(QUERY_HEADER), kv.get(PUBTATOR_QUERY_HEADER)
+    inferred = None
+    llm_used_for = ["relation extraction"] if args.edge_method == "semantic" else []
+    if not question and not sent and llm_client is not None:
+        inferred = llm_client.infer_search_query_from_articles(
+            [a.title for a in collection.articles], top_entity_names(G, 15)
+        ) or None
+        if inferred:
+            llm_used_for.append("query inference")
+    record_provenance(
+        G,
+        interface="CLI",
+        source="file",
+        pubtator_filename=pubtator_filepath.name,
+        user_query=question,
+        pubtator_query=sent,
+        query_origin="file header" if (question or sent) else None,
+        inferred_query=inferred,
+        inferred_from_articles=len(collection.articles) if inferred else None,
+        top_entities=(
+            ", ".join(top_entity_names(G, 10)) or None
+            if not (question or sent or inferred)
+            else None
+        ),
+        use_mesh=USE_MESH_VOCABULARY in collection.headers,
+        node_type=args.node_type,
+        edge_method=args.edge_method,
+        semantic_threshold=args.semantic_threshold if args.edge_method == "semantic" else None,
+        llm_provider=getattr(llm_client, "provider", None) if llm_used_for else None,
+        llm_model=getattr(llm_client, "model", None) if llm_used_for else None,
+        llm_used_for=", ".join(llm_used_for) or None,
+        weighting_method=args.weighting_method,
+        num_articles=len(collection.articles),
+        num_nodes=G.number_of_nodes(),
+        num_edges=G.number_of_edges(),
+    )
 
 
 def _build_with_batch_api(args, llm_client, build_graph):

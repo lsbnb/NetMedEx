@@ -1,0 +1,4645 @@
+// Purge any stale sessionStorage from previous versions
+try {
+  sessionStorage.removeItem("current-session-path");
+} catch (e) { }
+
+// Edge strength: the weakest `share` (0-1) of the edges among `elements`.
+// Semantic edges are ranked by evidence score (netmedex/edge_evidence.py: paper
+// support, LLM confidence, agreement, specificity; older elements fall back to
+// the global rank or the LLM confidence), co-occurrence edges by their weight
+// (frequency or NPMI). Each kind loses the same share; community edges are
+// never hidden. Ties are broken by id so the result is stable.
+function netmedexWeakestEdges(elements, share) {
+  const all = (elements || []).filter(
+    (el) => el && el.data && el.data.source && el.data.id && el.data.edge_type !== "community"
+  );
+  const semanticScore = (d) =>
+    typeof d.evidence_score === "number" ? d.evidence_score
+      : typeof d.evidence_rank === "number" ? d.evidence_rank
+        : typeof d.relation_confidence === "number" ? d.relation_confidence : 0;
+  const weakest = (edges, score) => {
+    const n = Math.floor(edges.length * (Number(share) || 0) + 1e-9);
+    if (n <= 0) return [];
+    return edges
+      .map((el) => [score(el.data), String(el.data.id)])
+      .sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
+      .slice(0, n)
+      .map((x) => x[1]);
+  };
+  const semantic = all.filter((el) => el.data.edge_type === "semantic");
+  const other = all.filter((el) => el.data.edge_type !== "semantic");
+  return weakest(semantic, semanticScore).concat(weakest(other, (d) => Number(d.weight) || 0));
+}
+
+// Shared graph access for both Cytoscape mounting conventions.
+function netmedexChatGraph() {
+  const host = document.getElementById("cy");
+  return host && (host._cyto || (host._cyreg && host._cyreg.cy));
+}
+function netmedexFocusCollection(cy, targets, padding, maxZoom) {
+  if (!cy || !targets || !targets.length) return;
+  const pad = padding || 100;
+  const zCap = typeof maxZoom === "number" ? maxZoom : 1.45;
+  const bb = targets.boundingBox();
+  if (!bb || !Number.isFinite(bb.x1) || !Number.isFinite(bb.y1)) return;
+  const w = cy.width();
+  const h = cy.height();
+  if (!w || !h) return;
+  // Pre-compute bounded zoom & centered pan BEFORE animating so Cytoscape never
+  // overshoots to 1000%+ zoom on 1-2 nodes (even if another animation interrupts it).
+  const effW = Math.max(bb.w, 160);
+  const effH = Math.max(bb.h, 160);
+  const targetZoom = Math.max(
+    0.15,
+    Math.min(zCap, (w - 2 * pad) / effW, (h - 2 * pad) / effH)
+  );
+  const cx = (bb.x1 + bb.x2) / 2;
+  const cyCenter = (bb.y1 + bb.y2) / 2;
+  const targetPan = {
+    x: w / 2 - cx * targetZoom,
+    y: h / 2 - cyCenter * targetZoom,
+  };
+  cy.stop();
+  cy.animate({
+    zoom: targetZoom,
+    pan: targetPan,
+    duration: 420,
+    easing: "ease-in-out",
+  });
+}
+// Path label with each hop's real direction on the canvas: "→" / "←" for a
+// directional relation, "—" for symmetric relations and co-mention edges.
+function netmedexChainLabel(cy, ids, names) {
+  names = names || [];
+  let out = String(names[0] != null ? names[0] : (ids[0] || ""));
+  for (let i = 1; i < Math.max(ids.length, names.length); i++) {
+    let arrow = " — ";
+    if (cy && ids[i - 1] != null && ids[i] != null) {
+      const a = String(ids[i - 1]), b = String(ids[i]);
+      const e = cy.edges().filter((x) =>
+        (x.data("source") === a && x.data("target") === b) || (x.data("source") === b && x.data("target") === a))[0];
+      if (e && e.data("is_directional")) arrow = e.data("source") === a ? " → " : " ← ";
+    }
+    out += arrow + String(names[i] != null ? names[i] : ids[i]);
+  }
+  return out;
+}
+
+// Pan/zoom out only when some of the given nodes are outside the viewport.
+function netmedexEnsureVisible(cy, ids) {
+  if (!cy || !ids || !ids.length) return;
+  const want = new Set(ids.map(String));
+  const nodes = cy.nodes().filter((n) => want.has(String(n.id())));
+  if (!nodes.length) return;
+  const ext = cy.extent();
+  const bb = nodes.boundingBox();
+  if (bb.x1 >= ext.x1 && bb.x2 <= ext.x2 && bb.y1 >= ext.y1 && bb.y2 <= ext.y2) return;
+  netmedexFocusCollection(cy, cy.nodes(":visible"), 60, 1.45);
+}
+function netmedexClearPathFocus() {
+  window._netmedexActivePathJson = null;
+  document.querySelectorAll(".entity-focus-btn.active, .chat-path-line.active, .chat-entity-chip.active").forEach((b) => b.classList.remove("active"));
+  document.querySelectorAll(".path-focus-btn").forEach((button) => {
+    button.classList.remove("active");
+    button.setAttribute("aria-pressed", "false");
+  });
+  const saved = window._netmedexPreChatFocus;
+  window._netmedexPreChatFocus = null;
+  if (window.dash_clientside && typeof window.dash_clientside.set_props === "function") {
+    if (saved && Array.isArray(saved.paths) && saved.paths.length > 0) {
+      window.dash_clientside.set_props("twohop-highlight-paths", { data: saved.paths });
+    } else {
+      window.dash_clientside.set_props("twohop-highlight-paths", { data: [] });
+    }
+  }
+  // Smoothly restore the previous camera (or fit the visible graph) so toggling off
+  // a zoomed-in entity/path spotlight never strands the user zoomed 140% into clutter.
+  setTimeout(function () {
+    const cy = netmedexChatGraph();
+    if (!cy) return;
+    try {
+      cy.stop();
+      if (saved && typeof saved.zoom === "number" && saved.pan) {
+        cy.animate({ zoom: Math.min(saved.zoom, 1.45), pan: saved.pan, duration: 380, easing: "ease-in-out" });
+      } else {
+        netmedexFocusCollection(cy, cy.nodes(":visible"), 60, 1.45);
+      }
+    } catch (e) { }
+  }, 160);
+}
+function netmedexIsolateOn() {
+  const el = document.getElementById("isolate-subnetwork-toggle");
+  const input = el && (el.matches("input") ? el : el.querySelector("input"));
+  return !!(input && input.checked);
+}
+function netmedexBindPathReset() {
+  // Keep path focus intact on canvas taps (empty space or node/edge clicks) so
+  // inspecting nodes/edges or panning never unexpectedly drops the highlighted
+  // pathways and floods the canvas with background links. Users clear path focus
+  // explicitly via the Clear button, toggling the active pill, or Reset Graph View.
+  return netmedexChatGraph();
+}
+
+// Keep small disconnected components next to the main network. fCoSE started
+// from server positions (randomize: false) expands the largest component but
+// leaves the small ones where they were, so they end up in a far corner and the
+// viewport fit shrinks the main network. After a whole-graph force layout the
+// smaller components are packed in rows just under the largest one.
+function netmedexPackComponents(cy) {
+  if (!cy || cy.nodes(":parent").length) return false;
+  const comps = cy.elements().components()
+    .filter(function (c) { return c.nodes().length > 0; })
+    .sort(function (a, b) { return b.nodes().length - a.nodes().length; });
+  if (comps.length < 2) return false;
+  const main = comps[0].boundingBox();
+  const gap = 60;
+  const rowWidth = Math.max(main.w, 400);
+  let x = main.x1, y = main.y2 + gap * 1.5, rowHeight = 0;
+  cy.batch(function () {
+    for (let i = 1; i < comps.length; i++) {
+      const comp = comps[i];
+      const bb = comp.boundingBox();
+      if (x > main.x1 && x + bb.w > main.x1 + rowWidth) {
+        x = main.x1; y += rowHeight + gap; rowHeight = 0;
+      }
+      const dx = x - bb.x1, dy = y - bb.y1;
+      comp.nodes().positions(function (n) {
+        return { x: n.position("x") + dx, y: n.position("y") + dy };
+      });
+      x += bb.w + gap;
+      rowHeight = Math.max(rowHeight, bb.h);
+    }
+  });
+  return true;
+}
+// fCoSE / CoSE draw on Math.random, so the same network and settings came out
+// differently each time (switching Full network -> Question focus -> Full
+// network moved all 443 nodes). Each layout runs with a fixed seed instead;
+// the computation is synchronous, and Math.random is restored as soon as the
+// positions are ready.
+function netmedexSeededRandom(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const NETMEDEX_NATIVE_RANDOM = Math.random;
+function netmedexRestoreRandom() {
+  Math.random = NETMEDEX_NATIVE_RANDOM;
+}
+function netmedexBindComponentPacking() {
+  const cy = netmedexChatGraph();
+  if (!cy || cy._netmedexPackBound) return;
+  cy._netmedexPackBound = true;
+  cy.on("layoutstart", function () {
+    Math.random = netmedexSeededRandom(20261112);
+    // Safety net in case a layout never reports ready/stop.
+    setTimeout(netmedexRestoreRandom, 0);
+  });
+  cy.on("layoutready layoutstop", netmedexRestoreRandom);
+  cy.on("layoutstop", function (evt) {
+    const opts = (evt.layout && evt.layout.options) || {};
+    if (opts.name !== "fcose" && opts.name !== "cose") return;
+    // Subnetwork re-layouts run on a subset; leave the rest of the graph alone.
+    if (opts.eles && opts.eles.nodes().length < cy.nodes().length) return;
+    try {
+      if (netmedexPackComponents(cy) && opts.fit !== false) cy.fit(undefined, opts.padding || 60);
+    } catch (e) { }
+  });
+}
+setInterval(netmedexBindComponentPacking, 500);
+
+window.dash_clientside = window.dash_clientside || {}
+
+function create_pmid_table(pmids, pmid_title, pmid_meta) {
+  const pubtator_href = "https://pubmed.ncbi.nlm.nih.gov/"
+  const lookupMeta = (pmid) => {
+    if (!pmid_meta) return { year: null, citations: null }
+    const entry = pmid_meta[pmid] ?? pmid_meta[String(pmid)] ?? pmid_meta[Number(pmid)]
+    if (entry && typeof entry === "object") {
+      return { year: entry.year || null, citations: entry.citations ?? null }
+    }
+    if (typeof entry === "number") {
+      return { year: null, citations: entry }
+    }
+    return { year: null, citations: null }
+  }
+  const hasAnyCitations = (pmids || []).some((p) => {
+    const c = lookupMeta(p).citations
+    return c !== null && c !== undefined
+  })
+
+  const headerCols = [
+    { type: "Th", namespace: "dash_html_components", props: { children: "No." } },
+    { type: "Th", namespace: "dash_html_components", props: { children: "PMID" } },
+    { type: "Th", namespace: "dash_html_components", props: { children: "Year" } },
+    { type: "Th", namespace: "dash_html_components", props: { children: "Title" } },
+  ]
+  if (hasAnyCitations) {
+    headerCols.push({ type: "Th", namespace: "dash_html_components", props: { children: "Citations" } })
+  }
+
+  const pmid_table = {
+    type: "Table",
+    namespace: "dash_html_components",
+    props: {
+      className: "table table-bordered table-striped table-sm",
+      children: [
+        {
+          type: "Thead",
+          namespace: "dash_html_components",
+          props: {
+            children: [
+              {
+                type: "Tr",
+                namespace: "dash_html_components",
+                props: { children: headerCols }
+              }
+            ]
+          }
+        },
+        {
+          type: "Tbody",
+          namespace: "dash_html_components",
+          props: { children: [] }
+        }
+      ]
+    }
+  }
+
+  const table_entry = pmid_table.props.children[1].props.children
+  const safeTitle = (pmid) => {
+    if (!pmid_title) return "—"
+    return pmid_title[pmid] || pmid_title[String(pmid)] || pmid_title[Number(pmid)] || "—"
+  }
+
+  pmids.forEach((pmid, index) => {
+    const title = safeTitle(pmid)
+    const meta = lookupMeta(pmid)
+    const rowCols = [
+      {
+        type: "Td",
+        namespace: "dash_html_components",
+        props: { children: `${index + 1}` }
+      },
+      {
+        type: "Td",
+        namespace: "dash_html_components",
+        props: {
+          children: {
+            type: "A",
+            namespace: "dash_html_components",
+            props: {
+              href: pubtator_href + pmid,
+              target: "_blank",
+              children: pmid,
+            }
+          }
+        }
+      },
+      {
+        type: "Td",
+        namespace: "dash_html_components",
+        props: {
+          children: meta.year ? String(meta.year) : "—",
+          style: { whiteSpace: "nowrap" }
+        }
+      },
+      {
+        type: "Td",
+        namespace: "dash_html_components",
+        props: { children: title }
+      }
+    ]
+    if (hasAnyCitations) {
+      rowCols.push({
+        type: "Td",
+        namespace: "dash_html_components",
+        props: {
+          children: meta.citations !== null && meta.citations !== undefined ? String(meta.citations) : "—",
+          style: { textAlign: "right", whiteSpace: "nowrap" }
+        }
+      })
+    }
+
+    table_entry.push({
+      type: "Tr",
+      namespace: "dash_html_components",
+      props: { children: rowCols }
+    })
+  })
+
+  return pmid_table
+}
+
+window.dash_clientside.clientside = {
+  info_scroll: function (trigger) {
+    const infoElements = document.querySelectorAll("[data-tooltip]")
+    const rootElement = document.querySelector(":root")
+
+    infoElements.forEach((infoElement) => {
+      infoElement.addEventListener("mouseover", () => {
+        const position = infoElement.getBoundingClientRect()
+        if (infoElement.classList.contains("info-right")) {
+          rootElement.style.setProperty("--tooltip-x", `${position.right}px`)
+        } else {
+          rootElement.style.setProperty("--tooltip-x", `${position.left}px`)
+        }
+        rootElement.style.setProperty("--tooltip-y", `${position.bottom}px`)
+      })
+    })
+
+    return null
+  },
+  show_edge_info: function (selected_edges, tap_edge, pmid_title, pmid_citations) {
+    selected_edges = selected_edges || [];
+    function check_if_selected(tap_edge) {
+      for (let i = 0; i < selected_edges.length; i++) {
+        if (selected_edges[i] && selected_edges[i].id === tap_edge.id) {
+          return true
+        }
+      }
+      return false
+    }
+
+    function get_z_index(display) {
+      return display === "none" ? -100 : 100
+    }
+
+    let elements = []
+    let display = "none"
+
+    const nodeContainer = document.getElementById("node-info-container")
+    if (nodeContainer) {
+      nodeContainer.style.display = "none"
+      nodeContainer.style.zIndex = -100
+    }
+
+    if (tap_edge !== undefined) {
+      if (!check_if_selected(tap_edge)) {
+        return [{ "display": display, "zIndex": get_z_index(display) }, elements]
+      }
+
+      const node_1 = tap_edge.source_name || "Unknown"
+      const node_2 = tap_edge.target_name || "Unknown"
+      const relation = tap_edge.relation_display || "interacts with"
+
+      // Semantic edges had no label here and showed "undefined 1: ...".
+      // A directed relation names its source and target.
+      let label1, label2
+      if (tap_edge.edge_type === "community") {
+        label1 = "Community 1"; label2 = "Community 2"
+      } else if (tap_edge.is_directional) {
+        label1 = "Source"; label2 = "Target"
+      } else {
+        label1 = "Node 1"; label2 = "Node 2"
+      }
+      elements.push({ props: { children: `${label1}: ${node_1}` }, type: "P", namespace: "dash_html_components" })
+      elements.push({ props: { children: `${label2}: ${node_2}` }, type: "P", namespace: "dash_html_components" })
+      elements.push({ props: { children: `Relation: ${relation}` }, type: "P", namespace: "dash_html_components" })
+
+      // Evidence strength (netmedex/edge_evidence.py): score + rank within this graph
+      if (typeof tap_edge.evidence_score === "number") {
+        const rank = typeof tap_edge.evidence_rank === "number" ? tap_edge.evidence_rank : null
+        const topPct = rank === null ? null : Math.max(1, Math.round((1 - rank) * 100))
+        const papers = tap_edge.evidence_support || 0
+        elements.push({
+          props: {
+            children: `Evidence strength: ${tap_edge.evidence_score.toFixed(2)}` +
+              (topPct === null ? "" : ` (top ${topPct}% of this graph)`) +
+              ` · ${papers} paper${papers === 1 ? "" : "s"} report the primary relation`,
+            style: { fontWeight: "bold" }
+          },
+          type: "P",
+          namespace: "dash_html_components"
+        })
+      }
+
+      // Display semantic relationship information if available
+      if (tap_edge.relations && Object.keys(tap_edge.relations).length > 0) {
+        elements.push({
+          props: {
+            children: "Semantic Relationships:",
+            style: { fontWeight: "bold", marginTop: "10px" }
+          },
+          type: "P",
+          namespace: "dash_html_components"
+        })
+
+        // Iterate through PMIDs and their relations
+        Object.entries(tap_edge.relations).forEach(([pmid, relation_types]) => {
+          const relationArray = Array.from(relation_types)
+          relationArray.forEach(relationType => {
+            // Get confidence and evidence for this relation
+            const confidence = tap_edge.confidences?.[pmid]?.[relationType] || "N/A"
+            const evidence = tap_edge.evidences?.[pmid]?.[relationType] || "No evidence available"
+
+            // Create a card for each relationship
+            elements.push({
+              type: "Div",
+              namespace: "dash_html_components",
+              props: {
+                style: {
+                  backgroundColor: "#f8f9fa",
+                  padding: "10px",
+                  marginTop: "8px",
+                  borderRadius: "4px",
+                  borderLeft: "3px solid #007bff"
+                },
+                children: [
+                  {
+                    props: {
+                      children: `Relation: ${relationType}`,
+                      style: { fontWeight: "bold", color: "#007bff" }
+                    },
+                    type: "P",
+                    namespace: "dash_html_components"
+                  },
+                  {
+                    props: {
+                      children: `Confidence: ${typeof confidence === 'number' ? confidence.toFixed(2) : confidence}`,
+                      style: { fontSize: "0.9em", marginTop: "4px" }
+                    },
+                    type: "P",
+                    namespace: "dash_html_components"
+                  },
+                  {
+                    props: {
+                      children: `Evidence: "${evidence}"`,
+                      style: {
+                        fontSize: "0.85em",
+                        fontStyle: "italic",
+                        marginTop: "4px",
+                        color: "#495057"
+                      }
+                    },
+                    type: "P",
+                    namespace: "dash_html_components"
+                  },
+                  {
+                    props: {
+                      children: [
+                        "PMID: ",
+                        {
+                          type: "A",
+                          namespace: "dash_html_components",
+                          props: {
+                            href: `https://pubmed.ncbi.nlm.nih.gov/${pmid}/`,
+                            target: "_blank",
+                            rel: "noopener noreferrer",
+                            children: `${pmid}`,
+                            style: {
+                              color: "#0d6efd",
+                              textDecoration: "underline",
+                              cursor: "pointer",
+                              fontWeight: "500"
+                            }
+                          }
+                        }
+                      ],
+                      style: { fontSize: "0.85em", marginTop: "4px", color: "#6c757d" }
+                    },
+                    type: "P",
+                    namespace: "dash_html_components"
+                  }
+                ]
+              }
+            })
+          })
+        })
+      }
+
+      const edge_table = create_pmid_table(tap_edge.pmids, pmid_title, pmid_citations)
+      display = "block"
+      elements.push(edge_table)
+    }
+
+
+    return [
+      {
+        display: display,
+        zIndex: get_z_index(display),
+      },
+      elements,
+    ]
+  },
+  show_node_info: function (selected_nodes, tap_node, pmid_title, pmid_citations) {
+    selected_nodes = selected_nodes || [];
+    function check_if_selected(tap_node) {
+      for (let i = 0; i < selected_nodes.length; i++) {
+        if (selected_nodes[i] && selected_nodes[i].id === tap_node.id) {
+          return true
+        }
+      }
+      return false
+    }
+
+    function get_z_index(display) {
+      return display === "none" ? -100 : 100
+    }
+
+    let elements = []
+    let display = "none"
+
+    const edgeContainer = document.getElementById("edge-info-container")
+    if (edgeContainer) {
+      edgeContainer.style.display = "none"
+      edgeContainer.style.zIndex = -100
+    }
+
+    if (tap_node !== undefined) {
+      if (!check_if_selected(tap_node)) {
+        return [{ "display": display, "zIndex": get_z_index(display) }, elements]
+      }
+
+      // Node Name Header
+      elements.push({
+        type: "P",
+        namespace: "dash_html_components",
+        props: {
+          children: tap_node.label.trim(),
+          style: { fontWeight: "bold", fontSize: "1.1em", borderBottom: "1px solid #ddd", paddingBottom: "5px", marginBottom: "8px" }
+        }
+      })
+
+      // Type Field
+      const node_type = tap_node.node_type || "Unknown"
+      elements.push({
+        type: "P",
+        namespace: "dash_html_components",
+        props: {
+          children: [
+            { type: "Span", namespace: "dash_html_components", props: { children: "Type: ", style: { fontWeight: "bold" } } },
+            node_type
+          ],
+          style: { marginBottom: "4px" }
+        }
+      })
+
+      // Degree Field
+      const degree = tap_node.degree !== undefined ? tap_node.degree : 0
+      elements.push({
+        type: "P",
+        namespace: "dash_html_components",
+        props: {
+          children: [
+            { type: "Span", namespace: "dash_html_components", props: { children: "Degree: ", style: { fontWeight: "bold" } } },
+            String(degree)
+          ],
+          style: { marginBottom: "4px" }
+        }
+      })
+
+      let identifier = tap_node.standardized_id
+      let href = null
+
+      const NCBI_TAXONOMY = "https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id="
+      const NCBI_GENE = "https://www.ncbi.nlm.nih.gov/gene/"
+      const NCBI_MESH = "https://meshb.nlm.nih.gov/record/ui?ui="
+
+      if (identifier !== "-" && identifier !== "") {
+        if (node_type === "Species") {
+          href = NCBI_TAXONOMY + identifier
+          identifier = "NCBI Taxonomy: " + identifier
+        } else if (node_type === "Gene") {
+          href = NCBI_GENE + identifier
+          identifier = "NCBI Gene: " + identifier
+        } else if (node_type === "Chemical" || node_type === "Disease") {
+          if (identifier.startsWith("MESH:")) {
+            href = NCBI_MESH + identifier.replace("MESH:", "")
+          }
+        }
+      }
+
+      if (href) {
+        elements.push({
+          type: "P",
+          namespace: "dash_html_components",
+          props: {
+            children: [
+              { type: "Span", namespace: "dash_html_components", props: { children: "ID: ", style: { fontWeight: "bold" } } },
+              {
+                type: "A",
+                namespace: "dash_html_components",
+                props: { href: href, target: "_blank", children: identifier }
+              }
+            ],
+            style: { marginBottom: "8px" }
+          }
+        })
+      } else if (identifier && identifier !== "-") {
+        elements.push({
+          type: "P",
+          namespace: "dash_html_components",
+          props: {
+            children: [
+              { type: "Span", namespace: "dash_html_components", props: { children: "ID: ", style: { fontWeight: "bold" } } },
+              identifier
+            ],
+            style: { marginBottom: "8px" }
+          }
+        })
+      }
+
+      const node_table = create_pmid_table(tap_node.pmids, pmid_title, pmid_citations)
+      display = "block"
+      elements.push(node_table)
+    }
+
+    return [
+      {
+        display: display,
+        zIndex: get_z_index(display),
+      },
+      elements,
+    ]
+  },
+  sync_llm_toggles: function (provider, openai_api_key, google_api_key, google_model, local_url, local_model, openrouter_api_key, openrouter_model, groq_api_key, groq_model) {
+    // Check if the user has entered an API key in the browser UI.
+    // NOTE: When the API key lives only in the server .env (not in the browser input),
+    // all key inputs will be empty strings — in that case we must NOT fall back to
+    // co-occurrence, because the Python-side callback (sync_ai_toggle_from_server)
+    // will have already set "semantic" based on the live llm_client state.
+    // Using window.dash_clientside.no_update preserves the server-side value.
+    if (provider === "openai") {
+      if (openai_api_key && openai_api_key.trim().startsWith("sk-")) {
+        return [true, "semantic"];
+      }
+    } else if (provider === "google") {
+      if (google_api_key && google_api_key.trim() !== "" && google_model && google_model.trim() !== "") {
+        return [true, "semantic"];
+      }
+    } else if (provider === "openrouter") {
+      if (openrouter_api_key && openrouter_api_key.trim() !== "" && openrouter_model && openrouter_model.trim() !== "") {
+        return [true, "semantic"];
+      }
+    } else if (provider === "groq") {
+      if (groq_api_key && groq_api_key.trim() !== "" && groq_model && groq_model.trim() !== "") {
+        return [true, "semantic"];
+      }
+    } else if (provider === "local") {
+      if (local_url && local_url.trim() !== "" && local_model && local_model.trim() !== "") {
+        return [true, "semantic"];
+      }
+    }
+    // No key in the browser — do NOT override the server-side toggle state.
+    // The Python callback sync_ai_toggle_from_server handles the case where
+    // the API key is configured via .env on the server side.
+    return window.dash_clientside.no_update;
+  },
+  apply_graph_visual_filters: function (
+    threshold,
+    searchQuery,
+    visibleNodeTypes,
+    elements,
+    twohopPaths,
+    visibleEdgeTypes,
+    edgeLabelToggle,
+    bridgeModeToggle,
+    isolateSubnetworkToggle,
+    timelineMode,
+    yearRange,
+    recencyColorToggle,
+    current_stylesheet,
+    expandHistory
+  ) {
+    // Backward-compatibility support for variable call signatures
+    if (arguments.length === 6) {
+      current_stylesheet = arguments[5];
+      visibleEdgeTypes = ["semantic", "node", "community"];
+      edgeLabelToggle = ["show_edge_labels"];
+      bridgeModeToggle = true;
+      isolateSubnetworkToggle = false;
+      timelineMode = "all";
+      yearRange = null;
+      recencyColorToggle = false;
+    } else if (arguments.length === 7) {
+      current_stylesheet = arguments[6];
+      edgeLabelToggle = ["show_edge_labels"];
+      bridgeModeToggle = true;
+      isolateSubnetworkToggle = false;
+      timelineMode = "all";
+      yearRange = null;
+      recencyColorToggle = false;
+    } else if (arguments.length === 8) {
+      current_stylesheet = arguments[7];
+      bridgeModeToggle = true;
+      isolateSubnetworkToggle = false;
+      timelineMode = "all";
+      yearRange = null;
+      recencyColorToggle = false;
+    } else if (arguments.length === 9) {
+      current_stylesheet = arguments[8];
+      isolateSubnetworkToggle = false;
+      timelineMode = "all";
+      yearRange = null;
+      recencyColorToggle = false;
+    } else if (arguments.length === 11) {
+      current_stylesheet = arguments[9];
+      expandHistory = arguments[10];
+      timelineMode = "all";
+      yearRange = null;
+      recencyColorToggle = false;
+    } else if (arguments.length === 13) {
+      recencyColorToggle = arguments[10];
+      current_stylesheet = arguments[11];
+      expandHistory = arguments[12];
+      yearRange = null;
+    }
+    const enableTriadBridges = bridgeModeToggle !== false;
+    const isolateSubnetwork = Boolean(isolateSubnetworkToggle);
+    const activeTimelineMode = String(timelineMode || "all");
+    const colorByRecency = Boolean(recencyColorToggle);
+    const activeRootIds = [];
+
+    const CHUNK_SIZE = 200;
+    const isDynamic = (rule) => {
+      if (!rule) return false;
+      if (rule._netmedex_dynamic === true) return true;
+      const selector = rule.selector || "";
+      const style = rule.style || {};
+      // Signature of our dynamic rules (search highlight, confidence filter, etc.)
+      if (selector.includes('[id="')) return true;
+      // Edge label toggling rules
+      if (selector === "edge" && (style.label === "" || style.content === "" || style["text-background-opacity"] === 0)) return true;
+      if (selector === "edge" && style.label === "data(relation_display)" && !style.width) return true;
+      // Reset rules
+      if (selector === "node" && style.opacity === 1 && style["text-opacity"] === 1) return true;
+      if (selector === "edge" && style.opacity === 1 && !style.width) return true;
+      if (selector === "edge" && style["curve-style"] === "bezier" && style["line-opacity"] === 0.9) return true;
+      if (selector === ":parent" && style["z-compound-depth"] === "bottom") return true;
+      if (selector === ":parent" && style["background-opacity"] === 0 && style["border-width"] === 0) return true;
+      // Include 2-hop path dim opacities (0.015/0.06 for edges, 0.06/0.15 for nodes) and
+      // dynamic events rules so they are ALWAYS stripped before the next re-render —
+      // otherwise they survive as "base rules" and leave edges unclickable after Clear.
+      if (style.opacity === 0.015 || style.opacity === 0.06 || style.opacity === 0.1 ||
+        style.opacity === 0.15 || style.opacity === 0.2 || style.opacity === 0.95 ||
+        style.opacity === 0.05 || style.events === "no" || style.events === "yes") return true;
+      if (style["border-color"] === "#ff6b00") return true;
+      // 2-hop path endpoint/bridge node borders
+      if (style["border-color"] === "#ffd700" || style["border-color"] === "#2271b3") return true;
+      // 2-hop path edge highlight
+      if (style["line-color"] === "#ff7700") return true;
+      return false;
+    };
+
+    const stripDynamicRules = (rules) => (Array.isArray(rules) ? rules : []).filter(
+      (rule) => !isDynamic(rule)
+    );
+
+    let base_rules = [];
+    if (Array.isArray(current_stylesheet) && current_stylesheet.length > 0) {
+      base_rules = stripDynamicRules(current_stylesheet);
+      window.__netmedex_base_stylesheet = base_rules;
+    } else if (Array.isArray(window.__netmedex_base_stylesheet)) {
+      base_rules = [...window.__netmedex_base_stylesheet];
+    } else {
+      return window.dash_clientside.no_update;
+    }
+
+    const new_stylesheet = [...base_rules];
+    const graphElements = Array.isArray(elements) ? elements : [];
+    const nodeElements = [];
+    const edgeElements = [];
+    for (const el of graphElements) {
+      if (!el || !el.data) continue;
+      if (el.data.source && el.data.target) edgeElements.push(el);
+      else nodeElements.push(el);
+    }
+    const hasCommunityNodes = nodeElements.some(
+      (node) => Boolean(node && node.data && node.data.is_community)
+    );
+    const wasCommunityMode = Boolean(window.__netmedex_prev_has_community);
+    const justExitedCommunityMode = wasCommunityMode && !hasCommunityNodes;
+    window.__netmedex_prev_has_community = hasCommunityNodes;
+
+    const addRule = (selector, style) => {
+      if (!selector) return;
+      new_stylesheet.push({ selector, style, _netmedex_dynamic: true });
+    };
+    const addChunkedIdRules = (ids, elementType, style) => {
+      if (!ids || ids.length === 0) return;
+      for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+        const chunk = ids.slice(i, i + CHUNK_SIZE);
+        const selector = chunk.map((id) => `${elementType}[id="${id}"]`).join(", ");
+        addRule(selector, style);
+      }
+    };
+
+    // Always reset display & opacity before applying interactive highlights.
+    addRule("node", { display: "element", opacity: 1, "text-opacity": 1 });
+    addRule("edge", { display: "element", opacity: 1 });
+    let searchSubnetworkNodes = null;
+    let searchSubnetworkEdges = null;
+    let focusedPathNodes = null;
+    let focusedPathEdges = null;
+
+    // Edge label display toggle state
+    const showEdgeLabels = Array.isArray(edgeLabelToggle)
+      ? edgeLabelToggle.includes("show_edge_labels")
+      : (edgeLabelToggle === true || edgeLabelToggle === "show_edge_labels");
+
+    // Visible Edge Types & Relationship Types state
+    const isEdgeFilterProvided = Array.isArray(visibleEdgeTypes);
+    const normalizedEdgeTypeFilter = new Set(
+      (visibleEdgeTypes || []).map((t) => String(t).toLowerCase().trim().replace(/[\s-]+/g, "_"))
+    );
+
+    const hideEdgeIds = new Set();
+    const hideNodeIds = new Set();
+    // Edges the user filtered out by relation type (e.g. Causal Only). Search
+    // anchors and path spotlights rescue other hidden edges, never these.
+    const relationHiddenEdgeIds = new Set();
+
+    if (hasCommunityNodes) {
+      addRule("edge", {
+        "curve-style": "bezier",
+        "line-opacity": 0.9
+      });
+      addRule(":parent", {
+        "z-compound-depth": "bottom"
+      });
+    }
+
+    // 1) Evidence-strength filter: the slider value is the fraction of the
+    //    weakest semantic edges to hide. evidence_rank (0 = weakest, computed
+    //    server-side over the full graph by netmedex/edge_evidence.py) combines
+    //    paper support, LLM confidence, cross-paper agreement and relation
+    //    specificity. Older elements without a rank fall back to confidence.
+    //    The share is taken of the semantic edges on screen: ranks over the
+    //    whole network made "hide 25%" hide 22% of a question-focus view.
+    const numericThreshold = Number(threshold) || 0;
+    if (numericThreshold > 0 && !justExitedCommunityMode) {
+      for (const id of netmedexWeakestEdges(edgeElements, numericThreshold)) {
+        hideEdgeIds.add(id);
+      }
+    }
+
+    // 2a) Node type filter
+    const normalizedTypeFilter = new Set((visibleNodeTypes || []).map((t) => String(t).toLowerCase()));
+    const ALL_KNOWN_NODE_TYPES = new Set([
+      "gene", "disease", "chemical", "species", "cellline",
+      "dnamutation", "proteinmutation", "snp", "community",
+      "phenotype", "pathway", "cellularcomponent", "biologicalprocess"
+    ]);
+    const isShowAllNodeTypes = normalizedTypeFilter.size >= ALL_KNOWN_NODE_TYPES.size;
+
+    // If "community" checkbox is unchecked, hide community bounding boxes
+    if (!normalizedTypeFilter.has("community")) {
+      addRule(":parent", {
+        "background-opacity": 0,
+        "border-width": 0,
+        "border-opacity": 0,
+        "label": "",
+        "content": "",
+        "text-opacity": 0,
+        "padding": 0
+      });
+    }
+
+    if (!isShowAllNodeTypes) {
+      for (const node of nodeElements) {
+        const data = node.data || {};
+        const nodeId = data.id;
+        if (!nodeId) continue;
+        // Skip compound parent nodes from direct display:none here so children aren't hidden by accident
+        if (data.is_community) continue;
+        const nodeType = String(data.node_type || data.type || "").toLowerCase();
+        if (!normalizedTypeFilter.has(nodeType)) {
+          hideNodeIds.add(nodeId);
+        }
+      }
+      for (const edge of edgeElements) {
+        const data = edge.data || {};
+        if (!data.id) continue;
+        if (hideNodeIds.has(data.source) || hideNodeIds.has(data.target)) {
+          hideEdgeIds.add(data.id);
+        }
+      }
+    }
+
+    // If all children in a community parent node are hidden, hide the parent compound box too
+    if (hasCommunityNodes) {
+      const parentToChildren = new Map();
+      for (const node of nodeElements) {
+        const data = node.data || {};
+        if (data.parent && !data.is_community) {
+          if (!parentToChildren.has(data.parent)) parentToChildren.set(data.parent, []);
+          parentToChildren.get(data.parent).push(data.id);
+        }
+      }
+      for (const [parentId, childIds] of parentToChildren.entries()) {
+        const allChildrenHidden = childIds.every(cid => hideNodeIds.has(cid));
+        if (allChildrenHidden) {
+          hideNodeIds.add(parentId);
+        }
+      }
+    }
+
+    // 2b) Edge type & relation filter
+    if (isEdgeFilterProvided) {
+      for (const edge of edgeElements) {
+        const data = edge.data || {};
+        if (!data.id) continue;
+        let rel = String(data.primary_relation || data.relation_display || "").toLowerCase().trim().replace(/[\s-]+/g, "_");
+        let et = String(data.edge_type || data.type || "").toLowerCase().trim();
+        if (!rel || rel === "unknown" || rel === "n/a") {
+          rel = et === "community" ? "community" : "co_mention";
+        }
+        const isRelationMatch = normalizedEdgeTypeFilter.has(rel);
+        const isLegacyMatch =
+          (et === "semantic" && normalizedEdgeTypeFilter.has("semantic")) ||
+          ((et === "node" || et === "cooccurrence") && (normalizedEdgeTypeFilter.has("node") || normalizedEdgeTypeFilter.has("cooccurrence") || normalizedEdgeTypeFilter.has("co_mention"))) ||
+          (et === "community" && normalizedEdgeTypeFilter.has("community"));
+        if (!isRelationMatch && !isLegacyMatch) {
+          hideEdgeIds.add(data.id);
+          relationHiddenEdgeIds.add(data.id);
+        }
+      }
+    }
+
+    // 2c) Timeline & Citation Focus filter (Emerging <= 3 yrs / High-Impact >= 20 cites)
+    //     + Publication Year RangeSlider filter
+    let graphMinYear = Infinity;
+    let graphMaxYear = -Infinity;
+    for (const edge of edgeElements) {
+      const d = edge.data || {};
+      const yMin = Number(d.min_year || d.max_year || 0);
+      const yMax = Number(d.max_year || d.min_year || 0);
+      if (yMin > 0 && yMin < graphMinYear) graphMinYear = yMin;
+      if (yMax > 0 && yMax > graphMaxYear) graphMaxYear = yMax;
+    }
+    const hasGraphYears = Number.isFinite(graphMinYear) && Number.isFinite(graphMaxYear);
+    const yrRangeActive =
+      hasGraphYears &&
+      Array.isArray(yearRange) &&
+      yearRange.length === 2 &&
+      (Number(yearRange[0]) > graphMinYear || Number(yearRange[1]) < graphMaxYear);
+
+    const yearStatusEl = document.getElementById("graph-year-range-status");
+    if (yearStatusEl) {
+      if (!hasGraphYears) {
+        yearStatusEl.textContent = "No publication years in this graph (re-run search to fetch years).";
+      } else if (yrRangeActive) {
+        yearStatusEl.textContent = `Showing edges from ${yearRange[0]} – ${yearRange[1]} (full span: ${graphMinYear} – ${graphMaxYear})`;
+      } else {
+        yearStatusEl.textContent = `All years (${graphMinYear} – ${graphMaxYear})`;
+      }
+    }
+
+    let yearHiddenCount = 0;
+    if (yrRangeActive) {
+      const selMin = Number(yearRange[0]);
+      const selMax = Number(yearRange[1]);
+      for (const edge of edgeElements) {
+        const data = edge.data || {};
+        if (!data.id || hideEdgeIds.has(data.id)) continue;
+        const yMin = Number(data.min_year || data.max_year || 0);
+        const yMax = Number(data.max_year || data.min_year || 0);
+        // Hide if edge has no year or its [yMin, yMax] does not overlap [selMin, selMax]
+        if (!yMax || yMax < selMin || yMin > selMax) {
+          hideEdgeIds.add(data.id);
+          relationHiddenEdgeIds.add(data.id);
+          yearHiddenCount += 1;
+        }
+      }
+    }
+
+    if (activeTimelineMode === "emerging" || activeTimelineMode === "high_impact") {
+      const curYear = new Date().getFullYear();
+      const recentCutoff = (hasGraphYears ? graphMaxYear : curYear) - 2;
+      for (const edge of edgeElements) {
+        const data = edge.data || {};
+        if (!data.id || hideEdgeIds.has(data.id)) continue;
+        if (activeTimelineMode === "emerging") {
+          const yr = Number(data.max_year || 0);
+          if (!yr || yr < recentCutoff) {
+            hideEdgeIds.add(data.id);
+            relationHiddenEdgeIds.add(data.id);
+            yearHiddenCount += 1;
+          }
+        } else if (activeTimelineMode === "high_impact") {
+          const cites = Number(data.total_citations || 0);
+          if (cites < 20) {
+            hideEdgeIds.add(data.id);
+            relationHiddenEdgeIds.add(data.id);
+            yearHiddenCount += 1;
+          }
+        }
+      }
+    }
+
+    if (yearStatusEl && hasGraphYears && (yrRangeActive || activeTimelineMode !== "all")) {
+      const visibleNow = edgeElements.filter((e) => e.data && e.data.id && !hideEdgeIds.has(e.data.id)).length;
+      const rangeStr = yrRangeActive ? `${yearRange[0]}–${yearRange[1]}` : `${graphMinYear}–${graphMaxYear}`;
+      yearStatusEl.textContent = `Showing ${visibleNow}/${edgeElements.length} edges (${rangeStr} · ${yearHiddenCount} filtered out)`;
+    }
+
+    // 3a) Orphan-node hiding: hide any node that has zero visible connecting edges
+    //     (whether disconnected originally or orphaned by relation / type / strength filters),
+    //     as long as at least one visible edge remains in the graph.
+    if (edgeElements.length > 0 && !justExitedCommunityMode) {
+      const nodeVisibleEdgeCount = new Map();
+      for (const node of nodeElements) {
+        const d = node.data || {};
+        const id = d.id;
+        if (id && !d.is_community && !hideNodeIds.has(id)) {
+          nodeVisibleEdgeCount.set(id, 0);
+        }
+      }
+      let totalVisibleEdges = 0;
+      for (const edge of edgeElements) {
+        const data = edge.data || {};
+        const src = data.source;
+        const tgt = data.target;
+        if (!src || !tgt || !data.id) continue;
+        if (!hideEdgeIds.has(data.id) && !hideNodeIds.has(src) && !hideNodeIds.has(tgt)) {
+          totalVisibleEdges += 1;
+          if (nodeVisibleEdgeCount.has(src)) nodeVisibleEdgeCount.set(src, nodeVisibleEdgeCount.get(src) + 1);
+          if (nodeVisibleEdgeCount.has(tgt)) nodeVisibleEdgeCount.set(tgt, nodeVisibleEdgeCount.get(tgt) + 1);
+        }
+      }
+      if (totalVisibleEdges > 0) {
+        for (const [nodeId, visibleCount] of nodeVisibleEdgeCount) {
+          if (visibleCount === 0) {
+            hideNodeIds.add(nodeId);
+          }
+        }
+      }
+    }
+
+    // 3b) Edge label display toggle: hide label and background when disabled
+    if (!showEdgeLabels) {
+      addRule("edge", {
+        "label": "",
+        "content": "",
+        "text-background-opacity": 0,
+      });
+    }
+
+    // 3) Search highlight
+    const normalizeText = (txt) => String(txt || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const SYNONYM_MAP = {
+      metformin: ["glucophage", "dimethylbiguanide"],
+      t2dm: ["type2diabetes", "type2diabetesmellitus", "diabetesmellitustype2"],
+      diabetes: ["diabetesmellitus", "dm"],
+      covid19: ["sarscov2", "coronavirusdisease2019", "covid"],
+      egfr: ["erb1", "epidermalgrowthfactorreceptor"],
+      tp53: ["p53", "tumorproteinp53"],
+    };
+    const buildQueryCandidates = (query) => {
+      const q = normalizeText(query);
+      if (!q) return [];
+      const out = new Set([q]);
+      const aliases = SYNONYM_MAP[q] || [];
+      for (const alias of aliases) out.add(normalizeText(alias));
+      for (const [base, list] of Object.entries(SYNONYM_MAP)) {
+        if (list.map(normalizeText).includes(q)) out.add(base);
+      }
+      return Array.from(out).filter(Boolean);
+    };
+
+    // Segment-aware label matching: split at non-alnum boundaries to avoid false positives
+    // e.g. "COVID-19" segments to ["covid","19"] so "id1" no longer matches it.
+    // For long candidates (≥5 chars) also allow full-strip substring as fallback
+    // to keep compound IDs like "SARS-CoV-2" matchable via "sarscov2".
+    const matchLabelCandidate = (text, candidate) => {
+      const segs = String(text || "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+      if (segs.some((s) => s === candidate || s.startsWith(candidate))) return true;
+      if (candidate.length >= 5) {
+        const stripped = segs.join("");
+        if (stripped.includes(candidate)) return true;
+      }
+      return false;
+    };
+
+    const arrowMatch = String(searchQuery || "").match(/^(.+?)\s*(?:->|→)\s*(.+)$/);
+    const isDirectedSearch = Boolean(arrowMatch);
+    const rawTerms = isDirectedSearch
+      ? [arrowMatch[1].trim(), arrowMatch[2].trim()].filter(Boolean)
+      : String(searchQuery || "").split(",").map((t) => t.trim()).filter(Boolean);
+    const TYPE_EXPAND_TOP_N = 20;
+
+    // Separate @Type tokens (e.g. @Gene, @Gene:gut) from regular keyword terms
+    const typeTerms = [];
+    const regularTerms = [];
+    for (const term of rawTerms) {
+      if (term.startsWith("@")) {
+        const atPart = term.slice(1);
+        const colonIdx = atPart.indexOf(":");
+        typeTerms.push(colonIdx !== -1
+          ? { nodeType: atPart.slice(0, colonIdx).toLowerCase(), nameFilter: normalizeText(atPart.slice(colonIdx + 1)) }
+          : { nodeType: atPart.toLowerCase(), nameFilter: null }
+        );
+      } else {
+        regularTerms.push(term);
+      }
+    }
+
+    const anchorNodeIds = new Set();
+    const directedSourceIds = new Set();
+    const directedTargetIds = new Set();
+
+    // Anchor nodes from regular keyword terms (unchanged logic)
+    for (let tIdx = 0; tIdx < regularTerms.length; tIdx++) {
+      const term = regularTerms[tIdx];
+      const candidates = buildQueryCandidates(term);
+      if (candidates.length === 0) continue;
+      for (const node of nodeElements) {
+        const data = node.data || {};
+        const nodeId = data.id;
+        if (!nodeId) continue;
+        const aliasesStr = Array.isArray(data.aliases) ? data.aliases.join(" ") : (data.aliases || "");
+        if (candidates.some((q) => matchLabelCandidate(data.label || "", q) || matchLabelCandidate(data.standardized_id || "", q) || matchLabelCandidate(aliasesStr, q))) {
+          anchorNodeIds.add(nodeId);
+          if (isDirectedSearch) {
+            if (tIdx === 0) directedSourceIds.add(nodeId);
+            else if (tIdx === 1) directedTargetIds.add(nodeId);
+          }
+        }
+      }
+    }
+
+    // A cleared search zooms again the next time the same term is searched.
+    if (regularTerms.length === 0) window._netmedexSearchZoomKey = null;
+
+    // Expansion mode: keyword terms exist OR any @Type has a name filter
+    const isExpansionMode = regularTerms.length > 0 || typeTerms.some((t) => t.nameFilter !== null);
+    // Pure-highlight set: only populated when @Type used alone (no keywords, no name filter)
+    const typeHighlightIds = new Set();
+
+    for (const { nodeType, nameFilter } of typeTerms) {
+      const typeCandidates = [];
+      for (const node of nodeElements) {
+        const data = node.data || {};
+        const nodeId = data.id;
+        if (!nodeId) continue;
+        if (String(data.node_type || "").toLowerCase() !== nodeType) continue;
+        if (nameFilter) {
+          const label = normalizeText(data.label || "");
+          const stdId = normalizeText(data.standardized_id || "");
+          if (!label.includes(nameFilter) && !stdId.includes(nameFilter)) continue;
+        }
+        typeCandidates.push({ nodeId, pmidCount: Array.isArray(data.pmids) ? data.pmids.length : 0 });
+      }
+      if (typeCandidates.length === 0) continue;
+      typeCandidates.sort((a, b) => b.pmidCount - a.pmidCount);
+
+      if (isExpansionMode) {
+        // Anchor mode: name-filtered → all matches; bare @Type → Top-N by PMID count
+        const limit = nameFilter !== null ? typeCandidates.length : TYPE_EXPAND_TOP_N;
+        for (const { nodeId } of typeCandidates.slice(0, limit)) {
+          anchorNodeIds.add(nodeId);
+        }
+      } else {
+        // Pure highlight mode: no dimming, purple border only
+        for (const { nodeId } of typeCandidates) {
+          typeHighlightIds.add(nodeId);
+        }
+      }
+    }
+
+    // Auto-reveal: if any node matched the search query, unhide it and its incident edges even if filtered
+    for (const nodeId of anchorNodeIds) {
+      hideNodeIds.delete(nodeId);
+    }
+    for (const nodeId of typeHighlightIds) {
+      hideNodeIds.delete(nodeId);
+    }
+    for (const node of nodeElements) {
+      const data = node.data || {};
+      if (data.parent && (anchorNodeIds.has(data.id) || typeHighlightIds.has(data.id))) {
+        hideNodeIds.delete(data.parent);
+      }
+    }
+    for (const edge of edgeElements) {
+      const data = edge.data || {};
+      if (!data.id) continue;
+      if (anchorNodeIds.has(data.source) || anchorNodeIds.has(data.target) || typeHighlightIds.has(data.source) || typeHighlightIds.has(data.target)) {
+        if (!hideNodeIds.has(data.source) && !hideNodeIds.has(data.target) && !relationHiddenEdgeIds.has(data.id)) {
+          hideEdgeIds.delete(data.id);
+        }
+      }
+    }
+
+    addChunkedIdRules(Array.from(hideNodeIds), "node", { display: "none" });
+    addChunkedIdRules(Array.from(hideEdgeIds), "edge", { display: "none" });
+
+    if (anchorNodeIds.size > 0) {
+      // Always compute neighbours (used as fallback when no path found)
+      const neighborNodeIds = new Set(anchorNodeIds);
+      const focusEdgeIds = new Set();
+      for (const edge of edgeElements) {
+        const data = edge.data || {};
+        const edgeId = data.id;
+        if (!edgeId || hideEdgeIds.has(edgeId)) continue;
+        if (anchorNodeIds.has(data.source) || anchorNodeIds.has(data.target)) {
+          focusEdgeIds.add(edgeId);
+          if (!hideNodeIds.has(data.source)) neighborNodeIds.add(data.source);
+          if (!hideNodeIds.has(data.target)) neighborNodeIds.add(data.target);
+        }
+      }
+
+      // When 2+ anchors exist, attempt BFS shortest paths between every pair
+      let pathMode = false;
+      const allPathNodes = new Set(anchorNodeIds);
+      const allPathEdges = new Set();
+
+      if (anchorNodeIds.size >= 2) {
+        // Build weighted adjacency list; cost = 1 / weight so high-NPMI edges are preferred
+        const adj = new Map();
+        const nodeTypeById = new Map();
+        for (const node of nodeElements) {
+          const d = node.data || {};
+          const id = d.id;
+          if (id && !hideNodeIds.has(id)) {
+            adj.set(id, []);
+            nodeTypeById.set(id, String(d.node_type || "").toLowerCase());
+          }
+        }
+        for (const edge of edgeElements) {
+          const d = edge.data || {};
+          if (!d.id || hideEdgeIds.has(d.id)) continue;
+          if (adj.has(d.source) && adj.has(d.target)) {
+            const cost = 1 / Math.max(Number(d.weight) || 1, 0.1);
+            const isDir = Boolean(d.is_directional || (d.target_arrow_shape && d.target_arrow_shape !== "none"));
+            adj.get(d.source).push({ id: d.target, edgeId: d.id, cost });
+            if (!isDirectedSearch || !isDir) {
+              adj.get(d.target).push({ id: d.source, edgeId: d.id, cost: isDirectedSearch ? cost + 0.2 : cost });
+            }
+          }
+        }
+
+        const labelById = new Map();
+        for (const node of nodeElements) {
+          const d = node.data || {};
+          if (d.id) labelById.set(d.id, d.label || d.name || d.id);
+        }
+        const discoveredTriadPaths = [];
+
+        // Dijkstra between every pair of anchor nodes (with optional direct-edge masking)
+        const dijkstra = (src, tgt, ignoreDirectEdge = false) => {
+          const dist = new Map([[src, 0]]);
+          const prev = new Map([[src, null]]);
+          const pq = [[0, src]]; // [dist, nodeId]
+          while (pq.length > 0) {
+            // Extract minimum-distance entry
+            let minIdx = 0;
+            for (let k = 1; k < pq.length; k++) {
+              if (pq[k][0] < pq[minIdx][0]) minIdx = k;
+            }
+            const [d, u] = pq.splice(minIdx, 1)[0];
+            if (u === tgt) break;
+            if (d > (dist.get(u) ?? Infinity)) continue;
+            for (const { id: v, edgeId, cost } of (adj.get(u) || [])) {
+              if (ignoreDirectEdge && ((u === src && v === tgt) || (u === tgt && v === src))) {
+                continue;
+              }
+              if (v !== src && v !== tgt && nodeTypeById.get(v) === "species") {
+                continue;
+              }
+              const nd = d + cost;
+              if (nd < (dist.get(v) ?? Infinity)) {
+                dist.set(v, nd);
+                prev.set(v, { prev: u, edgeId });
+                pq.push([nd, v]);
+              }
+            }
+          }
+          if (!dist.has(tgt)) return false;
+          const pathNodes = [];
+          const pathEdges = [];
+          let cur = tgt;
+          while (prev.has(cur) && prev.get(cur) !== null) {
+            allPathNodes.add(cur);
+            pathNodes.push(cur);
+            const { prev: p, edgeId } = prev.get(cur);
+            if (edgeId) {
+              allPathEdges.add(edgeId);
+              pathEdges.push(edgeId);
+            }
+            cur = p;
+          }
+          pathNodes.push(src);
+          pathNodes.reverse();
+          pathEdges.reverse();
+          if (pathNodes.length >= 3) {
+            discoveredTriadPaths.push({
+              path: pathNodes,
+              names: pathNodes.map((nid) => labelById.get(nid) || nid),
+              edge_ids: pathEdges,
+              hop_count: pathNodes.length - 1,
+            });
+          }
+          return true;
+        };
+
+        // Triad Bridge Finder: even when src and tgt are directly connected (1-hop),
+        // also surface top common 2-hop intermediate bridges (src -- B -- tgt), or
+        // a direct-edge-masked indirect path if no 2-hop common neighbor exists.
+        const MAX_PAIR_BRIDGES = 3;
+        const addTriadBridges = (src, tgt) => {
+          const srcNeighbors = new Map();
+          let hasDirect = false;
+          for (const entry of (adj.get(src) || [])) {
+            if (entry.id === tgt) hasDirect = true;
+            else srcNeighbors.set(entry.id, entry);
+          }
+          const candidates = [];
+          for (const [b, srcEntry] of srcNeighbors.entries()) {
+            if (b === src || b === tgt) continue;
+            if (nodeTypeById.get(b) === "species") continue;
+            const tgtEntry = (adj.get(b) || []).find((e) => e.id === tgt);
+            if (!tgtEntry) continue;
+            const deg = (adj.get(b) || []).length;
+            const hubPenalty = 0.15 * Math.log1p(deg);
+            const score = srcEntry.cost + tgtEntry.cost + hubPenalty;
+            candidates.push({ b, edge1: srcEntry.edgeId, edge2: tgtEntry.edgeId, score });
+          }
+          if (candidates.length > 0) {
+            candidates.sort((a, c) => a.score - c.score);
+            for (const cand of candidates.slice(0, MAX_PAIR_BRIDGES)) {
+              allPathNodes.add(cand.b);
+              if (cand.edge1) allPathEdges.add(cand.edge1);
+              if (cand.edge2) allPathEdges.add(cand.edge2);
+              const triadNodes = [src, cand.b, tgt];
+              discoveredTriadPaths.push({
+                path: triadNodes,
+                names: triadNodes.map((nid) => labelById.get(nid) || nid),
+                edge_ids: [cand.edge1, cand.edge2].filter(Boolean),
+                hop_count: 2,
+              });
+            }
+            return true;
+          }
+          if (hasDirect) {
+            return dijkstra(src, tgt, true);
+          }
+          return false;
+        };
+
+        const anchorList = Array.from(anchorNodeIds);
+        if (isDirectedSearch && directedSourceIds.size > 0 && directedTargetIds.size > 0) {
+          for (const src of directedSourceIds) {
+            for (const tgt of directedTargetIds) {
+              if (src === tgt) continue;
+              const foundShortest = dijkstra(src, tgt, false);
+              const foundBridges = enableTriadBridges ? addTriadBridges(src, tgt) : false;
+              if (foundShortest || foundBridges) pathMode = true;
+            }
+          }
+        } else {
+          for (let i = 0; i < anchorList.length; i++) {
+            for (let j = i + 1; j < anchorList.length; j++) {
+              const foundShortest = dijkstra(anchorList[i], anchorList[j], false);
+              const foundBridges = enableTriadBridges ? addTriadBridges(anchorList[i], anchorList[j]) : false;
+              if (foundShortest || foundBridges) pathMode = true;
+            }
+          }
+        }
+
+        // Render interactive clickable A → B → C path pills in #search-bridge-status
+        const bridgeStatusEl = document.getElementById("search-bridge-status");
+        if (bridgeStatusEl) {
+          bridgeStatusEl.replaceChildren();
+          if (discoveredTriadPaths.length > 0) {
+            const seenLabels = new Set();
+            const uniqueTriadPaths = [];
+            for (const p of discoveredTriadPaths) {
+              const key = p.names.join(" -> ");
+              if (!seenLabels.has(key)) {
+                seenLabels.add(key);
+                uniqueTriadPaths.push(p);
+              }
+            }
+            const headerSpan = document.createElement("div");
+            headerSpan.className = "mb-1 fw-bold";
+            headerSpan.textContent = isDirectedSearch
+              ? `🎯 Directed Paths A → B (${uniqueTriadPaths.length}) — click to spotlight on canvas:`
+              : `🔗 Triad Paths (${uniqueTriadPaths.length}) — click to spotlight on canvas:`;
+            bridgeStatusEl.appendChild(headerSpan);
+
+            const pillWrap = document.createElement("div");
+            pillWrap.className = "d-flex flex-wrap gap-1";
+
+            if (uniqueTriadPaths.length > 1) {
+              const allBtn = document.createElement("button");
+              allBtn.type = "button";
+              allBtn.className = "btn btn-sm btn-outline-primary path-focus-btn py-0 px-2";
+              allBtn.style.fontSize = "0.72rem";
+              allBtn.style.borderRadius = "999px";
+              allBtn.dataset.pathJson = JSON.stringify(uniqueTriadPaths);
+              allBtn.textContent = `All (${uniqueTriadPaths.length}) Paths`;
+              pillWrap.appendChild(allBtn);
+            }
+
+            for (const p of uniqueTriadPaths) {
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "btn btn-sm btn-outline-warning text-dark path-focus-btn py-0 px-2";
+              btn.style.fontSize = "0.72rem";
+              btn.style.borderRadius = "999px";
+              btn.dataset.pathJson = JSON.stringify(p);
+              btn.textContent = netmedexChainLabel(netmedexChatGraph(), p.path || [], p.names);
+              pillWrap.appendChild(btn);
+            }
+            const activeJson = window._netmedexActivePathJson;
+            pillWrap.querySelectorAll(".path-focus-btn").forEach((btn) => {
+              const on = Boolean(activeJson) && btn.dataset.pathJson === activeJson;
+              btn.classList.toggle("active", on);
+              btn.setAttribute("aria-pressed", on ? "true" : "false");
+            });
+            bridgeStatusEl.appendChild(pillWrap);
+          } else if (pathMode && anchorNodeIds.size >= 2) {
+            bridgeStatusEl.textContent = "ℹ️ Direct link only in current view (click edge → 'Find Bridges' to search full graph).";
+          }
+        }
+      }
+
+      addRule("node", { opacity: 0.15, "text-opacity": 0.12 });
+      addRule("edge", { opacity: 0.06 });
+
+      if (pathMode) {
+        searchSubnetworkNodes = new Set(allPathNodes);
+        searchSubnetworkEdges = new Set(allPathEdges);
+        const firstAnchor = Array.from(anchorNodeIds)[0];
+        if (firstAnchor && !activeRootIds.includes(firstAnchor)) activeRootIds.push(firstAnchor);
+        // Path mode: show only nodes/edges on shortest & triad bridge paths
+        addChunkedIdRules(Array.from(allPathNodes), "node", {
+          opacity: 1,
+          "text-opacity": 1,
+          "font-weight": "bold",
+          "z-index": 9990,
+        });
+        // Anchor nodes: glowing cyan/orange border
+        addChunkedIdRules(Array.from(anchorNodeIds), "node", {
+          "border-width": 6,
+          "border-color": "#06b6d4",
+          "border-opacity": 1,
+          "overlay-color": "#06b6d4",
+          "overlay-opacity": 0.35,
+          "overlay-padding": 8,
+        });
+        // Intermediate bridge nodes: glowing amber border + halo so A→B→C stands out immediately
+        const intermediates = Array.from(allPathNodes).filter((n) => !anchorNodeIds.has(n));
+        if (intermediates.length > 0) {
+          addChunkedIdRules(intermediates, "node", {
+            "border-width": 6,
+            "border-color": "#f59e0b",
+            "border-opacity": 1,
+            "overlay-color": "#f59e0b",
+            "overlay-opacity": 0.4,
+            "overlay-padding": 10,
+          });
+        }
+        // Path edges: high-contrast rose/orange, thicker
+        addChunkedIdRules(Array.from(allPathEdges), "edge", {
+          opacity: 1,
+          "line-color": "#e11d48",
+          "target-arrow-color": "#e11d48",
+          "source-arrow-color": "#e11d48",
+          width: 5,
+          "z-index": 9989,
+        });
+      } else {
+        searchSubnetworkNodes = new Set(neighborNodeIds);
+        searchSubnetworkEdges = new Set(focusEdgeIds);
+        for (const aid of anchorNodeIds) {
+          if (!activeRootIds.includes(aid)) activeRootIds.push(aid);
+        }
+        const bridgeStatusEl = document.getElementById("search-bridge-status");
+        if (bridgeStatusEl) bridgeStatusEl.replaceChildren();
+        // Fallback: neighbour mode (single anchor, or no path found between anchors)
+        addChunkedIdRules(Array.from(neighborNodeIds), "node", { opacity: 1, "text-opacity": 1 });
+        addChunkedIdRules(Array.from(anchorNodeIds), "node", {
+          "border-width": 3,
+          "border-color": "#ff6b00",
+          "border-opacity": 1,
+        });
+        addChunkedIdRules(Array.from(focusEdgeIds), "edge", { opacity: 0.95 });
+      }
+
+      // Smoothly animate & focus Cytoscape view on searched or connected anchor + bridge nodes.
+      // Only when the search itself changes: filters re-run on every tap, and
+      // zooming each time pulled the camera back to the search on any click.
+      const searchZoomKey = regularTerms.join("|") + "#" + Array.from(anchorNodeIds).sort().join("|");
+      const searchChanged = window._netmedexSearchZoomKey !== searchZoomKey;
+      window._netmedexSearchZoomKey = searchZoomKey;
+      if (anchorNodeIds.size > 0 && regularTerms.length > 0 && searchChanged) {
+        setTimeout(function () {
+          try {
+            const cyEl = document.getElementById('cy');
+            if (cyEl && netmedexChatGraph()) {
+              const focusIds = pathMode && allPathNodes.size > 0 ? Array.from(allPathNodes) : Array.from(anchorNodeIds);
+              const selector = focusIds.map(function (nid) {
+                return 'node[id = "' + String(nid).replace(/"/g, '\\"') + '"]';
+              }).join(', ');
+              if (selector) {
+                const collection = netmedexChatGraph().$(selector);
+                if (collection && collection.length > 0) {
+                  netmedexFocusCollection(netmedexChatGraph(), collection, 100);
+                }
+              }
+            }
+          } catch (err) { }
+        }, 120);
+      }
+    } else {
+      const bridgeStatusEl = document.getElementById("search-bridge-status");
+      if (bridgeStatusEl) bridgeStatusEl.replaceChildren();
+    }
+
+    // 3b) @Type pure-highlight mode (no dimming — just purple border on type-matched nodes)
+    if (typeHighlightIds.size > 0 && anchorNodeIds.size === 0) {
+      addChunkedIdRules(Array.from(typeHighlightIds), "node", {
+        "border-width": 3,
+        "border-color": "#a855f7",
+        "border-opacity": 1,
+      });
+    }
+
+    netmedexBindPathReset();
+
+    // 3b) Mark the last batch of nodes / links added to the network (Expand,
+    //     Connect, Find Bridges, chat paths) so new entries are easy to spot.
+    //     Earlier batches are unmarked; Undo moves the mark back a batch.
+    {
+      const last = Array.isArray(expandHistory) && expandHistory.length
+        ? expandHistory[expandHistory.length - 1] : null;
+      const present = new Set(nodeElements.map((n) => (n.data || {}).id).concat(edgeElements.map((e) => (e.data || {}).id)));
+      const newNodes = last ? (last.nodes || []).filter((id) => present.has(id)) : [];
+      const newEdges = last ? (last.edges || []).filter((id) => present.has(id)) : [];
+      if (newNodes.length) {
+        addChunkedIdRules(newNodes, "node", {
+          "border-width": 5, "border-style": "dashed", "border-color": "#059669", "border-opacity": 1,
+          // Background glow so a fresh addition stands out on the full network.
+          "underlay-color": "#34d399", "underlay-opacity": 0.45, "underlay-padding": 10,
+          "underlay-shape": "ellipse",
+        });
+      }
+      if (newEdges.length) {
+        addChunkedIdRules(newEdges, "edge", {
+          "line-style": "dashed", "line-dash-pattern": [8, 5],
+          "underlay-color": "#34d399", "underlay-opacity": 0.4, "underlay-padding": 5,
+        });
+      }
+      const legendNew = document.getElementById("legend-new-added");
+      if (legendNew) legendNew.classList.toggle("show", newNodes.length + newEdges.length > 0);
+      const undoBtn = document.getElementById("canvas-undo-btn");
+      if (undoBtn) undoBtn.classList.toggle("show", Boolean(last));
+    }
+
+    // 4) 2-Hop & Topology Path Highlighting
+    // Match by node label, name, or id so the lookup is immune to
+    // community-suffix mismatches between the pickled graph and the displayed graph.
+    const pathData = Array.isArray(twohopPaths) ? twohopPaths : [];
+    // Find Bridges paths are added to the network and emphasised in place: the
+    // rest of the graph stays as it is and the camera does not zoom to the path.
+    const keepContext = pathData.length > 0 && pathData.every((p) => p && p.keep_context);
+    const pathGraph = netmedexChatGraph();
+    // Clearing a path highlight (any tap does) leaves the camera where it is.
+    const pathZoomKey = JSON.stringify(pathData.map((p) => (p && (p.path || p.names)) || p));
+    const pathChanged = window._netmedexPathZoomKey !== pathZoomKey;
+    window._netmedexPathZoomKey = pathZoomKey;
+    if (pathData.length === 0) {
+      document.querySelectorAll(".path-focus-btn.active").forEach((b) => { b.classList.remove("active"); b.setAttribute("aria-pressed", "false"); });
+    }
+    if (pathData.length > 0) {
+      // Build label / name / id → Cytoscape node ID map from ALL current elements
+      // (so even nodes filtered by slider/type are rescued and shown when part of an explicit path)
+      const labelToId = new Map();
+      const allCyNodeIds = new Set();
+      for (const node of nodeElements) {
+        const d = node.data || {};
+        const nid = d.id;
+        if (!nid) continue;
+        allCyNodeIds.add(String(nid));
+        if (d.label) labelToId.set(String(d.label).toLowerCase().trim(), nid);
+        if (d.name) labelToId.set(String(d.name).toLowerCase().trim(), nid);
+        labelToId.set(String(nid).toLowerCase().trim(), nid);
+      }
+
+      const bridgeNodeIds = new Set();
+      const backboneNodeIds = new Set();
+      const bridgeAddNodeIds = new Set();
+      const pathNodeIds = new Set();
+      const pathEdgePairs = new Set();
+      const backboneEdgePairs = new Set();
+      const bridgeAddEdgePairs = new Set();
+      const explicitEdgeIds = new Set();
+      const bridgeAddExplicitEdgeIds = new Set();
+
+      for (const rawItem of pathData) {
+        // Support both structured {path: [...], names: [...], edge_ids: [...]} and raw array ["A", "B", "C"]
+        const p = Array.isArray(rawItem) ? { path: rawItem, names: rawItem } : (rawItem || {});
+        const isBridgeAdd = Boolean(p.is_bridge_addition || p.source === "edge_bridge");
+        const rawPath = Array.isArray(p.path) ? p.path : [];
+        const rawNames = Array.isArray(p.names) ? p.names : [];
+        const stepCount = Math.max(rawPath.length, rawNames.length);
+        const cyIds = [];
+
+        for (let k = 0; k < stepCount; k++) {
+          let resolved = null;
+          if (k < rawPath.length && rawPath[k] != null) {
+            const pid = String(rawPath[k]).trim();
+            if (allCyNodeIds.has(pid)) {
+              resolved = pid;
+            } else {
+              resolved = labelToId.get(pid.toLowerCase()) || null;
+            }
+          }
+          if (!resolved && k < rawNames.length && rawNames[k] != null) {
+            const nm = String(rawNames[k]).toLowerCase().trim();
+            resolved = labelToId.get(nm) || null;
+          }
+          if (resolved && (cyIds.length === 0 || cyIds[cyIds.length - 1] !== resolved)) {
+            cyIds.push(resolved);
+          }
+        }
+
+        if (cyIds.length === 0) continue;
+
+        if (cyIds[0] && !isBridgeAdd && !activeRootIds.includes(cyIds[0])) {
+          activeRootIds.push(cyIds[0]);
+        }
+
+        for (const id of cyIds) {
+          pathNodeIds.add(id);
+          if (!isBridgeAdd) backboneNodeIds.add(id);
+          hideNodeIds.delete(id);
+        }
+
+        if (p.edge_id && !relationHiddenEdgeIds.has(p.edge_id)) {
+          explicitEdgeIds.add(p.edge_id);
+          if (isBridgeAdd) bridgeAddExplicitEdgeIds.add(p.edge_id);
+          hideEdgeIds.delete(p.edge_id);
+        }
+        if (Array.isArray(p.edge_ids)) {
+          for (const eid of p.edge_ids) {
+            if (relationHiddenEdgeIds.has(eid)) continue;
+            explicitEdgeIds.add(eid);
+            if (isBridgeAdd) bridgeAddExplicitEdgeIds.add(eid);
+            hideEdgeIds.delete(eid);
+          }
+        }
+
+        // Bridge nodes: all middle positions (for 3+ nodes in chain A -> B -> C)
+        if (cyIds.length >= 3) {
+          for (let i = 1; i < cyIds.length - 1; i++) {
+            bridgeNodeIds.add(cyIds[i]);
+            if (isBridgeAdd) bridgeAddNodeIds.add(cyIds[i]);
+          }
+        }
+
+        // Edge pairs using the resolved Cytoscape IDs (matches edge data.source/target)
+        if (cyIds.length >= 2) {
+          for (let i = 0; i < cyIds.length - 1; i++) {
+            const k1 = `${cyIds[i]}|${cyIds[i + 1]}`;
+            const k2 = `${cyIds[i + 1]}|${cyIds[i]}`;
+            pathEdgePairs.add(k1);
+            pathEdgePairs.add(k2);
+            if (isBridgeAdd) {
+              bridgeAddEdgePairs.add(k1);
+              bridgeAddEdgePairs.add(k2);
+            } else {
+              backboneEdgePairs.add(k1);
+              backboneEdgePairs.add(k2);
+            }
+          }
+        }
+      }
+
+      if (pathNodeIds.size > 0) {
+        // Deeply dim all non-path nodes and edges so the focused path pops off the
+        // screen, except for paths added in place (Find Bridges), which keep the
+        // network around them.
+        if (!keepContext) {
+          // Disable pointer/box-select events and suppress expand-history mint underlays &
+          // stale :selected red overlays on deeply dimmed background elements
+          // (Cytoscape underlays/overlays do not scale with element opacity).
+          addRule("node", { opacity: 0.06, "text-opacity": 0.04, "underlay-opacity": 0, "overlay-opacity": 0, events: "no" });
+          addRule("edge", { opacity: 0.015, "underlay-opacity": 0, "overlay-opacity": 0, events: "no" });
+        }
+
+        // Restore full opacity, visibility, interactivity, and prominent typography for all path nodes
+        addChunkedIdRules(Array.from(pathNodeIds), "node", {
+          display: "element",
+          events: "yes",
+          opacity: 1,
+          "text-opacity": 1,
+          "font-size": 16,
+          "font-weight": "bold",
+          "color": "#0f172a",
+          "text-background-opacity": 1,
+          "text-background-color": "#ffffff",
+          "text-background-padding": 4,
+          "text-background-shape": "roundrectangle",
+          "z-index": 9999,
+        });
+
+        // Bridge nodes: crisp solid amber border + subtle glow (override any dashed/underlay from expand-history)
+        if (bridgeNodeIds.size > 0) {
+          addChunkedIdRules(Array.from(bridgeNodeIds), "node", {
+            "border-width": 5,
+            "border-style": "solid",
+            "border-color": "#f59e0b",
+            "border-opacity": 1,
+            "background-opacity": 1,
+            "underlay-opacity": 0,
+            "overlay-color": "#f59e0b",
+            "overlay-opacity": 0.22,
+            "overlay-padding": 8,
+            "z-index": 9999,
+          });
+        }
+
+        // Endpoint nodes: crisp solid cyan border + subtle glow
+        const endpointIds = new Set();
+        for (const id of pathNodeIds) {
+          if (!bridgeNodeIds.has(id)) endpointIds.add(id);
+        }
+        if (endpointIds.size > 0) {
+          addChunkedIdRules(Array.from(endpointIds), "node", {
+            "border-width": 5,
+            "border-style": "solid",
+            "border-color": "#06b6d4",
+            "border-opacity": 1,
+            "background-opacity": 1,
+            "underlay-opacity": 0,
+            "overlay-color": "#06b6d4",
+            "overlay-opacity": 0.25,
+            "overlay-padding": 8,
+            "z-index": 9999,
+          });
+        }
+
+        // Active Find Bridges intermediate nodes: always highlight with a distinct violet
+        // border + glow so clicking any bridge pill gives immediate visual confirmation
+        // (even when the intermediate node is also on the crimson backbone).
+        if (bridgeAddNodeIds.size > 0) {
+          addChunkedIdRules(Array.from(bridgeAddNodeIds), "node", {
+            "border-width": 5,
+            "border-style": "solid",
+            "border-color": "#7c3aed",
+            "border-opacity": 1,
+            "background-opacity": 1,
+            "underlay-opacity": 0,
+            "overlay-color": "#7c3aed",
+            "overlay-opacity": 0.28,
+            "overlay-padding": 9,
+            "z-index": 9999,
+          });
+        }
+
+        // Path edges: crimson (#e11d48) for primary backbone paths; vibrant violet (#7c3aed)
+        // for any actively selected Find Bridges overlay (takes priority over crimson so
+        // clicking a bridge pill always lights up that A-B-C path unmistakably).
+        const twohopSemanticEdgeIds = [];
+        const twohopCooccurEdgeIds = [];
+        const bridgeAddSemanticEdgeIds = [];
+        const bridgeAddCooccurEdgeIds = [];
+        for (const edge of edgeElements) {
+          const data = edge.data || {};
+          if (!data.id) continue;
+          const pairKey = `${data.source}|${data.target}`;
+          const isMatched = pathEdgePairs.has(pairKey) || explicitEdgeIds.has(data.id);
+          if (!isMatched || relationHiddenEdgeIds.has(data.id)) continue;
+          const isBridgeAdd = bridgeAddEdgePairs.has(pairKey) || bridgeAddExplicitEdgeIds.has(data.id);
+          if (isBridgeAdd) {
+            if (data.edge_type === "semantic") {
+              bridgeAddSemanticEdgeIds.push(data.id);
+            } else {
+              bridgeAddCooccurEdgeIds.push(data.id);
+            }
+          } else if (data.edge_type === "semantic") {
+            twohopSemanticEdgeIds.push(data.id);
+          } else {
+            twohopCooccurEdgeIds.push(data.id);
+          }
+        }
+        const pathEdgeBase = {
+          display: "element",
+          events: "yes",
+          "line-color": "#e11d48",
+          "target-arrow-color": "#e11d48",
+          "source-arrow-color": "#e11d48",
+          "width": 8,
+          "arrow-scale": 2.2,
+          "opacity": 1,
+          "z-index": 9998,
+          "label": "data(relation_display)",
+          "font-size": 13,
+          "font-weight": "bold",
+          "text-background-opacity": 1,
+          "text-background-color": "#ffffff",
+          "text-background-padding": 3,
+          "color": "#e11d48",
+        };
+        const bridgeAddEdgeBase = {
+          ...pathEdgeBase,
+          "line-color": "#7c3aed",
+          "target-arrow-color": "#7c3aed",
+          "source-arrow-color": "#7c3aed",
+          "width": 7,
+          "z-index": 9999,
+          "color": "#7c3aed",
+        };
+        if (twohopSemanticEdgeIds.length > 0) {
+          addChunkedIdRules(twohopSemanticEdgeIds, "edge", {
+            ...pathEdgeBase, "line-style": "solid",
+          });
+        }
+        if (twohopCooccurEdgeIds.length > 0) {
+          addChunkedIdRules(twohopCooccurEdgeIds, "edge", {
+            ...pathEdgeBase, "line-style": "dashed", "line-dash-pattern": [10, 5],
+          });
+        }
+        if (bridgeAddSemanticEdgeIds.length > 0) {
+          addChunkedIdRules(bridgeAddSemanticEdgeIds, "edge", {
+            ...bridgeAddEdgeBase, "line-style": "solid",
+          });
+        }
+        if (bridgeAddCooccurEdgeIds.length > 0) {
+          addChunkedIdRules(bridgeAddCooccurEdgeIds, "edge", {
+            ...bridgeAddEdgeBase, "line-style": "dashed", "line-dash-pattern": [10, 5],
+          });
+        }
+        focusedPathNodes = new Set(pathNodeIds);
+        focusedPathEdges = new Set([
+          ...twohopSemanticEdgeIds, ...twohopCooccurEdgeIds,
+          ...bridgeAddSemanticEdgeIds, ...bridgeAddCooccurEdgeIds,
+        ]);
+
+        // Smoothly animate & focus Cytoscape view on the highlighted topology
+        // (in-place paths: only bring them into view if they are off screen)
+        if (pathNodeIds.size > 0 && keepContext && pathChanged) {
+          setTimeout(function () {
+            try { netmedexEnsureVisible(netmedexChatGraph(), Array.from(pathNodeIds)); } catch (err) { }
+          }, 120);
+        } else if (pathNodeIds.size > 0 && pathChanged) {
+          setTimeout(function () {
+            try {
+              const cyEl = document.getElementById('cy');
+              if (cyEl && netmedexChatGraph()) {
+                const selector = Array.from(pathNodeIds).map(function (nid) {
+                  return 'node[id = "' + String(nid).replace(/"/g, '\\"') + '"]';
+                }).join(', ');
+                if (selector) {
+                  const collection = netmedexChatGraph().$(selector);
+                  if (collection && collection.length > 0) {
+                    netmedexFocusCollection(netmedexChatGraph(), collection, 80);
+                  }
+                }
+              }
+            } catch (err) { }
+          }, 120);
+        }
+      }
+    }
+
+    // 5) Subnetwork Isolation (Hide Unfocused Background) & Active Subnetwork State
+    window._netmedexActiveSubnetworkRoots = activeRootIds;
+    window._netmedexActivePaths = Array.isArray(twohopPaths) ? twohopPaths : [];
+    if (window._netmedexCurrentLayout === "pathway_lr" && window._netmedexActivePaths.length > 0) {
+      // Only trigger automatic Pathway Flow re-layout when the primary backbone paths
+      // change; adding/removing a Find Bridges overlay must preserve the user's layout.
+      const backbonePaths = window._netmedexActivePaths.filter((p) => p && !p.is_bridge_addition && p.source !== "edge_bridge");
+      if (backbonePaths.length > 0) {
+        const pathSig = backbonePaths.map((p) => (p.path || []).join(">")).join("|");
+        if (window._netmedexLastPathwayLrSig !== pathSig) {
+          window._netmedexLastPathwayLrSig = pathSig;
+          // Wait 320ms so Dash/Cytoscape finishes mounting any newly added path nodes
+          // before Pathway Flow computes the left-to-right columns.
+          setTimeout(function () {
+            try {
+              if (typeof netmedexArrange === "function") netmedexArrange("arrange-toggle-btn", "pathway_lr");
+            } catch (e) { }
+          }, 320);
+        }
+      }
+    }
+    let activeFocusedNodes = (focusedPathNodes && focusedPathNodes.size > 0)
+      ? focusedPathNodes
+      : ((searchSubnetworkNodes && searchSubnetworkNodes.size > 0)
+        ? searchSubnetworkNodes
+        : (typeHighlightIds.size > 0 ? typeHighlightIds : null));
+    let activeFocusedEdges = (focusedPathEdges && focusedPathEdges.size > 0)
+      ? focusedPathEdges
+      : ((searchSubnetworkEdges && searchSubnetworkEdges.size > 0) ? searchSubnetworkEdges : null);
+
+    // Fallback: if Isolate is toggled ON with no search/path focus, isolate any
+    // currently selected node(s) on the canvas along with their 1-hop neighborhood.
+    if (isolateSubnetwork && (!activeFocusedNodes || activeFocusedNodes.size === 0)) {
+      const cyInst = typeof netmedexChatGraph === "function" ? netmedexChatGraph() : null;
+      if (cyInst) {
+        const selNodes = cyInst.$("node:selected").filter((n) => !n.data("is_community"));
+        if (selNodes && selNodes.length > 0) {
+          const selFocusNodes = new Set();
+          const selFocusEdges = new Set();
+          selNodes.forEach((n) => {
+            selFocusNodes.add(String(n.id()));
+            n.connectedEdges().forEach((e) => {
+              const eid = String(e.id());
+              if (!hideEdgeIds.has(eid)) {
+                selFocusEdges.add(eid);
+                selFocusNodes.add(String(e.source().id()));
+                selFocusNodes.add(String(e.target().id()));
+              }
+            });
+          });
+          if (selFocusNodes.size > 0) {
+            activeFocusedNodes = selFocusNodes;
+            activeFocusedEdges = selFocusEdges;
+          }
+        }
+      }
+    }
+
+    const isolateStatusEl = document.getElementById("isolate-subnetwork-status");
+    if (isolateStatusEl) {
+      if (isolateSubnetwork && (!activeFocusedNodes || activeFocusedNodes.size === 0)) {
+        isolateStatusEl.textContent = "ℹ️ Search nodes, run a Path Search, or click a node on the canvas first to isolate.";
+      } else {
+        isolateStatusEl.textContent = "";
+      }
+    }
+
+    window._netmedexFocusedNodeIds = activeFocusedNodes ? Array.from(activeFocusedNodes) : [];
+    window._netmedexFocusedEdgeIds = activeFocusedEdges ? Array.from(activeFocusedEdges) : [];
+
+    if (isolateSubnetwork && activeFocusedNodes && activeFocusedNodes.size > 0) {
+      const isolateHideNodes = [];
+      const isolateHideEdges = [];
+      const visibleParentIds = new Set();
+
+      for (const node of nodeElements) {
+        const d = node.data || {};
+        if (!d.id || d.is_community) continue;
+        if (activeFocusedNodes.has(d.id)) {
+          if (d.parent) visibleParentIds.add(d.parent);
+        } else {
+          isolateHideNodes.push(d.id);
+        }
+      }
+      for (const node of nodeElements) {
+        const d = node.data || {};
+        if (d.id && d.is_community && !visibleParentIds.has(d.id)) {
+          isolateHideNodes.push(d.id);
+        }
+      }
+      for (const edge of edgeElements) {
+        const d = edge.data || {};
+        if (!d.id) continue;
+        const keepEdge = activeFocusedEdges
+          ? activeFocusedEdges.has(d.id)
+          : (activeFocusedNodes.has(d.source) && activeFocusedNodes.has(d.target));
+        if (!keepEdge) {
+          isolateHideEdges.push(d.id);
+        }
+      }
+      addChunkedIdRules(isolateHideNodes, "node", { display: "none" });
+      addChunkedIdRules(isolateHideEdges, "edge", { display: "none" });
+
+      // Re-arrange once per focus set, ONLY if the user has not already explicitly
+      // arranged the graph (Arrange / Pathway Flow) — otherwise preserve their layout!
+      const userArranged = Boolean(window._netmedexArrange && window._netmedexArrange.mode === "arrange-toggle-btn");
+      const isolateKey = Array.from(activeFocusedNodes).sort().join("|");
+      if (!userArranged && window._netmedexIsolateKey !== isolateKey) {
+        window._netmedexIsolateKey = isolateKey;
+        setTimeout(function () {
+          try {
+            if (typeof netmedexArrange === "function") netmedexArrange("isolate");
+          } catch (e) { }
+        }, 140);
+      }
+    } else if (window._netmedexIsolateKey) {
+      window._netmedexIsolateKey = null;
+      setTimeout(function () {
+        try {
+          if (typeof netmedexEndAutoArrange === "function") netmedexEndAutoArrange("isolate");
+        } catch (e) { }
+      }, 0);
+    }
+
+    // 5b) Visual encoding: Color & scale edges by publication recency & citation impact.
+    // Applied AFTER search/path spotlights so toggling this switch always takes visible effect.
+    if (colorByRecency) {
+      let minYr = Infinity;
+      let maxYr = -Infinity;
+      for (const edge of edgeElements) {
+        const yr = Number((edge.data || {}).max_year || 0);
+        if (yr > 0) {
+          if (yr < minYr) minYr = yr;
+          if (yr > maxYr) maxYr = yr;
+        }
+      }
+      const yrSpan = Math.max(1, maxYr - minYr);
+      for (const edge of edgeElements) {
+        const data = edge.data || {};
+        if (!data.id || hideEdgeIds.has(data.id)) continue;
+        const yr = Number(data.max_year || 0);
+        const impact = Number(data.citation_impact || 1.0);
+        const scaledWidth = Math.max(2.5, Math.min(9.0, 2.0 + impact * 2.4));
+        // Older = cool blue (#2563eb) -> Mid = amber (#f59e0b) -> Recent = vibrant coral red (#dc2626)
+        let color = "#94a3b8";
+        if (yr > 0 && Number.isFinite(minYr)) {
+          const norm = (yr - minYr) / yrSpan;
+          if (norm >= 0.72) color = "#dc2626";
+          else if (norm >= 0.42) color = "#f59e0b";
+          else color = "#2563eb";
+        }
+        addRule(`edge[id="${data.id}"]`, {
+          "line-color": color,
+          "target-arrow-color": color,
+          "source-arrow-color": color,
+          "width": Number(scaledWidth.toFixed(1)),
+        });
+      }
+    }
+
+    // Filters, highlights and graph rebuilds all pass through here; tell Chat
+    // what is on screen once the new stylesheet has been applied.
+    if (typeof window.netmedexPublishVisibleSubnetwork === "function") {
+      window.netmedexPublishVisibleSubnetwork();
+    }
+    if (typeof window.netmedexDecorateChatEntityPills === "function") {
+      setTimeout(window.netmedexDecorateChatEntityPills, 120);
+    }
+
+    return new_stylesheet.map(rule => {
+      const { _netmedex_dynamic, ...cleanRule } = rule;
+      return cleanRule;
+    });
+  },
+  evidence_filter_status: function (threshold, elements) {
+    // Live "showing N of M" line under the evidence-strength slider.
+    const edges = (elements || []).filter((el) => el && el.data && el.data.source && el.data.edge_type !== "community");
+    if (!edges.length) return "No edges in this graph.";
+    const t = Number(threshold) || 0;
+    const hidden = new Set(netmedexWeakestEdges(elements, t));
+    const kept = edges.filter((el) => !hidden.has(el.data.id));
+    const semantic = kept.filter((el) => el.data.edge_type === "semantic");
+    const multi = semantic.filter((el) => (el.data.evidence_support || 0) >= 2).length;
+    const pct = Math.round(t * 100);
+    const head = t > 0
+      ? `Showing ${kept.length} of ${edges.length} edges (weakest ${pct}% hidden)`
+      : `Showing all ${edges.length} edges`;
+    return semantic.length ? `${head} · ${multi} supported by ≥2 papers` : head;
+  },
+
+  sync_year_range_slider: function (elements) {
+    let minYr = Infinity;
+    let maxYr = -Infinity;
+    for (const el of (elements || [])) {
+      const d = (el && el.data) || {};
+      if (!d.source || !d.target) continue;
+      const yMin = Number(d.min_year || d.max_year || 0);
+      const yMax = Number(d.max_year || d.min_year || 0);
+      if (yMin > 0 && yMin < minYr) minYr = yMin;
+      if (yMax > 0 && yMax > maxYr) maxYr = yMax;
+    }
+    if (!Number.isFinite(minYr) || !Number.isFinite(maxYr)) {
+      const cur = new Date().getFullYear();
+      return [cur - 10, cur, [cur - 10, cur], { [cur - 10]: String(cur - 10), [cur]: String(cur) }, true];
+    }
+    if (minYr === maxYr) {
+      return [minYr - 1, maxYr, [minYr - 1, maxYr], { [minYr - 1]: String(minYr - 1), [maxYr]: String(maxYr) }, true];
+    }
+    const mid = Math.round((minYr + maxYr) / 2);
+    const marks = { [minYr]: String(minYr), [maxYr]: String(maxYr) };
+    if (mid > minYr && mid < maxYr) marks[mid] = String(mid);
+    return [minYr, maxYr, [minYr, maxYr], marks, false];
+  },
+
+  filter_edges_by_confidence: function (threshold, elements, current_stylesheet) {
+    return window.dash_clientside.clientside.apply_graph_visual_filters(
+      threshold,
+      "",
+      [],
+      elements,
+      [],
+      [
+        "activates", "promotes", "inhibits", "suppresses",
+        "regulates", "treats", "causes", "associated_with",
+        "interacts_with", "co_mention", "semantic", "node", "community"
+      ],
+      ["show_edge_labels"],
+      current_stylesheet
+    );
+  },
+  update_edge_relationship_options: function (elements, currentValue, currentOptions) {
+    if (!elements || !Array.isArray(elements) || elements.length === 0) {
+      return [window.dash_clientside.no_update, window.dash_clientside.no_update];
+    }
+    const relCounts = {};
+    for (const el of elements) {
+      const data = el.data || {};
+      if (data.source && data.target) {
+        let rel = String(data.primary_relation || data.relation_display || "").toLowerCase().trim().replace(/[\s-]+/g, "_");
+        let et = String(data.edge_type || data.type || "").toLowerCase().trim();
+        if (!rel || rel === "unknown" || rel === "n/a") {
+          rel = et === "community" ? "community" : "co_mention";
+        }
+        relCounts[rel] = (relCounts[rel] || 0) + 1;
+      }
+    }
+    const keys = Object.keys(relCounts);
+    if (keys.length === 0) {
+      return [window.dash_clientside.no_update, window.dash_clientside.no_update];
+    }
+    // Sort by count descending
+    keys.sort((a, b) => relCounts[b] - relCounts[a]);
+
+    const labelMap = {
+      activates: "activates (激活)",
+      promotes: "promotes (促進)",
+      inhibits: "inhibits (抑制)",
+      suppresses: "suppresses (阻斷)",
+      regulates: "regulates (調控)",
+      treats: "treats (治療)",
+      causes: "causes (致病/病理)",
+      associated_with: "associated with (關聯)",
+      interacts_with: "interacts with (互作)",
+      co_mention: "co-mention (文獻共現)",
+      community: "community (社群群聚)",
+      upregulates: "upregulates (上調)",
+      downregulates: "downregulates (下調)",
+      blocks: "blocks (阻斷)",
+      prevents: "prevents (預防)",
+      induces: "induces (誘導)",
+      stimulates: "stimulates (刺激)",
+      modifies: "modifies (修飾)",
+      targets: "targets (靶向)",
+      binds_to: "binds to (結合)"
+    };
+
+    const options = keys.map((rel) => ({
+      label: `${labelMap[rel] || rel} (${relCounts[rel]})`,
+      value: rel
+    }));
+    // Keep the user's filter when the graph grows (expand / connect): a
+    // relation they unchecked stays unchecked; relations new to the graph
+    // start checked.
+    const unchecked = new Set();
+    if (Array.isArray(currentOptions) && Array.isArray(currentValue)) {
+      const selected = new Set(currentValue);
+      for (const o of currentOptions) {
+        if (o && o.value !== undefined && !selected.has(o.value)) unchecked.add(o.value);
+      }
+    }
+    const values = keys.filter((rel) => !unchecked.has(rel));
+    return [options, values];
+  },
+  handle_graph_layout_change: function (layoutName, repulsion) {
+    if (!layoutName) return window.dash_clientside.no_update;
+    window._netmedexCurrentLayout = layoutName;
+    const cy = netmedexChatGraph();
+    if (!cy) return window.dash_clientside.no_update;
+    setTimeout(function () {
+      const highlighted = (typeof netmedexGetHighlightedElements === "function") ? netmedexGetHighlightedElements() : null;
+      // Choosing a layout re-arranges while Arrange is on; Pathway Flow (A -> ... -> B)
+      // also applies immediately whenever active paths or focused nodes exist.
+      if (window._netmedexArrange && window._netmedexArrange.mode === "arrange-toggle-btn") {
+        netmedexArrange("arrange-toggle-btn", layoutName, repulsion);
+      } else if (layoutName === "pathway_lr" && ((Array.isArray(window._netmedexActivePaths) && window._netmedexActivePaths.length > 0) || (highlighted && highlighted.length > 0))) {
+        netmedexArrange("arrange-toggle-btn", "pathway_lr", repulsion);
+      }
+    }, 180);
+    return window.dash_clientside.no_update;
+  }
+};
+
+// --- GLOBAL PURE-JS INTERACTION HANDLERS ---
+// This handles the copy feature using event delegation on the document.
+// This is 100% stable regardless of Dash re-renders or component replacement.
+document.addEventListener("click", function (e) {
+  const syncBtn = e.target.closest(".js-sync-chat-entities-btn");
+  if (syncBtn) {
+    e.preventDefault();
+    let names = [];
+    try { names = JSON.parse(syncBtn.getAttribute("data-sync-entities") || "[]"); } catch (err) { names = []; }
+    if (names.length && typeof window.netmedexRequestPath === "function") {
+      window.netmedexRequestPath({ names: names, merge: true, no_spotlight: true, entity_sync: true }, syncBtn);
+    }
+    return;
+  }
+
+  const addNodeBtn = e.target.closest(".js-add-search-node-btn");
+  if (addNodeBtn) {
+    e.preventDefault();
+    const nm = addNodeBtn.getAttribute("data-node-name") || "";
+    const rawId = addNodeBtn.getAttribute("data-raw-id") || "";
+    if ((!nm && !rawId) || typeof window.netmedexRequestPath !== "function") return;
+    const payload = rawId
+      ? { raw_paths: [[rawId]], merge: true, no_spotlight: true }
+      : { names: [nm], merge: true, no_spotlight: true };
+    const dash = window.dash_clientside;
+    if (dash && typeof dash.set_props === "function") {
+      // Clear Search Nodes input & hint banner so the filter does not dim the
+      // rest of the original graph right after the new node is added.
+      dash.set_props("graph-node-search", { value: "" });
+      dash.set_props("search-full-graph-hint", { children: "" });
+    }
+    window.netmedexRequestPath(payload, addNodeBtn);
+    return;
+  }
+
+  const wlBtn = e.target.closest(".js-weakest-link-btn");
+  if (wlBtn) {
+    e.preventDefault();
+    const q = wlBtn.getAttribute("data-followup-query") || "";
+    if (!q) return;
+    const dash = window.dash_clientside;
+    if (dash && typeof dash.set_props === "function") {
+      dash.set_props("data-input", { value: q });
+      dash.set_props("sidebar-panel-toggle", { active_tab: "search" });
+    }
+    const sidebar = document.getElementById("sidebar");
+    if (sidebar && sidebar.classList.contains("collapsed")) {
+      const toggleBtn = document.getElementById("sidebar-toggle-btn");
+      if (toggleBtn) toggleBtn.click();
+    }
+    setTimeout(function () {
+      const inp = document.getElementById("data-input");
+      if (inp) {
+        inp.focus();
+        inp.style.transition = "box-shadow 0.25s ease";
+        inp.style.boxShadow = "0 0 0 3px rgba(13, 110, 253, 0.45)";
+        setTimeout(function () { inp.style.boxShadow = ""; }, 1800);
+      }
+    }, 150);
+    return;
+  }
+
+  const btn = e.target.closest(".js-copy-btn");
+  if (!btn) return;
+
+  const copyId = btn.getAttribute("data-copy-id");
+  const textEl = document.getElementById("copy-text-" + copyId);
+  if (!textEl) return;
+
+  const textToCopy = textEl.textContent;
+
+  // Copy to clipboard
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(textToCopy);
+  } else {
+    const textArea = document.createElement("textarea");
+    textArea.value = textToCopy;
+    textArea.style.position = "fixed";
+    textArea.style.left = "-9999px";
+    textArea.style.top = "-9999px";
+    document.body.appendChild(textArea);
+    textArea.focus();
+    textArea.select();
+    document.execCommand("copy");
+    textArea.remove();
+  }
+
+  // Visual Feedback (Toggle class)
+  btn.classList.remove("bi-files", "text-secondary");
+  btn.classList.add("bi-check2", "text-success");
+
+  setTimeout(function () {
+    // Revert back if the button is still in the DOM
+    if (btn && btn.classList.contains("bi-check2")) {
+      btn.classList.remove("bi-check2", "text-success");
+      btn.classList.add("bi-files", "text-secondary");
+    }
+  }, 2000);
+});
+
+// Prevent accidental reload from empty, fragment, or pseudo-reference links in chat markdown
+document.addEventListener("click", function (e) {
+  const link = e.target.closest("#chat-messages a, #modal-chat-content a");
+  if (!link) return;
+  const href = link.getAttribute("href");
+  if (!href || href === "#" || href.trim() === "" || href.startsWith("javascript:")) {
+    e.preventDefault();
+    e.stopPropagation();
+    return false;
+  }
+  // Allow real external links (PubMed, HTTPS/HTTP URLs) but prevent relative path navigations that reload the app
+  if (!href.startsWith("http://") && !href.startsWith("https://") && !href.startsWith("mailto:")) {
+    e.preventDefault();
+    e.stopPropagation();
+    return false;
+  }
+});
+
+// Chat Send Button & Suggested Questions Processing Feedback
+document.addEventListener("click", function (e) {
+  const btn = e.target.closest(".suggested-question-btn, #chat-send-btn, #modal-chat-send-btn");
+  if (!btn) return;
+
+  // Handle suggested question pills: immediate visual feedback and debounce/disable
+  if (btn.classList.contains("suggested-question-btn")) {
+    if (btn.dataset.clicked === "true") {
+      e.preventDefault();
+      e.stopPropagation();
+      return false;
+    }
+    btn.dataset.clicked = "true";
+
+    // Disable all suggestion buttons in this group to avoid race conditions
+    const parentContainer = btn.closest(".message-suggestions") || btn.parentElement;
+    if (parentContainer) {
+      const allPills = parentContainer.querySelectorAll(".suggested-question-btn");
+      allPills.forEach((p) => {
+        p.style.pointerEvents = "none";
+        p.style.opacity = p === btn ? "1.0" : "0.5";
+      });
+    }
+
+    // Add inline micro-spinner to the clicked button
+    if (!btn.querySelector(".spinner-border")) {
+      const spinner = document.createElement("span");
+      spinner.className = "spinner-border spinner-border-sm me-1";
+      spinner.setAttribute("role", "status");
+      spinner.setAttribute("aria-hidden", "true");
+      btn.prepend(spinner);
+    }
+  }
+
+  btn.classList.add("processing");
+
+  const thinkingHTML = '<span class="chat-thinking-dots"><span></span><span></span><span></span></span>';
+  if (btn.id === "chat-send-btn" || btn.classList.contains("suggested-question-btn")) {
+    const status = document.getElementById("chat-processing-status");
+    if (status) status.innerHTML = thinkingHTML;
+  }
+  if (btn.id === "modal-chat-send-btn" || btn.classList.contains("suggested-question-btn")) {
+    const modalStatus = document.getElementById("modal-chat-processing-status");
+    if (modalStatus) modalStatus.innerHTML = thinkingHTML;
+  }
+});
+
+// This is the only writer for path-button toggles. No server callback races it.
+document.addEventListener("click", function (event) {
+  const button = event.target.closest(".path-focus-btn");
+  if (!button) return;
+  const isBridgeBtn = Boolean(
+    button.closest("#edge-bridge-status") || button.getAttribute("data-bridge-addition") === "true"
+  );
+  const pathKey = (p) => ((p && (p.path || p.names)) || []).map(String).join(">");
+  const wasActive = button.classList.contains("active");
+
+  let parsed;
+  try {
+    parsed = JSON.parse(button.dataset.pathJson || "{}");
+  } catch (error) { parsed = null; }
+  const pathsArray = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+  let validPaths = pathsArray.filter(
+    (p) => p && (Array.isArray(p.path) || Array.isArray(p.names))
+  );
+
+  if (wasActive) {
+    if (isBridgeBtn) {
+      // Toggle OFF only this bridge overlay while keeping the existing pathway intact.
+      button.classList.remove("active");
+      button.setAttribute("aria-pressed", "false");
+      const removeKeys = new Set(validPaths.map(pathKey));
+      const existing = Array.isArray(window._netmedexActivePaths) ? window._netmedexActivePaths : [];
+      const remaining = existing.filter((p) => !removeKeys.has(pathKey(p)));
+      const dash = window.dash_clientside;
+      if (dash && typeof dash.set_props === "function") {
+        dash.set_props("twohop-highlight-paths", { data: remaining });
+      }
+      return;
+    }
+    netmedexClearPathFocus();
+    return;
+  }
+  if (validPaths.length === 0) return;
+
+  const existing = Array.isArray(window._netmedexActivePaths) ? window._netmedexActivePaths : [];
+  const hasExisting = existing.length > 0;
+  // Dim unrelated background (keep_context: false) for all path-focus pills
+  // (Directional Path Search, Connect to Core Nodes, Chat path pills) so the
+  // clicked pathway stands out cleanly instead of unhiding 60+ background nodes.
+  // Only Find Bridges pills inherit the existing dimming mode (or keep context
+  // when no prior pathway spotlight is active).
+  const inPlace = true;
+  const inheritKeepContext = isBridgeBtn
+    ? (hasExisting ? existing.every((p) => p && p.keep_context) : true)
+    : false;
+  validPaths = validPaths.map((p) => Object.assign({}, p, {
+    keep_context: inheritKeepContext,
+    ...(isBridgeBtn ? { is_bridge_addition: true, source: "edge_bridge" } : {}),
+  }));
+
+  // Find Bridges pills carry graph ids: a path with nodes not on the canvas is
+  // added next to its neighbours (no re-layout) and then highlighted.
+  const rawPaths = validPaths.filter((p) => Array.isArray(p.raw)).map((p) => p.raw.map(String));
+  const cyNow = netmedexChatGraph();
+  if (rawPaths.length && cyNow && typeof window.netmedexRequestPath === "function") {
+    const present = new Set(cyNow.nodes().map((n) => String(n.data("raw_node_id"))));
+    if (rawPaths.some((p) => p.some((r) => !present.has(r)))) {
+      window.netmedexRequestPath({ raw_paths: rawPaths, merge: isBridgeBtn }, button);
+      return;
+    }
+  } else if (cyNow && typeof window.netmedexRequestPath === "function") {
+    // Chat paths name their entities: add the ones not on the canvas first.
+    const missing = validPaths.some((p) => (p.names || []).some((nm) => !netmedexFindByName(cyNow, nm).length));
+    const names = validPaths.length === 1 ? (validPaths[0].names || []) : [];
+    if (missing && names.length) {
+      window.netmedexRequestPath({ names: names.map(String) }, button);
+      return;
+    }
+  }
+
+  let nextPaths = validPaths;
+  if (isBridgeBtn && hasExisting) {
+    // Additive merge: append newly clicked bridge(s) onto the existing highlighted paths.
+    const seen = new Set(existing.map(pathKey));
+    nextPaths = existing.slice();
+    for (const p of validPaths) {
+      const k = pathKey(p);
+      if (k && !seen.has(k)) {
+        seen.add(k);
+        nextPaths.push(p);
+      }
+    }
+    button.classList.add("active");
+    button.setAttribute("aria-pressed", "true");
+  } else {
+    // Remembered so the pills rebuilt by apply_graph_visual_filters (which runs
+    // again as soon as twohop-highlight-paths changes) keep this one active.
+    window._netmedexActivePathJson = button.dataset.pathJson;
+    document.querySelectorAll(".path-focus-btn").forEach((other) => {
+      const same = other.dataset.pathJson === button.dataset.pathJson;
+      other.classList.toggle("active", same);
+      other.setAttribute("aria-pressed", same ? "true" : "false");
+    });
+  }
+  const dash = window.dash_clientside;
+  if (dash && typeof dash.set_props === "function") {
+    dash.set_props("twohop-highlight-paths", { data: nextPaths });
+    // In floating window mode, do NOT close the window so the user can see both chat and the focused path simultaneously!
+  }
+  if (inPlace) return;  // apply_graph_visual_filters keeps the path in view
+  const focus = function () {
+    const cy = netmedexBindPathReset();
+    if (!cy) return;
+    cy.resize();
+    const ids = new Set();
+    const names = new Set();
+    for (const p of validPaths) {
+      for (const id of (p.path || [])) ids.add(String(id));
+      for (const n of (p.names || [])) names.add(String(n).toLowerCase().trim());
+    }
+    // Collection filtering safely supports quotes and punctuation in node IDs.
+    const targets = cy.nodes().filter((node) => {
+      const d = node.data();
+      return (
+        ids.has(String(node.id())) ||
+        [d.name, d.label, d.id].some(
+          (value) => value != null && names.has(String(value).toLowerCase().trim())
+        )
+      );
+    });
+    netmedexFocusCollection(cy, targets, 70);
+  };
+  setTimeout(focus, 50);
+});
+
+// Clear explicit path spotlight when the user manually types into #graph-node-search
+document.addEventListener("input", function (event) {
+  if (event.target && event.target.id === "graph-node-search") {
+    netmedexClearPathFocus();
+  }
+});
+
+// Entity button in Chat: highlight the entity on the network as it is; if it is
+// not on the canvas yet, add it next to its neighbours first (like a path).
+function netmedexFindByName(cy, entityName) {
+  const q = String(entityName || "").toLowerCase().trim();
+  if (!cy || !q) return cy ? cy.collection() : null;
+  const SYNONYM_MAP = {
+    "阿茲海默症": "alzheimer", "阿茲海默": "alzheimer",
+    "神經炎症": "neuroinflammation", "神經發炎": "neuroinflammation",
+    "三甲胺氧化物": "tmao", "氧化三甲胺": "tmao", "膽鹼": "choline"
+  };
+  const normQ = SYNONYM_MAP[q] || q;
+  return cy.nodes().filter(node => {
+    if (node.isParent()) return false;
+    const d = node.data() || {};
+    const vals = [node.id(), d.name, d.label, d.standardized_id].map(v => String(v || "").toLowerCase().trim());
+    const aliases = (d.aliases || []).map(a => String(a).toLowerCase());
+    return vals.includes(q) || vals.includes(normQ) || aliases.includes(q) || aliases.includes(normQ);
+  });
+}
+
+document.addEventListener("click", function (event) {
+  const button = event.target.closest(".entity-focus-btn");
+  if (button) netmedexFocusEntity(button);
+});
+
+// Shared by the entity buttons under a reply and the inline entity chips in its text.
+function netmedexFocusEntity(button) {
+  const entityName = button.getAttribute("data-entity");
+  if (!entityName) return;
+  if (button.classList.contains("active")) {
+    netmedexClearPathFocus();
+    return;
+  }
+  const cy = netmedexBindPathReset();
+  if (!cy) return;
+  // Snapshot any existing non-chat pathway spotlight + camera before focusing a Chat entity
+  // so clicking the entity pill again cleanly restores the user's prior view.
+  if (!window._netmedexPreChatFocus) {
+    const curPaths = Array.isArray(window._netmedexActivePaths) ? window._netmedexActivePaths : [];
+    const nonChatPaths = curPaths.filter((p) => p && p.source !== "chat_entity" && p.source !== "chat_text");
+    window._netmedexPreChatFocus = {
+      paths: nonChatPaths,
+      zoom: cy.zoom(),
+      pan: { x: cy.pan("x"), y: cy.pan("y") },
+    };
+  }
+  const targets = netmedexFindByName(cy, entityName);
+  if (!targets.length) {
+    if (typeof window.netmedexRequestPath === "function") {
+      window.netmedexRequestPath({ names: [entityName], merge: true, no_spotlight: true }, button);
+    }
+    return;
+  }
+  document.querySelectorAll(".path-focus-btn.active, .entity-focus-btn.active, .chat-path-line.active, .chat-entity-chip.active")
+    .forEach((b) => { b.classList.remove("active"); b.setAttribute("aria-pressed", "false"); });
+  button.classList.add("active");
+  const node = targets[0];
+  window.dash_clientside.set_props("twohop-highlight-paths", {
+    data: [{
+      path: [node.id()], names: [node.data("name") || entityName], keep_context: false, source: "chat_entity",
+    }]
+  });
+}
+
+// Global initialization and cleanup
+(function () {
+  /**
+   * Chat component enhancements
+   */
+  function setupChatAutoScroll() {
+    ['chat-messages', 'modal-chat-content'].forEach((containerId) => {
+      const chatContainer = document.getElementById(containerId);
+      if (!chatContainer || chatContainer._scrollInitialized) return;
+      chatContainer._scrollInitialized = true;
+
+      // Scroll to bottom initially
+      chatContainer.scrollTop = chatContainer.scrollHeight;
+
+      // Create an observer to scroll when new messages are added
+      const observer = new MutationObserver(() => {
+        const anchors = chatContainer.querySelectorAll('.chat-message-user-anchor');
+        if (anchors.length > 0) {
+          const latestAnchor = anchors[anchors.length - 1];
+          latestAnchor.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start'
+          });
+        } else {
+          chatContainer.scrollTop = chatContainer.scrollHeight;
+        }
+
+        const status = document.getElementById('chat-processing-status');
+        const modalStatus = document.getElementById('modal-chat-processing-status');
+        if (status) status.textContent = '';
+        if (modalStatus) modalStatus.textContent = '';
+        const sendBtn = document.getElementById('chat-send-btn');
+        const modalSendBtn = document.getElementById('modal-chat-send-btn');
+        if (sendBtn) sendBtn.classList.remove('processing');
+        if (modalSendBtn) modalSendBtn.classList.remove('processing');
+
+        // Clean up any remaining spinners and processing state on suggested question buttons
+        document.querySelectorAll('.suggested-question-btn').forEach((btn) => {
+          btn.classList.remove('processing');
+          const spinner = btn.querySelector('.spinner-border');
+          if (spinner) spinner.remove();
+          delete btn.dataset.clicked;
+          btn.style.pointerEvents = '';
+          btn.style.opacity = '';
+        });
+      });
+
+      observer.observe(chatContainer, { childList: true });
+    });
+  }
+
+  /**
+   * Draggable Legend
+   */
+  function makeLegendDraggable() {
+    const legend = document.getElementById('legend-container');
+    if (!legend || legend._dragInitialised) return;
+    legend._dragInitialised = true;
+
+    let dragging = false;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    legend.addEventListener('mousedown', function (e) {
+      dragging = true;
+      legend.style.cursor = 'grabbing';
+
+      const rect = legend.getBoundingClientRect();
+      const parentRect = legend.offsetParent
+        ? legend.offsetParent.getBoundingClientRect()
+        : { top: 0, left: 0 };
+
+      legend.style.bottom = 'auto';
+      legend.style.right = 'auto';
+      legend.style.top = (rect.top - parentRect.top) + 'px';
+      legend.style.left = (rect.left - parentRect.left) + 'px';
+
+      offsetX = e.clientX - rect.left;
+      offsetY = e.clientY - rect.top;
+
+      e.preventDefault();
+    });
+
+    document.addEventListener('mousemove', function (e) {
+      if (!dragging) return;
+      const parentRect = legend.offsetParent
+        ? legend.offsetParent.getBoundingClientRect()
+        : { top: 0, left: 0 };
+
+      legend.style.left = (e.clientX - parentRect.left - offsetX) + 'px';
+      legend.style.top = (e.clientY - parentRect.top - offsetY) + 'px';
+    });
+
+    document.addEventListener('mouseup', function () {
+      if (!dragging) return;
+      dragging = false;
+      legend.style.cursor = 'grab';
+    });
+  }
+
+  /**
+   * ChatGPT-like input behavior:
+   * - Enter => send
+   * - Shift+Enter => newline
+   * - Disable send button for blank input
+   * - Keep input focused after sending
+   */
+  function setupChatInputBehavior() {
+    const pairs = [
+      { inputId: 'chat-input-box', buttonId: 'chat-send-btn' },
+      { inputId: 'modal-chat-input', buttonId: 'modal-chat-send-btn' },
+    ];
+
+    pairs.forEach(({ inputId, buttonId }) => {
+      const input = document.getElementById(inputId);
+      const button = document.getElementById(buttonId);
+      if (!input || !button) return;
+      if (input._chatBehaviorBound) {
+        // Keep button state synced even on re-render.
+        if (input.disabled) {
+          button.disabled = true;
+        } else {
+          button.disabled = (input.value || "").trim().length === 0;
+        }
+        return;
+      }
+      input._chatBehaviorBound = true;
+
+      const syncButtonState = () => {
+        if (input.disabled) {
+          button.disabled = true;
+          return;
+        }
+        button.disabled = (input.value || "").trim().length === 0;
+      };
+
+      const autoResize = () => {
+        input.style.height = 'auto';
+        const minHeight = 92; // ~3 lines including vertical padding
+        const maxHeight = 220;
+        const next = Math.min(input.scrollHeight, maxHeight);
+        input.style.height = `${Math.max(next, minHeight)}px`;
+        input.style.overflowY = input.scrollHeight > maxHeight ? 'auto' : 'hidden';
+      };
+
+      autoResize();
+      syncButtonState();
+
+      input.addEventListener('input', () => {
+        autoResize();
+        syncButtonState();
+      });
+
+      input.addEventListener('keydown', (e) => {
+        if (e.isComposing) return;
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          autoResize();
+          syncButtonState();
+          if (!button.disabled) {
+            button.click();
+            setTimeout(() => input.focus(), 50);
+          }
+        }
+      });
+
+      button.addEventListener('click', () => {
+        setTimeout(autoResize, 0);
+        setTimeout(() => input.focus(), 50);
+      });
+    });
+  }
+
+  /**
+   * Handle outside clicks to close advanced settings
+   */
+  function handleAdvancedSettingsOutsideClick(event) {
+    const aBtn = document.getElementById('advanced-settings-btn');
+    const aCollapse = document.getElementById('advanced-settings-collapse');
+
+    // Check if the panel is currently displayed
+    if (aBtn && aCollapse && aCollapse.style.display !== 'none') {
+      // ⚠️ FIX: Ignore clicks on portal elements (like dropdown menus)
+      // Standard Dash/React-Select menus and other overlays are often appended to body
+      const isPortalClick = event.target.closest('.Select-menu-outer') ||
+        event.target.closest('.VirtualizedSelect__menu') ||
+        event.target.closest('.rc-slider-tooltip') ||
+        event.target.closest('.Select-option') ||
+        event.target.closest('.VirtualizedSelectOption');
+
+      if (isPortalClick) return;
+
+      // If click is outside both button and panel
+      if (!aCollapse.contains(event.target) && !aBtn.contains(event.target)) {
+        // Find close button or click main button to toggle
+        const closeBtn = document.getElementById('close-advanced-settings-btn');
+        if (closeBtn) {
+          closeBtn.click();
+        } else {
+          aBtn.click();
+        }
+      }
+    }
+  }
+
+  function setupGraphEmptyState() {
+    const container = document.getElementById('cy-graph-container');
+    const emptyState = document.getElementById('graph-empty-state');
+    if (!container || !emptyState) return;
+    if (container._emptyStateInitialized) return;
+    container._emptyStateInitialized = true;
+
+    function update() {
+      const submitBtn = document.getElementById('submit-button');
+      const isRunning = submitBtn && submitBtn.disabled;
+      const isHidden = container.style.visibility !== 'visible';
+      emptyState.style.display = (isHidden && !isRunning) ? 'flex' : 'none';
+
+      if (!isHidden) {
+        setTimeout(function () {
+          window.dispatchEvent(new Event('resize'));
+          const cyEl = document.getElementById('cy');
+          if (cyEl && netmedexChatGraph()) {
+            try {
+              netmedexChatGraph().resize();
+              netmedexChatGraph().fit(undefined, 60);
+            } catch (e) { }
+          }
+        }, 150);
+      }
+    }
+
+    update();
+    const obs = new MutationObserver(update);
+    obs.observe(container, { attributes: true, attributeFilter: ['style'] });
+    const submitBtn = document.getElementById('submit-button');
+    if (submitBtn) obs.observe(submitBtn, { attributes: true, attributeFilter: ['disabled'] });
+  }
+
+  function init() {
+    setupChatAutoScroll();
+    setupChatInputBehavior();
+    makeLegendDraggable();
+    setupGraphEmptyState();
+  }
+
+  // Bind outside click listener once
+  if (!window._netmedex_outside_click_bound) {
+    document.addEventListener('click', handleAdvancedSettingsOutsideClick);
+    window._netmedex_outside_click_bound = true;
+  }
+
+  // Initial call
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+
+  // Throttled observer for dynamic elements
+  let timeout = null;
+  const bodyObserver = new MutationObserver(() => {
+    if (timeout) return;
+    timeout = setTimeout(() => {
+      init();
+      timeout = null;
+    }, 500); // Only check twice per second max
+  });
+  bodyObserver.observe(document.body, { childList: true, subtree: true });
+})();
+
+// --- RELATIONSHIP CATEGORY TOGGLE & FINE-TUNE HANDLERS ---
+// Inline notice next to a Causal Only button ("" removes it).
+function netmedexShowCausalNotice(anchorBtn, message) {
+  document.querySelectorAll(".causal-only-notice").forEach((el) => el.remove());
+  if (!message || !anchorBtn) return;
+  const note = document.createElement("div");
+  note.className = "causal-only-notice small text-muted mt-1";
+  note.setAttribute("role", "status");
+  note.textContent = "⚠ " + message;
+  (anchorBtn.parentElement || anchorBtn).insertAdjacentElement("afterend", note);
+  setTimeout(() => note.remove(), 8000);
+}
+
+(function initRelCategoryHandlers() {
+  const REL_CATEGORIES = {
+    activation: ["activates", "promotes", "upregulates", "induces", "stimulates", "enhances", "increases", "triggers", "accelerates"],
+    inhibition: ["inhibits", "suppresses", "downregulates", "blocks", "decreases", "attenuates", "reduces", "prevents", "reverses", "represses"],
+    regulation: ["regulates", "modifies", "targets", "expresses", "interacts_with", "affects", "controls", "mediates"],
+    treatment: ["treats", "prevents", "cures", "ameliorates", "alleviates", "causes", "triggers", "leads_to", "therapeutic", "relieves"],
+    interaction: ["associated_with", "binds_to", "correlates_with", "co-occurs", "complex_with", "homolog_to", "interacts"],
+    cooccurrence: ["co_mention", "co-mention", "cooccurrence", "node", "community", "semantic"]
+  };
+  // Every relation belongs to exactly one category, so each chip hides all of
+  // its edges. Lists overlapped (prevents, triggers) and missed relations:
+  // related_to and interacts_with stayed visible with Association off, and
+  // phosphorylates, carries, metabolizes ... had no chip at all. Symmetric
+  // relations (netmedex/relation_types.py) are associations, as in Causal Only;
+  // any other directional relation counts as regulation.
+  const SYMMETRIC = new Set(["interacts_with", "associated_with", "co_occurs_with", "correlates_with",
+    "binds_to", "complexes_with", "complex_with", "related_to", "co_occurs", "correlated_with",
+    "homolog_to", "interacts"]);
+  const ORDER = ["cooccurrence", "inhibition", "activation", "treatment", "interaction", "regulation"];
+  const norm = (r) => String(r).toLowerCase().trim().replace(/[\s-]+/g, "_");
+  const CATEGORY_OF = new Map();
+  for (const cat of ORDER) {
+    for (const r of REL_CATEGORIES[cat]) if (!CATEGORY_OF.has(norm(r))) CATEGORY_OF.set(norm(r), cat);
+  }
+  function categoryOf(rel) {
+    const r = norm(rel);
+    if (SYMMETRIC.has(r)) return "interaction";
+    return CATEGORY_OF.get(r) || "regulation";
+  }
+  window.netmedexRelationCategory = categoryOf;
+
+  document.addEventListener("click", function (e) {
+    // 1) Category badge button click
+    const catBtn = e.target.closest(".rel-cat-btn");
+    if (catBtn) {
+      e.preventDefault();
+      const cat = catBtn.getAttribute("data-cat");
+      const isCurrentlyActive = catBtn.classList.contains("active");
+      const targetState = !isCurrentlyActive;
+      catBtn.classList.toggle("active", targetState);
+
+      const container = document.getElementById("graph-visible-edge-types");
+      if (container) {
+        const checkboxes = container.querySelectorAll('input[type="checkbox"]');
+        checkboxes.forEach((cb) => {
+          if (categoryOf(cb.value) === cat && cb.checked !== targetState) {
+            cb.click();
+          }
+        });
+      }
+      return;
+    }
+
+    // 2) Select All click
+    const selectAllBtn = e.target.closest("#rel-select-all-btn");
+    if (selectAllBtn) {
+      e.preventDefault();
+      const container = document.getElementById("graph-visible-edge-types");
+      if (container) {
+        const checkboxes = container.querySelectorAll('input[type="checkbox"]');
+        checkboxes.forEach((cb) => {
+          if (!cb.checked) cb.click();
+        });
+      }
+      document.querySelectorAll(".rel-cat-btn").forEach((btn) => btn.classList.add("active"));
+      const quickCausalBtn = document.getElementById("quick-causal-edges-btn");
+      if (quickCausalBtn) { quickCausalBtn.classList.remove("active"); quickCausalBtn.setAttribute("aria-pressed", "false"); }
+      window._netmedexCausalOnlyActive = false;
+      return;
+    }
+
+    // 2b) Causal Only preset click (#rel-causal-only-btn or #quick-causal-edges-btn)
+    const causalOnlyBtn = e.target.closest("#rel-causal-only-btn, #quick-causal-edges-btn");
+    if (causalOnlyBtn) {
+      e.preventDefault();
+      // Same categories as the chips: associations and co-mentions are non-causal.
+      const nonCausalSet = {
+        has: (r) => ["interaction", "cooccurrence"].includes(categoryOf(r)),
+      };
+
+      const container = document.getElementById("graph-visible-edge-types");
+      const quickCausalBtn = document.getElementById("quick-causal-edges-btn");
+      const turnOffCausalOnly = Boolean(window._netmedexCausalOnlyActive) && causalOnlyBtn.id === "quick-causal-edges-btn";
+
+      // A co-mention graph (built without Semantic Analysis) has no directional
+      // relation at all: applying the preset would hide every edge with no
+      // explanation. Leave the view as it is and say why instead.
+      if (!turnOffCausalOnly && container) {
+        const hasCausal = Array.from(container.querySelectorAll('input[type="checkbox"]')).some((cb) =>
+          !nonCausalSet.has(String(cb.value).toLowerCase().trim().replace(/[\s-]+/g, "_")));
+        if (!hasCausal) {
+          netmedexShowCausalNotice(causalOnlyBtn,
+            "This network has no directional (causal) relations — all edges are co-mentions or associations. " +
+            "Rebuild it with Semantic Analysis to filter by mechanism.");
+          return;
+        }
+      }
+      netmedexShowCausalNotice(causalOnlyBtn, "");
+      // Keep any active pathway focus & arranged layout intact: apply_graph_visual_filters
+      // automatically filters out hidden non-causal edges from the spotlighted pathways.
+
+      if (container) {
+        const checkboxes = container.querySelectorAll('input[type="checkbox"]');
+        checkboxes.forEach((cb) => {
+          const val = String(cb.value).toLowerCase().trim().replace(/[\s-]+/g, "_");
+          const shouldCheck = turnOffCausalOnly ? true : !nonCausalSet.has(val);
+          if (cb.checked !== shouldCheck) {
+            cb.click();
+          }
+        });
+      }
+      window._netmedexCausalOnlyActive = !turnOffCausalOnly;
+      if (quickCausalBtn) {
+        quickCausalBtn.classList.toggle("active", !turnOffCausalOnly);
+        quickCausalBtn.setAttribute("aria-pressed", turnOffCausalOnly ? "false" : "true");
+      }
+      document.querySelectorAll(".rel-cat-btn").forEach((btn) => {
+        const cat = btn.getAttribute("data-cat");
+        if (turnOffCausalOnly) {
+          btn.classList.add("active");
+        } else {
+          btn.classList.toggle("active", cat !== "interaction" && cat !== "cooccurrence");
+        }
+      });
+      return;
+    }
+
+    // 3) Clear All click
+    const clearAllBtn = e.target.closest("#rel-clear-all-btn");
+    if (clearAllBtn) {
+      e.preventDefault();
+      const container = document.getElementById("graph-visible-edge-types");
+      if (container) {
+        const checkboxes = container.querySelectorAll('input[type="checkbox"]');
+        checkboxes.forEach((cb) => {
+          if (cb.checked) cb.click();
+        });
+      }
+      document.querySelectorAll(".rel-cat-btn").forEach((btn) => btn.classList.remove("active"));
+      const quickCausalBtn = document.getElementById("quick-causal-edges-btn");
+      if (quickCausalBtn) { quickCausalBtn.classList.remove("active"); quickCausalBtn.setAttribute("aria-pressed", "false"); }
+      window._netmedexCausalOnlyActive = false;
+      return;
+    }
+  });
+
+  // Sync category buttons state when individual checkboxes are checked/unchecked
+  document.addEventListener("change", function (e) {
+    if (!e.target || !e.target.closest || !e.target.closest("#graph-visible-edge-types")) return;
+    const container = document.getElementById("graph-visible-edge-types");
+    if (!container) return;
+    const checkboxes = Array.from(container.querySelectorAll('input[type="checkbox"]'));
+    document.querySelectorAll(".rel-cat-btn").forEach((btn) => {
+      const cat = btn.getAttribute("data-cat");
+      const hasAnyChecked = checkboxes.some((cb) => cb.checked && categoryOf(cb.value) === cat);
+      btn.classList.toggle("active", hasAnyChecked);
+    });
+  });
+})();
+
+// --- INSTANT SIDEBAR TAB SWITCHER ---
+// Guarantees immediate zero-lag panel switching on tab click,
+// preventing any UI lockup from backend callback queueing.
+(function initSidebarTabSwitcher() {
+  const hiddenStyle = "position: absolute; top: -9999px; left: -9999px; visibility: hidden; height: 0px; width: 100%; overflow: hidden;";
+  const visibleStyle = "display: block;";
+
+  function switchTab(tabName) {
+    const searchPanel = document.getElementById("search-panel");
+    const graphPanel = document.getElementById("graph-settings-panel");
+    const chatPanel = document.getElementById("chat-panel-container");
+    const sidebarContainer = document.getElementById("sidebar-container");
+
+    if (tabName === "graph") {
+      if (searchPanel) searchPanel.style.cssText = hiddenStyle;
+      if (graphPanel) graphPanel.style.cssText = visibleStyle;
+      if (chatPanel) chatPanel.style.cssText = hiddenStyle;
+      if (sidebarContainer) sidebarContainer.className = "sidebar graph-mode";
+    } else if (tabName === "chat") {
+      if (searchPanel) searchPanel.style.cssText = hiddenStyle;
+      if (graphPanel) graphPanel.style.cssText = hiddenStyle;
+      if (chatPanel) chatPanel.style.cssText = visibleStyle;
+      if (sidebarContainer) sidebarContainer.className = "sidebar chat-mode";
+    } else if (tabName === "search") {
+      if (searchPanel) searchPanel.style.cssText = visibleStyle;
+      if (graphPanel) graphPanel.style.cssText = hiddenStyle;
+      if (chatPanel) chatPanel.style.cssText = hiddenStyle;
+      if (sidebarContainer) sidebarContainer.className = "sidebar";
+    }
+  }
+
+  document.addEventListener("click", function (e) {
+    const navLink = e.target.closest("#sidebar-panel-toggle .nav-link");
+    if (!navLink) return;
+    const text = (navLink.textContent || "").toLowerCase();
+    if (text.includes("graph")) {
+      switchTab("graph");
+    } else if (text.includes("chat")) {
+      switchTab("chat");
+    } else if (text.includes("search")) {
+      switchTab("search");
+    }
+  });
+
+  // Check initial tab on page load
+  function syncInitialTab() {
+    const activeLink = document.querySelector("#sidebar-panel-toggle .nav-link.active");
+    if (activeLink) {
+      const text = (activeLink.textContent || "").toLowerCase();
+      if (text.includes("graph")) switchTab("graph");
+      else if (text.includes("chat")) switchTab("chat");
+      else if (text.includes("search")) switchTab("search");
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", syncInitialTab);
+  } else {
+    setTimeout(syncInitialTab, 100);
+  }
+})();
+
+// Floating Draggable Chat Window Controller
+(function () {
+  let isDragging = false;
+  let hasMoved = false;
+  let justDragged = false;
+  let startX = 0;
+  let startY = 0;
+  let startLeft = 0;
+  let startTop = 0;
+  let activeDialog = null;
+
+  function getModalDialog() {
+    return document.getElementById("chat-modal");
+  }
+
+  // Handle Dragging via Header (works in both AI Assistant and free-floating modes)
+  document.addEventListener("mousedown", function (e) {
+    const header = e.target.closest("#chat-modal-header, .floating-chat-header");
+    if (!header) return;
+
+    // Ignore clicks on control buttons, inputs, links
+    if (e.target.closest("button, .btn, a, input, textarea")) return;
+
+    activeDialog = getModalDialog();
+    if (!activeDialog || activeDialog.classList.contains("is-maximized")) {
+      activeDialog = null;
+      return;
+    }
+
+    const rect = activeDialog.getBoundingClientRect();
+    isDragging = true;
+    hasMoved = false;
+    startX = e.clientX;
+    startY = e.clientY;
+    startLeft = rect.left;
+    startTop = rect.top;
+
+    e.preventDefault();
+  });
+
+  document.addEventListener("mousemove", function (e) {
+    if (!isDragging || !activeDialog) return;
+
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+
+    if (!hasMoved) {
+      if (Math.abs(dx) <= 3 && Math.abs(dy) <= 3) return;
+      hasMoved = true;
+      // Switch from right/bottom CSS position to explicit left/top coordinates
+      activeDialog.style.position = "fixed";
+      activeDialog.style.right = "auto";
+      activeDialog.style.bottom = "auto";
+      activeDialog.style.margin = "0";
+      activeDialog.classList.add("is-dragging");
+    }
+
+    let newLeft = startLeft + dx;
+    let newTop = startTop + dy;
+
+    // Viewport bounds: keep header visible within window
+    const maxLeft = Math.max(0, window.innerWidth - 120);
+    const maxTop = Math.max(0, window.innerHeight - 44);
+
+    newLeft = Math.max(0, Math.min(newLeft, maxLeft));
+    newTop = Math.max(0, Math.min(newTop, maxTop));
+
+    activeDialog.style.left = newLeft + "px";
+    activeDialog.style.top = newTop + "px";
+  });
+
+  document.addEventListener("mouseup", function () {
+    if (isDragging && activeDialog) {
+      isDragging = false;
+      activeDialog.classList.remove("is-dragging");
+      if (hasMoved) {
+        justDragged = true;
+        setTimeout(function () { justDragged = false; }, 60);
+      }
+      hasMoved = false;
+    }
+  });
+
+  // AI assistant (top right of the network) vs free floating window; the
+  // internal value "strip" is the assistant. Remembered per browser.
+  const LAYOUT_KEY = "netmedex.chatLayout";
+  function preferredLayout() {
+    try {
+      return localStorage.getItem(LAYOUT_KEY) === "float" ? "float" : "strip";
+    } catch (err) {
+      return "strip";
+    }
+  }
+  // The strip changes the graph's width without a window resize; Cytoscape
+  // only re-measures its canvas on window resize.
+  let resizeTimer = null;
+  function refitGraph() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      window.dispatchEvent(new Event("resize"));
+      const cy = typeof netmedexChatGraph === "function" ? netmedexChatGraph() : null;
+      if (cy) cy.resize();
+    }, 60);
+  }
+  const WIDTH_KEY = "netmedex.chatStripWidth";
+  function applyStripWidth(dialog, width) {
+    if (!dialog) return;
+    if (width) dialog.style.setProperty("--chat-strip-width", width + "px");
+    else dialog.style.removeProperty("--chat-strip-width");
+  }
+  function storedStripWidth() {
+    try {
+      const w = parseInt(localStorage.getItem(WIDTH_KEY) || "", 10);
+      return w >= 320 ? w : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  // Drag the strip's left edge to resize it.
+  let resizing = null;
+  document.addEventListener("mousedown", function (e) {
+    if (!e.target.closest(".chat-strip-resizer")) return;
+    const dialog = getModalDialog();
+    if (!dialog || !dialog.classList.contains("is-assistant")) return;
+    resizing = { dialog: dialog, right: dialog.getBoundingClientRect().right };
+    document.body.classList.add("chat-strip-resizing");
+    e.preventDefault();
+  });
+  document.addEventListener("mousemove", function (e) {
+    if (!resizing) return;
+    const max = Math.floor(window.innerWidth * 0.7);
+    const width = Math.max(320, Math.min(max, Math.round(resizing.right - e.clientX)));
+    resizing.width = width;
+    applyStripWidth(resizing.dialog, width);
+    if (resizing.dialog.style.left && resizing.dialog.style.left !== "auto") {
+      resizing.dialog.style.left = Math.max(0, Math.round(resizing.right - width)) + "px";
+    }
+  });
+  document.addEventListener("mouseup", function () {
+    if (!resizing) return;
+    document.body.classList.remove("chat-strip-resizing");
+    if (resizing.width) {
+      try {
+        localStorage.setItem(WIDTH_KEY, String(resizing.width));
+      } catch (err) {
+        /* the width lasts until reload */
+      }
+    }
+    resizing = null;
+    refitGraph();
+  });
+
+  function applyLayout(dialog, layout) {
+    if (!dialog) return;
+    applyStripWidth(dialog, storedStripWidth());
+    const strip = layout === "strip";
+    dialog.classList.toggle("is-assistant", strip);
+    // Clear positions and sizes left over from dragging / resizing the other mode.
+    ["position", "left", "top", "right", "bottom", "margin", "width", "height"].forEach(
+      function (prop) { dialog.style.removeProperty(prop); }
+    );
+    const icon = document.getElementById("floating-chat-layout-icon");
+    if (icon) icon.className = strip ? "bi bi-window" : "bi bi-layout-sidebar";
+    const btn = document.getElementById("floating-chat-layout-btn");
+    if (btn) {
+      btn.title = strip
+        ? "Switch to a free floating window / 切換為浮動視窗"
+        : "Back to the AI assistant at the top right / 改回右上角 AI 助手";
+    }
+    refitGraph();
+  }
+
+  // Tables in the chat window: give each cell its column name so a table too
+  // wide for the window can be shown as one labelled card per row (CSS).
+  function labelTables(root) {
+    root.querySelectorAll(".message-text table:not(.chat-table-stacked)").forEach(function (table) {
+      const heads = Array.from(table.querySelectorAll("thead th")).map(function (th) {
+        return th.textContent.trim();
+      });
+      if (heads.length < 3) return;
+      table.querySelectorAll("tbody tr").forEach(function (tr) {
+        Array.from(tr.children).forEach(function (td, i) {
+          if (heads[i]) td.setAttribute("data-label", heads[i]);
+        });
+      });
+      table.classList.add("chat-table-stacked");
+    });
+  }
+
+  // Opening, closing and resizing the strip all change the graph's width.
+  function watchDialog() {
+    const dialog = getModalDialog();
+    if (!dialog) {
+      setTimeout(watchDialog, 500);
+      return;
+    }
+    applyLayout(dialog, preferredLayout());
+    const content = document.getElementById("modal-chat-content") || dialog;
+    labelTables(content);
+    new MutationObserver(function () { labelTables(content); }).observe(content, {
+      childList: true,
+      subtree: true,
+    });
+    new MutationObserver(refitGraph).observe(dialog, {
+      attributes: true,
+      attributeFilter: ["style", "class"],
+    });
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(function () {
+        if (dialog.classList.contains("is-assistant")) refitGraph();
+      }).observe(dialog);
+    }
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", watchDialog);
+  } else {
+    watchDialog();
+  }
+
+  // Keep body.chat-assistant-on in sync with the floating chat modal state;
+  // do not auto-open the floating chat modal when a graph is on the canvas,
+  // so users stay undisturbed in the Graph panel until they explicitly pop it out.
+  function isOpen(dialog) {
+    return dialog && dialog.style.display && dialog.style.display !== "none";
+  }
+  function syncOpenClass() {
+    const dialog = getModalDialog();
+    document.body.classList.toggle(
+      "chat-assistant-on",
+      Boolean(isOpen(dialog) && dialog.classList.contains("is-assistant"))
+    );
+  }
+  setInterval(syncOpenClass, 1500);
+  function setMinimized(dialog, on) {
+    if (on && dialog.classList.contains("is-maximized")) {
+      dialog.classList.remove("is-maximized");
+      const maxIcon = document.getElementById("floating-chat-maximize-icon");
+      if (maxIcon) maxIcon.className = "bi bi-arrows-fullscreen";
+      const maxBtn = document.getElementById("floating-chat-maximize-btn");
+      if (maxBtn) maxBtn.title = "Maximize Window";
+    }
+    dialog.classList.toggle("is-minimized", on);
+    const icon = document.getElementById("floating-chat-minimize-icon");
+    if (icon) icon.className = on ? "bi bi-square" : "bi bi-dash-lg";
+    const minBtn = document.getElementById("floating-chat-minimize-btn");
+    if (minBtn) minBtn.title = on ? "Restore Window" : "Minimize Window";
+  }
+  // X on the resident assistant minimizes it instead of closing it.
+  document.addEventListener("click", function (e) {
+    if (!e.target.closest("#close-modal-btn")) return;
+    const dialog = getModalDialog();
+    if (!dialog || !dialog.classList.contains("is-assistant")) return;
+    e.stopPropagation();
+    e.preventDefault();
+    setMinimized(dialog, true);
+  }, true);
+  document.addEventListener("click", function (e) {
+    if (e.target.closest("#floating-chat-dock-btn") || e.target.closest("#expand-chat-btn")) {
+      setTimeout(syncOpenClass, 300);
+    }
+  });
+
+  // Minimize, Maximize & Popout Actions
+  document.addEventListener("click", function (e) {
+    const layoutBtn = e.target.closest("#floating-chat-layout-btn");
+    if (layoutBtn) {
+      e.stopPropagation();
+      const dialog = getModalDialog();
+      if (!dialog) return;
+      const next = dialog.classList.contains("is-assistant") ? "float" : "strip";
+      try {
+        localStorage.setItem(LAYOUT_KEY, next);
+      } catch (err) {
+        /* private mode: the choice lasts until reload */
+      }
+      if (dialog.classList.contains("is-maximized")) {
+        dialog.classList.remove("is-maximized");
+        const maxIcon = document.getElementById("floating-chat-maximize-icon");
+        if (maxIcon) maxIcon.className = "bi bi-arrows-fullscreen";
+      }
+      applyLayout(dialog, next);
+      return;
+    }
+
+    const minBtn = e.target.closest("#floating-chat-minimize-btn");
+    if (minBtn) {
+      e.stopPropagation();
+      const dialog = getModalDialog();
+      if (!dialog) return;
+      setMinimized(dialog, !dialog.classList.contains("is-minimized"));
+      return;
+    }
+
+    const maxBtn = e.target.closest("#floating-chat-maximize-btn");
+    if (maxBtn) {
+      e.stopPropagation();
+      const dialog = getModalDialog();
+      if (!dialog) return;
+      if (dialog.classList.contains("is-minimized")) {
+        dialog.classList.remove("is-minimized");
+        const minIcon = document.getElementById("floating-chat-minimize-icon");
+        if (minIcon) minIcon.className = "bi bi-dash-lg";
+      }
+      const isMax = dialog.classList.toggle("is-maximized");
+      const icon = document.getElementById("floating-chat-maximize-icon");
+      if (icon) {
+        icon.className = isMax ? "bi bi-fullscreen-exit" : "bi bi-arrows-fullscreen";
+      }
+      maxBtn.title = isMax ? "Restore Size" : "Maximize Window";
+      return;
+    }
+
+    const dockBtn = e.target.closest("#floating-chat-dock-btn");
+    if (dockBtn) {
+      // Do not stop propagation so Dash receives the click and updates sidebar tab
+      const dialog = getModalDialog();
+      if (dialog) {
+        setMinimized(dialog, false);
+        dialog.style.display = "none";
+      }
+      return;
+    }
+
+    // If user clicks the header while minimized, restore it (unless they just dragged it)
+    const header = e.target.closest("#chat-modal-header, .floating-chat-header");
+    if (header && !e.target.closest("button, .btn, a, input, textarea")) {
+      if (justDragged) return;
+      const dialog = getModalDialog();
+      if (dialog && dialog.classList.contains("is-minimized")) {
+        dialog.classList.remove("is-minimized");
+        const icon = document.getElementById("floating-chat-minimize-icon");
+        if (icon) icon.className = "bi bi-dash-lg";
+      }
+    }
+  });
+
+  // When Expand Chat is clicked, ensure the modal is restored to unminimized state
+  document.addEventListener("click", function (e) {
+    const expandBtn = e.target.closest("#expand-chat-btn");
+    if (expandBtn) {
+      setTimeout(function () {
+        const dialog = getModalDialog();
+        if (dialog) {
+          dialog.classList.remove("is-minimized");
+          const icon = document.getElementById("floating-chat-minimize-icon");
+          if (icon) icon.className = "bi bi-dash-lg";
+        }
+      }, 50);
+    }
+  });
+})();
+
+// Highlighted Subnetwork Detector
+function netmedexGetHighlightedElements() {
+  const cy = netmedexChatGraph();
+  if (!cy) return null;
+
+  const totalVisibleNodes = cy.nodes().filter(function (node) {
+    return !node.isParent() && node.style("display") !== "none";
+  });
+
+  if (!totalVisibleNodes || totalVisibleNodes.length === 0) return null;
+
+  // 1. Explicitly selected nodes
+  const selectedNodes = totalVisibleNodes.filter(":selected");
+
+  // 2. Nodes with opacity > 0.5 (dimmed background nodes have opacity 0.2 or 0.06)
+  const highOpacityNodes = totalVisibleNodes.filter(function (node) {
+    const op = parseFloat(node.style("opacity"));
+    return !isNaN(op) && op > 0.5;
+  });
+
+  let targetNodes = null;
+  if (selectedNodes.length > 0 && selectedNodes.length < totalVisibleNodes.length) {
+    targetNodes = selectedNodes;
+  } else if (highOpacityNodes.length > 0 && highOpacityNodes.length < totalVisibleNodes.length) {
+    targetNodes = highOpacityNodes;
+  } else if (Array.isArray(window._netmedexFocusedNodeIds) && window._netmedexFocusedNodeIds.length > 0) {
+    const focusedSet = new Set(window._netmedexFocusedNodeIds.map(String));
+    const focusedNodes = totalVisibleNodes.filter(function (node) {
+      return focusedSet.has(String(node.id()));
+    });
+    if (focusedNodes.length > 0) {
+      targetNodes = focusedNodes;
+    }
+  }
+
+  if (!targetNodes || targetNodes.length === 0) {
+    return null;
+  }
+
+  // Find edges exclusively connecting between the targetNodes
+  const connectedEdges = targetNodes.connectedEdges().filter(function (edge) {
+    if (edge.style("display") === "none") return false;
+    const op = parseFloat(edge.style("opacity"));
+    if (!isNaN(op) && op <= 0.15) return false;
+    return targetNodes.contains(edge.source()) && targetNodes.contains(edge.target());
+  });
+
+  return {
+    nodes: targetNodes,
+    edges: connectedEdges,
+    all: targetNodes.union(connectedEdges),
+    totalCount: totalVisibleNodes.length
+  };
+}
+
+window.netmedexGetHighlightedElements = netmedexGetHighlightedElements;
+
+// Subnetwork Re-layout Controller
+function netmedexRelayoutSubnetwork(layoutName, repulsion) {
+  const cy = netmedexChatGraph();
+  if (!cy) return false;
+
+  const highlighted = netmedexGetHighlightedElements();
+  let targetElements = null;
+  let targetNodes = null;
+
+  if (highlighted) {
+    targetNodes = highlighted.nodes;
+    targetElements = highlighted.all;
+  } else {
+    // Fallback: all visible non-parent nodes if called explicitly
+    const allVis = cy.nodes().filter(function (n) {
+      return !n.isParent() && n.style("display") !== "none";
+    });
+    if (!allVis || allVis.length === 0) return false;
+    targetNodes = allVis;
+    const allEdges = allVis.connectedEdges().filter(function (e) {
+      return e.style("display") !== "none";
+    });
+    targetElements = allVis.union(allEdges);
+  }
+
+  if (!targetNodes || targetNodes.length === 0) return false;
+
+  if (targetNodes.length === 1) {
+    netmedexFocusCollection(cy, targetNodes, 100, 1.45);
+    return true;
+  }
+
+  if (layoutName) {
+    window._netmedexCurrentLayout = layoutName;
+  }
+  const name = (layoutName || window._netmedexCurrentLayout || "fcose").toLowerCase();
+  const rep = (typeof repulsion === "number" && repulsion > 0) ? repulsion : 90000;
+  const isSmallSubnetwork = targetNodes.length <= 80;
+
+  cy.stop();
+
+  let layoutOptions = {
+    name: "cose",
+    animate: true,
+    animationDuration: 650,
+    fit: true,
+    padding: 80,
+    randomize: isSmallSubnetwork,
+    componentSpacing: 110,
+    nodeRepulsion: rep,
+    nodeOverlap: 40,
+    idealEdgeLength: 160,
+    edgeElasticity: 100,
+    gravity: 0.25,
+    nodeDimensionsIncludeLabels: true,
+  };
+
+  if (name === "circle") {
+    layoutOptions = {
+      name: "circle",
+      animate: true,
+      animationDuration: 650,
+      fit: true,
+      padding: 80,
+      avoidOverlap: true,
+      spacingFactor: 1.45,
+      nodeDimensionsIncludeLabels: true,
+    };
+  } else if (name === "concentric") {
+    layoutOptions = {
+      name: "concentric",
+      animate: true,
+      animationDuration: 650,
+      fit: true,
+      padding: 80,
+      minNodeSpacing: 80,
+      spacingFactor: 1.3,
+      avoidOverlap: true,
+      nodeDimensionsIncludeLabels: true,
+    };
+  } else if (name === "pathway_lr") {
+    // Left-to-Right layered Pathway Flow: Start node(s) A on the far left,
+    // intermediate hop-2/3/4 nodes layered in middle columns, End node(s) B on the far right.
+    const activePaths = Array.isArray(window._netmedexActivePaths) ? window._netmedexActivePaths : [];
+    const targetIdSet = new Set();
+    targetNodes.forEach((n) => targetIdSet.add(String(n.id())));
+
+    const startIds = new Set();
+    const endIds = new Set();
+    const ratioSamples = new Map(); // nodeId -> array of normalized x ratios in (0, 1)
+
+    for (const item of activePaths) {
+      const p = (item && Array.isArray(item.path)) ? item.path.map(String) : [];
+      if (p.length < 2) continue;
+      if (targetIdSet.has(p[0])) startIds.add(p[0]);
+      if (targetIdSet.has(p[p.length - 1])) endIds.add(p[p.length - 1]);
+      const L = p.length - 1;
+      for (let idx = 1; idx < L; idx++) {
+        const mid = p[idx];
+        if (!targetIdSet.has(mid)) continue;
+        if (!ratioSamples.has(mid)) ratioSamples.set(mid, []);
+        ratioSamples.get(mid).push(idx / L);
+      }
+    }
+
+    // Fallback if no explicit active paths: infer starts/ends from in/out-degree
+    if (startIds.size === 0 && targetNodes.length > 0) {
+      const roots = Array.isArray(window._netmedexActiveSubnetworkRoots)
+        ? window._netmedexActiveSubnetworkRoots.map(String).filter((id) => targetIdSet.has(id))
+        : [];
+      if (roots.length > 0) startIds.add(roots[0]);
+      else startIds.add(String(targetNodes.eq(0).id()));
+    }
+    if (endIds.size === 0 && targetNodes.length > 1) {
+      const lastId = String(targetNodes.eq(targetNodes.length - 1).id());
+      if (!startIds.has(lastId)) endIds.add(lastId);
+    }
+
+    // Bucket nodes into clean left-to-right columns
+    const colBuckets = new Map(); // bucketKey (0..100) -> [nodeId]
+    const pushBucket = (key, nid) => {
+      if (!colBuckets.has(key)) colBuckets.set(key, []);
+      colBuckets.get(key).push(nid);
+    };
+
+    targetNodes.forEach((n) => {
+      const nid = String(n.id());
+      if (startIds.has(nid)) {
+        pushBucket(0, nid);
+      } else if (endIds.has(nid)) {
+        pushBucket(100, nid);
+      } else {
+        const samples = ratioSamples.get(nid);
+        let ratio = 0.5;
+        if (samples && samples.length > 0) {
+          ratio = samples.reduce((a, b) => a + b, 0) / samples.length;
+        }
+        // Quantize into crisp intermediate columns (e.g. 25, 33, 50, 67, 75)
+        const quantized = Math.max(15, Math.min(85, Math.round(ratio * 6) * (100 / 6)));
+        pushBucket(Math.round(quantized), nid);
+      }
+    });
+
+    const sortedCols = Array.from(colBuckets.keys()).sort((a, b) => a - b);
+    const numCols = Math.max(sortedCols.length, 2);
+    const colSpacing = numCols <= 3 ? 340 : 250;
+    const totalWidth = (numCols - 1) * colSpacing;
+    const yStep = 125;
+
+    // Anchor around current bounding box center so layout stays in frame
+    const bb = targetNodes.boundingBox();
+    const originX = (bb && Number.isFinite(bb.x1)) ? bb.x1 : 0;
+    const centerY = (bb && Number.isFinite(bb.y1) && Number.isFinite(bb.y2)) ? (bb.y1 + bb.y2) / 2 : 0;
+
+    const posMap = new Map();
+    sortedCols.forEach((colKey, colIdx) => {
+      const nodesInCol = colBuckets.get(colKey);
+      // Place higher-degree / central nodes near the middle or sorted deterministically
+      nodesInCol.sort((a, b) => {
+        const na = cy.getElementById(a);
+        const nb = cy.getElementById(b);
+        return (nb.degree(false) || 0) - (na.degree(false) || 0);
+      });
+      const x = originX + (numCols === 1 ? 0 : (colIdx / (numCols - 1)) * totalWidth);
+      const count = nodesInCol.length;
+      nodesInCol.forEach((nid, rowIdx) => {
+        const y = centerY + (rowIdx - (count - 1) / 2) * yStep;
+        posMap.set(nid, { x, y });
+      });
+    });
+
+    layoutOptions = {
+      name: "preset",
+      positions: function (node) {
+        return posMap.get(String(node.id())) || node.position();
+      },
+      animate: true,
+      animationDuration: 650,
+      fit: true,
+      padding: 80,
+    };
+  } else if (name === "hierarchical") {
+    // Infer upstream root nodes (A in A -> B -> C) for top-down biological cascade
+    const candidateRootIds = Array.isArray(window._netmedexActiveSubnetworkRoots)
+      ? window._netmedexActiveSubnetworkRoots.map(String)
+      : [];
+    let rootNodes = targetNodes.filter(function (n) {
+      return candidateRootIds.includes(String(n.id()));
+    });
+    if (!rootNodes || rootNodes.length === 0) {
+      // Fallback: nodes in targetNodes with zero incoming edges within targetElements
+      const inDegreeZero = targetNodes.filter(function (n) {
+        const inc = n.incomers("edge").filter(function (e) {
+          return targetElements.contains(e);
+        });
+        return inc.length === 0;
+      });
+      if (inDegreeZero && inDegreeZero.length > 0 && inDegreeZero.length < targetNodes.length) {
+        rootNodes = inDegreeZero;
+      } else {
+        rootNodes = targetNodes.eq(0);
+      }
+    }
+    layoutOptions = {
+      name: "breadthfirst",
+      animate: true,
+      animationDuration: 650,
+      fit: true,
+      padding: 80,
+      directed: true,
+      circle: false,
+      avoidOverlap: true,
+      spacingFactor: 1.75,
+      nodeDimensionsIncludeLabels: true,
+      roots: rootNodes,
+    };
+  } else if (name === "breadthfirst") {
+    layoutOptions = {
+      name: "breadthfirst",
+      animate: true,
+      animationDuration: 650,
+      fit: true,
+      padding: 80,
+      directed: false,
+      circle: false,
+      avoidOverlap: true,
+      spacingFactor: 1.6,
+      nodeDimensionsIncludeLabels: true,
+    };
+  } else if (name === "grid") {
+    layoutOptions = {
+      name: "grid",
+      animate: true,
+      animationDuration: 650,
+      fit: true,
+      padding: 80,
+      avoidOverlap: true,
+      condense: false,
+      spacingFactor: 1.35,
+      nodeDimensionsIncludeLabels: true,
+    };
+  } else if (name === "random") {
+    layoutOptions = {
+      name: "random",
+      animate: true,
+      animationDuration: 650,
+      fit: true,
+      padding: 80,
+    };
+  } else if (name === "preset") {
+    netmedexFocusCollection(cy, targetNodes, 90, 1.45);
+    return true;
+  } else if (name === "cose") {
+    // Keep the cose layoutOptions defined above
+  } else {
+    // fcose (default)
+    const hasFcose = typeof cy.layout({ name: "fcose" }) !== "undefined";
+    layoutOptions = {
+      name: hasFcose ? "fcose" : "cose",
+      animate: true,
+      animationDuration: 650,
+      fit: true,
+      padding: 80,
+      randomize: isSmallSubnetwork,
+      quality: "default",
+      nodeSeparation: isSmallSubnetwork ? 140 : 100,
+      idealEdgeLength: isSmallSubnetwork ? 180 : 130,
+      nodeRepulsion: rep,
+      edgeElasticity: 0.45,
+      gravity: isSmallSubnetwork ? 0.08 : 0.15,
+      gravityRange: 3.8,
+      numIter: isSmallSubnetwork ? 2500 : 1000,
+      tile: true,
+      tilingPaddingVertical: 70,
+      tilingPaddingHorizontal: 70,
+      nodeDimensionsIncludeLabels: true,
+    };
+  }
+
+  try {
+    // Use bounded focus after layout instead of unclamped fit so 1-2 node subnetworks
+    // never blow up to 1000%+ zoom.
+    layoutOptions.fit = false;
+    const layout = targetElements.layout(layoutOptions);
+    layout.run();
+    setTimeout(function () {
+      try {
+        netmedexFocusCollection(cy, targetNodes, 90, 1.45);
+      } catch (e) { }
+    }, 700);
+    return true;
+  } catch (err) {
+    console.warn("Subnetwork layout execution warning:", err);
+    try {
+      const fallbackLayout = targetElements.layout({
+        name: "cose",
+        animate: true,
+        animationDuration: 500,
+        fit: true,
+        padding: 70,
+      });
+      fallbackLayout.run();
+      return true;
+    } catch (e2) {
+      return false;
+    }
+  }
+}
+
+window.netmedexRelayoutSubnetwork = netmedexRelayoutSubnetwork;
+
+// Re-layout and A->B->C Flow are on/off toggles (one at a time). Turning one on
+// remembers where the nodes were; turning it off puts them back. A graph rebuild
+// (nodes or edges added/removed) draws fresh positions, so both go back to off.
+const NETMEDEX_ARRANGE_BUTTONS = {
+  "arrange-toggle-btn": null, // the layout chosen in the dropdown next to it
+};
+window._netmedexArrange = { mode: null, saved: null };
+
+function netmedexSetToggleButton(id, on) {
+  const btn = document.getElementById(id);
+  if (!btn) return;
+  btn.classList.toggle("active", Boolean(on));
+  btn.setAttribute("aria-pressed", on ? "true" : "false");
+}
+window.netmedexSetToggleButton = netmedexSetToggleButton;
+
+function netmedexResetArrange() {
+  window._netmedexArrange = { mode: null, saved: null };
+  Object.keys(NETMEDEX_ARRANGE_BUTTONS).forEach((id) => netmedexSetToggleButton(id, false));
+}
+
+function netmedexWatchGraphRebuild(cy) {
+  if (!cy || cy._netmedexArrangeHooked) return;
+  cy._netmedexArrangeHooked = true;
+  cy.on("add remove", function () {
+    if (window._netmedexArrange.mode) netmedexResetArrange();
+    // New positions: Isolate arranges the new graph again.
+    window._netmedexIsolateKey = null;
+  });
+}
+
+// Every automatic or manual re-arrangement goes through here, so the
+// positions from before the first one are kept and can be put back:
+//   arrange-toggle-btn - the Arrange toggle (layout from the dropdown next to it)
+//   "search"  - Enter in Search Nodes; clearing the search puts nodes back
+//   "isolate" - Isolate switched on; switching it off puts nodes back
+// A button mode takes precedence over an automatic one.
+function netmedexCurrentArrangeSig() {
+  const paths = Array.isArray(window._netmedexActivePaths) ? window._netmedexActivePaths : [];
+  const pSig = paths.map((p) => ((p && p.path) || []).join(">")).join("|");
+  const fNodes = Array.isArray(window._netmedexFocusedNodeIds) ? window._netmedexFocusedNodeIds.slice().sort().join(",") : "";
+  return `${window._netmedexCurrentLayout || ""}|${pSig}|${fNodes}`;
+}
+
+function netmedexArrange(mode, layoutName, repulsion) {
+  const cy = netmedexChatGraph();
+  if (!cy) return false;
+  netmedexWatchGraphRebuild(cy);
+  const state = window._netmedexArrange;
+  let saved = state.saved;
+  if (!saved) {
+    saved = {};
+    cy.nodes().forEach(function (n) {
+      if (!n.isParent()) saved[n.id()] = { x: n.position("x"), y: n.position("y") };
+    });
+  }
+  const layout = layoutName || NETMEDEX_ARRANGE_BUTTONS[mode] || undefined;
+  if (!netmedexRelayoutSubnetwork(layout, repulsion)) return false;
+  const isButton = (m) => Object.prototype.hasOwnProperty.call(NETMEDEX_ARRANGE_BUTTONS, m);
+  const next = isButton(mode) || !isButton(state.mode) ? mode : state.mode;
+  window._netmedexArrange = { mode: next, saved: saved, sig: netmedexCurrentArrangeSig() };
+  Object.keys(NETMEDEX_ARRANGE_BUTTONS).forEach((id) => netmedexSetToggleButton(id, id === next));
+  return true;
+}
+window.netmedexArrange = netmedexArrange;
+
+function netmedexEndAutoArrange(mode) {
+  if (window._netmedexArrange.mode === mode) netmedexRestoreArrange();
+}
+window.netmedexEndAutoArrange = netmedexEndAutoArrange;
+
+function netmedexRestoreArrange() {
+  const cy = netmedexChatGraph();
+  const saved = window._netmedexArrange.saved;
+  if (cy && saved) {
+    cy.stop();
+    cy.batch(function () {
+      cy.nodes().forEach(function (n) {
+        const p = saved[n.id()];
+        if (p && !n.isParent()) n.animate({ position: p }, { duration: 500 });
+      });
+    });
+    setTimeout(function () {
+      try { netmedexFocusCollection(cy, cy.nodes(":visible"), 60, 1.45); } catch (e) { }
+    }, 550);
+  }
+  netmedexResetArrange();
+}
+
+document.addEventListener("click", function (e) {
+  const btn = e.target.closest("#arrange-toggle-btn");
+  if (!btn) return;
+  e.preventDefault();
+  const cy = netmedexChatGraph();
+  if (!cy) return;
+  netmedexWatchGraphRebuild(cy);
+  const state = window._netmedexArrange;
+  const curSig = netmedexCurrentArrangeSig();
+  // Only toggle OFF (restore) if the exact same focus/layout is already arranged;
+  // if the paths or focused nodes changed since last arrange, re-arrange immediately on click 1!
+  if (state.mode === btn.id && state.sig === curSig) {
+    netmedexRestoreArrange();
+    return;
+  }
+  // Positions from before the first arrangement are kept, so switching
+  // between Re-layout and Flow still returns to the original view.
+  netmedexArrange(btn.id);
+});
+
+// Also trigger subnetwork relayout when user presses Enter in Search Nodes input
+document.addEventListener("keydown", function (e) {
+  if (e.key === "Enter" && e.target && e.target.id === "graph-node-search") {
+    setTimeout(function () {
+      if (e.target.value.trim()) netmedexArrange("search");
+    }, 300);
+  }
+});
+document.addEventListener("input", function (e) {
+  if (e.target && e.target.id === "graph-node-search" && !e.target.value.trim()) {
+    netmedexEndAutoArrange("search");
+  }
+});
+
+
+// Graph tab sections (<details class="graph-section">): remember which ones the
+// user opened or closed, per browser. Storage may be unavailable (private
+// windows, blocked site data) -- the sections then just use their defaults.
+(function netmedexInitGraphSections() {
+  const KEY = "netmedex.graphSections";
+  const read = () => {
+    try { return JSON.parse(window.localStorage.getItem(KEY) || "{}") || {}; } catch (e) { return {}; }
+  };
+  const write = (state) => {
+    try { window.localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+  };
+  const restore = () => {
+    const state = read();
+    document.querySelectorAll("details.graph-section[id]").forEach((el) => {
+      if (el.dataset.netmedexRestored) return;
+      el.dataset.netmedexRestored = "1";
+      if (Object.prototype.hasOwnProperty.call(state, el.id)) el.open = Boolean(state[el.id]);
+    });
+  };
+  document.addEventListener("toggle", (event) => {
+    const el = event.target;
+    if (!el || !el.classList || !el.classList.contains("graph-section") || !el.id) return;
+    if (!el.dataset.netmedexRestored) return;
+    const state = read();
+    state[el.id] = el.open;
+    write(state);
+  }, true);
+  // Dash renders the layout after this script runs; restore once it appears.
+  const observer = new MutationObserver(() => {
+    if (document.querySelector("details.graph-section[id]")) restore();
+  });
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+})();
+
+
+// Save the network as drawn (current layout, filters, highlights) as an image.
+// Camera menu over the canvas + "Image (PNG)" in the Export section.
+//   whole network: every visible element at up to ~6000 px on the long side
+//   current view:  what is on screen, at 3x the screen resolution
+// A margin is added so labels at the edge are not cut off.
+function netmedexSaveGraphImage(opts) {
+  const cy = netmedexChatGraph();
+  if (!cy || cy.nodes(":visible").length === 0) return false;
+  const format = opts.format === "jpg" ? "jpg" : "png";
+  const transparent = Boolean(opts.transparent) && format === "png";
+  const full = opts.full !== false;
+  let scale = 3;
+  if (full) {
+    const bb = cy.elements(":visible").boundingBox({ includeLabels: true });
+    const longSide = Math.max(bb.w, bb.h, 1);
+    scale = Math.max(1, Math.min(4, 6000 / longSide));
+  }
+  const params = { full: full, scale: scale, output: "base64uri" };
+  if (!transparent) params.bg = "#ffffff";
+  const uri = format === "jpg" ? cy.jpg(Object.assign(params, { quality: 0.95 })) : cy.png(params);
+
+  const stamp = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const name = "netmedex_network_" + stamp.getFullYear() + pad(stamp.getMonth() + 1) + pad(stamp.getDate()) +
+    "-" + pad(stamp.getHours()) + pad(stamp.getMinutes()) + (full ? "" : "_view") + "." + format;
+
+  const img = new Image();
+  img.onload = function () {
+    const margin = Math.round(30 * scale);
+    const canvas = document.createElement("canvas");
+    canvas.width = img.width + 2 * margin;
+    canvas.height = img.height + 2 * margin;
+    const ctx = canvas.getContext("2d");
+    if (!transparent) {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    ctx.drawImage(img, margin, margin);
+    canvas.toBlob(function (blob) {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+    }, format === "jpg" ? "image/jpeg" : "image/png", 0.95);
+  };
+  img.src = uri;
+  return true;
+}
+window.netmedexSaveGraphImage = netmedexSaveGraphImage;
+
+document.addEventListener("click", function (e) {
+  const item = e.target.closest(
+    "#snapshot-png-full, #snapshot-png-view, #snapshot-png-transparent, #snapshot-jpg-full, #export-btn-png"
+  );
+  if (!item) return;
+  e.preventDefault();
+  const options = {
+    "snapshot-png-full": { full: true },
+    "export-btn-png": { full: true },
+    "snapshot-png-view": { full: false },
+    "snapshot-png-transparent": { full: true, transparent: true },
+    "snapshot-jpg-full": { full: true, format: "jpg" },
+  }[item.id];
+  netmedexSaveGraphImage(options);
+});
+
+
+// Paths named in a chat reply are clickable: "A —[inhibits]→ B",
+// "**A** —[rel]→ **B**", "`A` —[rel]→ `B` —[rel]→ `C`", "A → B → C: [PMID]".
+// A click asks the server (chat_path_show.py) to match the names to graph
+// nodes, add any that are not in the current view, and highlight the path.
+(function netmedexChatPathLinks() {
+  const ARROW = /\s*(?:[—–-]+\s*\[[^\]\n]*\]\s*(?:→|->|⟶)|→|⟶|->)\s*/;
+  const BLOCKS = "li, p, h3, h4, h5";
+
+  // Text of the element itself, without nested lists, tables or code blocks.
+  function ownText(el) {
+    const clone = el.cloneNode(true);
+    clone.querySelectorAll("ul, ol, table, pre").forEach((n) => n.remove());
+    return clone.textContent || "";
+  }
+
+  function pathNames(text) {
+    if (!ARROW.test(text)) return null;
+    const parts = text.split(ARROW).map((s) => s.trim());
+    if (parts.length < 2) return null;
+    const names = parts.map(function (part, i) {
+      let s = part;
+      if (i === 0) s = s.split(/[:：]/).pop();               // "因果路徑：A"
+      if (i === parts.length - 1) s = s.split(/[:：\[,;，；]/)[0]; // "B: [PMID:..], relation: x"
+      s = s.replace(/^[•\-\s]+/, "").replace(/[*`]/g, "").trim();
+      return s;
+      // A segment longer than ~40 characters is a sentence around an arrow, not a name.
+    }).filter((s) => s.length >= 2 && s.length <= 40 && !/^[A-Z]$/.test(s));
+    return names.length >= 2 ? names : null;
+  }
+
+  function scan() {
+    document.querySelectorAll(
+      "#chat-messages .chat-message-assistant .message-text, #modal-chat-content .chat-message-assistant .message-text"
+    ).forEach(function (root) {
+      root.querySelectorAll(BLOCKS).forEach(function (el) {
+        if (el.dataset.pathChecked) return;
+        el.dataset.pathChecked = "1";
+        const names = pathNames(ownText(el));
+        if (!names) return;
+        el.classList.add("chat-path-line");
+        el.dataset.pathNames = JSON.stringify(names);
+        el.title = "Show this path on the network / 在網絡中顯示此路徑";
+      });
+    });
+  }
+
+  let scanTimer = null;
+  new MutationObserver(function () {
+    clearTimeout(scanTimer);
+    scanTimer = setTimeout(scan, 150);
+  }).observe(document.documentElement, { childList: true, subtree: true });
+
+  let toastTimer = null;
+  function toast(text, anchor) {
+    let el = document.querySelector(".chat-path-toast");
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "chat-path-toast";
+      document.body.appendChild(el);
+    }
+    el.textContent = text;
+    const r = anchor ? anchor.getBoundingClientRect() : { left: 20, bottom: 60 };
+    el.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 430)) + "px";
+    el.style.top = Math.min(r.bottom + 6, window.innerHeight - 60) + "px";
+    el.style.display = "block";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.style.display = "none"; }, 4500);
+  }
+
+  let pending = null;
+  document.addEventListener("click", function (e) {
+    const line = e.target.closest(".chat-path-line");
+    if (!line) return;
+    // Clicks in the evidence list under a path, or on links and buttons, are not path clicks.
+    const nested = e.target.closest("ul, ol, a, button, table");
+    if (nested && line.contains(nested) && nested !== line) return;
+    if (line.classList.contains("active")) {
+      line.classList.remove("active");
+      netmedexClearPathFocus();
+      return;
+    }
+    let names;
+    try { names = JSON.parse(line.dataset.pathNames || "[]"); } catch (err) { return; }
+    if (names.length) {
+      const cy = netmedexChatGraph();
+      if (cy && !window._netmedexPreChatFocus) {
+        const curPaths = Array.isArray(window._netmedexActivePaths) ? window._netmedexActivePaths : [];
+        const nonChatPaths = curPaths.filter((p) => p && p.source !== "chat_entity" && p.source !== "chat_text");
+        window._netmedexPreChatFocus = {
+          paths: nonChatPaths,
+          zoom: cy.zoom(),
+          pan: { x: cy.pan("x"), y: cy.pan("y") },
+        };
+      }
+      requestPath({ names: names }, line);
+    }
+  });
+
+  // Ask the server to add a path's missing nodes next to it and highlight it.
+  // Used by reply lines (names) and by Find Bridges pills (graph ids).
+  function requestPath(payload, anchor) {
+    const dash = window.dash_clientside;
+    const cy = netmedexChatGraph();
+    if (!dash || typeof dash.set_props !== "function" || !cy) return false;
+    const positions = {};
+    cy.nodes().forEach(function (n) {
+      const raw = n.data("raw_node_id");
+      if (raw != null && !n.isParent()) positions[String(raw)] = n.position();
+    });
+    const ext = cy.extent();
+    pending = { nonce: Date.now(), line: anchor };
+    if (!payload || !payload.merge) {
+      document.querySelectorAll(".chat-path-line.active, .path-focus-btn.active").forEach((l) => l.classList.remove("active"));
+    }
+    anchor.classList.add("pending");
+    dash.set_props("chat-path-request", {
+      data: Object.assign({}, payload, {
+        nonce: pending.nonce,
+        positions: positions,
+        center: { x: (ext.x1 + ext.x2) / 2, y: (ext.y1 + ext.y2) / 2 },
+      }),
+    });
+    return true;
+  }
+  window.netmedexRequestPath = requestPath;
+
+  // The server's answer: mark the line, zoom to the path, say what was done.
+  window.dash_clientside = window.dash_clientside || {};
+  window.dash_clientside.chat_path = {
+    on_result: function (result) {
+      if (!result || !pending || result.nonce !== pending.nonce) {
+        return window.dash_clientside.no_update;
+      }
+      const line = pending.line;
+      pending = null;
+      line.classList.remove("pending");
+      if (result.ok) line.classList.add("active");
+      toast(result.message || "", line);
+      if (result.ok && Array.isArray(result.ids) && !result.keep_context) {
+        setTimeout(function () {
+          const cy = netmedexBindPathReset();
+          if (!cy) return;
+          const ids = new Set(result.ids.map(String));
+          netmedexFocusCollection(cy, cy.nodes().filter((n) => ids.has(String(n.id()))), 80);
+        }, 400);
+      }
+      return window.dash_clientside.no_update;
+    },
+  };
+})();
+
+
+// Keep Chat informed of the subnetwork on screen: questions such as
+// "請由此圖來討論一下結果" are answered from the nodes the user is looking at.
+// visible = nodes not hidden by filters / Isolate; focused = highlighted nodes
+// (search, path, selection) when there are any.
+(function netmedexTrackVisibleSubnetwork() {
+  let timer = null;
+  let last = "";
+  function publish() {
+    const cy = netmedexChatGraph();
+    const dash = window.dash_clientside;
+    if (!cy || !dash || typeof dash.set_props !== "function") return;
+    const raw = (n) => n.data("raw_node_id");
+    const visible = cy.nodes().filter((n) => !n.isParent() && n.style("display") !== "none" && raw(n) != null);
+    const focusedIds = new Set((window._netmedexFocusedNodeIds || []).map(String));
+    const selected = cy.nodes(":selected").filter((n) => !n.isParent());
+    let focused = visible.filter((n) => focusedIds.has(String(n.id())));
+    if (selected.length) focused = focused.union(selected);
+    if (focused.length >= visible.length) focused = cy.collection();
+    const data = { visible: visible.map(raw), focused: focused.map(raw) };
+    const key = data.visible.length + "|" + data.focused.join(",") + "|" + data.visible.slice(0, 50).join(",");
+    if (key === last) return;
+    last = key;
+    window._netmedexVisibleSubnetwork = data;  // for debugging
+    dash.set_props("chat-visible-subnetwork", { data: data });
+  }
+  window.netmedexPublishVisibleSubnetwork = function () {
+    clearTimeout(timer);
+    timer = setTimeout(publish, 400);
+  };
+  // Events alone missed some rebuilds (the view switch replaced 27 nodes by
+  // 443 without a later publish), so the view is also checked every 1.5 s;
+  // publish() only sends when something changed.
+  setInterval(publish, 1500);
+})();
+
+
+// Before the first question about a network, the chat window asks whether to
+// answer from the network on screen (and its PubMed abstracts) or to take
+// another question. Nothing is analysed until the user chooses.
+(function netmedexChatStartChoice() {
+  const TEXT = {
+    "Traditional Chinese": {
+      ask: (n, e, f) => `要用目前畫面上的網絡（${n} 個節點、${e} 條邊${f ? `，其中標示 ${f} 個` : ""}）及相關的 PubMed 摘要來回答嗎？`,
+      analyze: "分析目前的網絡", other: "我要問別的問題",
+      question: "請根據目前畫面上的網絡及相關的 PubMed 摘要，討論主要的發現與機制。",
+    },
+    Japanese: {
+      ask: (n, e, f) => `現在表示中のネットワーク（ノード ${n}、エッジ ${e}${f ? `、うち強調 ${f}` : ""}）と関連する PubMed 抄録に基づいて回答しますか？`,
+      analyze: "このネットワークを分析", other: "別の質問をする",
+      question: "現在表示中のネットワークと関連する PubMed 抄録に基づいて、主な知見とメカニズムを考察してください。",
+    },
+    Korean: {
+      ask: (n, e, f) => `현재 화면의 네트워크(노드 ${n}개, 엣지 ${e}개${f ? `, 강조 ${f}개` : ""})와 관련 PubMed 초록을 바탕으로 답변할까요?`,
+      analyze: "현재 네트워크 분석", other: "다른 질문하기",
+      question: "현재 화면의 네트워크와 관련 PubMed 초록을 바탕으로 주요 발견과 기전을 논의해 주세요.",
+    },
+    English: {
+      ask: (n, e, f) => `Answer from the network on screen (${n} nodes, ${e} edges${f ? `, ${f} highlighted` : ""}) and its PubMed abstracts?`,
+      analyze: "Analyze this network", other: "Ask something else",
+      question: "Discuss the main findings and mechanisms in the network on screen, using its PubMed abstracts.",
+    },
+  };
+  function language() {
+    const q = (document.getElementById("data-input") || {}).value || "";
+    if (/[\u3040-\u30ff]/.test(q)) return "Japanese";
+    if (/[\uac00-\ud7af]/.test(q)) return "Korean";
+    if (/[\u3400-\u9fff]/.test(q)) return "Traditional Chinese";
+    return "English";
+  }
+  const handled = new Set();  // networks the user already answered for
+  function networkKey(cy) {
+    return cy.nodes().length + ":" + cy.nodes().slice(0, 20).map((n) => n.id()).join(",");
+  }
+  function update() {
+    const card = document.getElementById("chat-start-choice");
+    const dialog = document.getElementById("chat-modal");
+    const cy = typeof netmedexChatGraph === "function" ? netmedexChatGraph() : null;
+    if (!card || !dialog) return;
+    const open = dialog.style.display && dialog.style.display !== "none";
+    const asked = document.querySelectorAll("#modal-chat-content .chat-message-user").length > 0;
+    const show = Boolean(open && cy && cy.nodes().length && !asked && !handled.has(networkKey(cy)));
+    card.classList.toggle("show", show);
+    if (!show) return;
+    const t = TEXT[language()];
+    const visible = cy.nodes().filter((n) => !n.isParent() && n.style("display") !== "none");
+    const edges = cy.edges().filter((e) => e.style("display") !== "none");
+    const focused = ((window._netmedexVisibleSubnetwork || {}).focused || []).length;
+    document.getElementById("chat-start-choice-text").textContent = t.ask(visible.length, edges.length, focused);
+    document.getElementById("chat-start-analyze-label").textContent = t.analyze;
+    document.getElementById("chat-start-other-label").textContent = t.other;
+  }
+  setInterval(update, 1000);
+
+  document.addEventListener("click", function (e) {
+    const analyze = e.target.closest("#chat-start-analyze");
+    const other = e.target.closest("#chat-start-other");
+    if (!analyze && !other) return;
+    const cy = netmedexChatGraph();
+    if (cy) handled.add(networkKey(cy));
+    document.getElementById("chat-start-choice").classList.remove("show");
+    if (other) {
+      const input = document.getElementById("modal-chat-input");
+      if (input) input.focus();
+      return;
+    }
+    // Make sure Chat has the current view before the question goes out.
+    if (typeof window.netmedexPublishVisibleSubnetwork === "function") window.netmedexPublishVisibleSubnetwork();
+    const dash = window.dash_clientside;
+    if (!dash || typeof dash.set_props !== "function") return;
+    setTimeout(function () {
+      dash.set_props("modal-chat-input", { value: TEXT[language()].question });
+      // Send is enabled only once the input has text (a server round trip).
+      let tries = 0;
+      const timer = setInterval(function () {
+        const send = document.getElementById("modal-chat-send-btn");
+        tries += 1;
+        if (send && !send.disabled) {
+          clearInterval(timer);
+          send.click();
+        } else if (tries > 40) {
+          clearInterval(timer);
+        }
+      }, 250);
+    }, 600);
+  });
+})();
+
+/**
+ * Decorate Chat "Highlight Entity in Network" pills so users can tell at a glance
+ * which mentioned entities are already on the current Focus canvas vs. in the full KG
+ * (dashed violet "+ Entity (+KG)" pills), and offer a one-click "Add all (N) to canvas"
+ * button whenever >= 2 entities in a message are off-canvas.
+ */
+(function netmedexInitChatEntityPillDecorator() {
+  let scheduled = false;
+
+  function getActiveCy() {
+    const el = document.getElementById("cytoscape-graph");
+    if (el && el._cyreg && el._cyreg.cy) return el._cyreg.cy;
+    return null;
+  }
+
+  function decorateRow(row, cy) {
+    const pills = row.querySelectorAll(".entity-focus-btn[data-entity]");
+    if (!pills.length) return;
+    const offCanvasNames = [];
+
+    pills.forEach(function (btn) {
+      const ent = (btn.getAttribute("data-entity") || "").trim();
+      if (!ent) return;
+      let onCanvas = false;
+      if (cy && typeof netmedexFindByName === "function") {
+        const matches = netmedexFindByName(cy, ent);
+        if (matches && matches.length > 0) {
+          onCanvas = matches.some(function (n) {
+            return n.style("display") !== "none" && !n.hasClass("filtered-hidden");
+          });
+        }
+      }
+      const icon = btn.querySelector("i");
+      const existingTag = btn.querySelector(".kg-pill-tag");
+
+      if (!onCanvas) {
+        if (!btn.classList.contains("is-off-canvas")) {
+          btn.classList.add("is-off-canvas");
+        }
+        if (icon && !icon.classList.contains("bi-plus-circle")) {
+          icon.className = "bi bi-plus-circle me-1";
+        }
+        if (!existingTag) {
+          const tag = document.createElement("span");
+          tag.className = "kg-pill-tag ms-1";
+          tag.textContent = "(+KG)";
+          btn.appendChild(tag);
+        }
+        btn.title = "Not yet in current Focus view — click to add '" + ent + "' from the full KG into this network";
+        offCanvasNames.push(ent);
+      } else {
+        if (btn.classList.contains("is-off-canvas")) {
+          btn.classList.remove("is-off-canvas");
+        }
+        if (icon && !icon.classList.contains("bi-geo-alt-fill")) {
+          icon.className = "bi bi-geo-alt-fill me-1 text-primary";
+        }
+        if (existingTag) {
+          existingTag.remove();
+        }
+        btn.title = "Locate and focus on '" + ent + "' in the network view";
+      }
+    });
+
+    const existingSyncBtn = row.querySelector(".js-sync-chat-entities-btn");
+    if (offCanvasNames.length >= 2) {
+      const payload = JSON.stringify(offCanvasNames);
+      const labelHtml = '<i class="bi bi-diagram-3 me-1"></i>Add all (' + offCanvasNames.length + ') to canvas';
+      const titleText = "Add all " + offCanvasNames.length + " off-canvas entities (" + offCanvasNames.join(", ") + ") from the full KG into the current network";
+      if (existingSyncBtn) {
+        if (existingSyncBtn.getAttribute("data-sync-entities") !== payload) {
+          existingSyncBtn.setAttribute("data-sync-entities", payload);
+          existingSyncBtn.innerHTML = labelHtml;
+          existingSyncBtn.title = titleText;
+        }
+      } else {
+        const syncBtn = document.createElement("button");
+        syncBtn.type = "button";
+        syncBtn.className = "btn btn-sm me-1 mb-1 px-2 py-0 rounded-pill js-sync-chat-entities-btn";
+        syncBtn.setAttribute("data-sync-entities", payload);
+        syncBtn.title = titleText;
+        syncBtn.innerHTML = labelHtml;
+        row.appendChild(syncBtn);
+      }
+    } else if (existingSyncBtn) {
+      existingSyncBtn.remove();
+    }
+  }
+
+  function decorateAll() {
+    scheduled = false;
+    const cy = getActiveCy();
+    if (!cy || cy.nodes().length === 0) return;
+
+    const containers = [
+      document.getElementById("chat-messages"),
+      document.getElementById("modal-chat-content"),
+    ].filter(Boolean);
+
+    const seenRows = new Set();
+    containers.forEach(function (container) {
+      container.querySelectorAll(".entity-focus-btn[data-entity]").forEach(function (btn) {
+        if (btn.parentElement) seenRows.add(btn.parentElement);
+      });
+    });
+
+    seenRows.forEach(function (row) {
+      decorateRow(row, cy);
+    });
+  }
+
+  function scheduleDecorate() {
+    if (scheduled) return;
+    scheduled = true;
+    window.requestAnimationFrame(decorateAll);
+  }
+
+  window.netmedexDecorateChatEntityPills = scheduleDecorate;
+
+  function attachObservers() {
+    ["chat-messages", "modal-chat-content"].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (!el || el._entityPillObserverAttached) return;
+      el._entityPillObserverAttached = true;
+      const obs = new MutationObserver(function (mutations) {
+        const hasExternalAdd = mutations.some(function (m) {
+          return Array.from(m.addedNodes || []).some(function (n) {
+            if (n.nodeType !== 1) return false;
+            return !n.classList.contains("kg-pill-tag") && !n.classList.contains("js-sync-chat-entities-btn");
+          });
+        });
+        if (hasExternalAdd) scheduleDecorate();
+      });
+      obs.observe(el, { childList: true, subtree: true });
+    });
+    scheduleDecorate();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", attachObservers);
+  } else {
+    attachObservers();
+  }
+  setTimeout(attachObservers, 1000);
+  setInterval(attachObservers, 4000);
+})();
+
+// Study-type badges in chat replies are "#study-..." Markdown links (chat_layout.study_badges):
+// they show their tooltip on hover but must not navigate or open a tab when clicked.
+document.addEventListener("click", function (e) {
+  const badge = e.target && e.target.closest && e.target.closest('a[href^="#study-"]');
+  if (badge) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}, true);
+
+// Inline entity chips + network-to-chat highlight.
+// - In assistant replies, the first mention of each entity that is a node on the current
+//   network becomes a chip: hover marks the node, click focuses it (netmedexFocusEntity).
+// - Tapping a node on the network highlights the reply sentences that mention it and
+//   scrolls the chat to the latest one; tapping the background clears it.
+// Only text nodes are wrapped; links, code, headings and labels are left alone.
+(function netmedexChatEntityChips() {
+  const GENERIC = new Set([
+    "human", "humans", "patient", "patients", "cell", "cells", "mice", "mouse", "rats", "rat", "study", "studies",
+    "disease", "diseases", "treatment", "therapy", "population", "populations", "frequency", "localization",
+    "retention", "expression", "level", "levels", "risk", "effect", "effects", "role", "function", "mechanism",
+    "pathway", "outcome", "outcomes", "review", "infection", "remission", "diet", "lipid", "protein", "gene",
+    "genes", "mutation", "mutations", "cancer", "tumor", "tumour", "children", "adults", "women", "men",
+  ]);
+  const SKIP = "a, code, pre, h1, h2, h3, h4, summary, .chat-entity-chip, .answer-summary-label, .answer-layer-title";
+  let index = null;   // {sig, regex, byName}
+
+  function graph() {
+    return typeof netmedexChatGraph === "function" ? netmedexChatGraph() : null;
+  }
+
+  function escapeRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+
+  function buildIndex(cy) {
+    const nodes = cy.nodes().filter((n) => !n.isParent() && n.style("display") !== "none");
+    const sig = nodes.length + ":" + (nodes.length ? nodes[0].id() + nodes[nodes.length - 1].id() : "");
+    if (index && index.sig === sig) return index;
+    const byName = new Map();
+    nodes.forEach(function (n) {
+      const name = String(n.data("name") || n.data("label") || "").trim();
+      const low = name.toLowerCase();
+      if (name.length < 3 || name.length > 60 || GENERIC.has(low) || /^\d+$/.test(name)) return;
+      if (!byName.has(low)) byName.set(low, n.id());
+    });
+    const names = Array.from(byName.keys()).sort((a, b) => b.length - a.length).slice(0, 4000);
+    index = {
+      sig: sig, byName: byName,
+      regex: names.length ? new RegExp("(?<![\\p{L}\\p{N}])(" + names.map(escapeRe).join("|") + ")(?![\\p{L}\\p{N}])", "giu") : null,
+    };
+    return index;
+  }
+
+  function wrapMessage(root, idx) {
+    const seen = new Set();
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (t) {
+        if (!t.nodeValue || t.nodeValue.trim().length < 3) return NodeFilter.FILTER_REJECT;
+        return t.parentElement && t.parentElement.closest(SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    const texts = [];
+    while (walker.nextNode()) texts.push(walker.currentNode);
+    texts.forEach(function (t) {
+      const text = t.nodeValue;
+      idx.regex.lastIndex = 0;
+      let m, last = 0, frag = null;
+      while ((m = idx.regex.exec(text))) {
+        const low = m[1].toLowerCase();
+        if (seen.has(low)) continue;
+        seen.add(low);
+        frag = frag || document.createDocumentFragment();
+        frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+        const chip = document.createElement("span");
+        chip.className = "chat-entity-chip";
+        chip.textContent = m[1];
+        chip.setAttribute("data-entity", m[1]);
+        chip.setAttribute("data-node-id", idx.byName.get(low));
+        chip.title = "Click to focus '" + m[1] + "' on the network";
+        frag.appendChild(chip);
+        last = m.index + m[1].length;
+      }
+      if (frag) {
+        frag.appendChild(document.createTextNode(text.slice(last)));
+        t.parentNode.replaceChild(frag, t);
+      }
+    });
+  }
+
+  function decorate() {
+    const cy = graph();
+    if (!cy || !cy.nodes().length) return;
+    const idx = buildIndex(cy);
+    if (!idx.regex) return;
+    document.querySelectorAll("#chat-messages .chat-message-assistant .message-bubble, #modal-chat-content .chat-message-assistant .message-bubble")
+      .forEach(function (bubble) {
+        // dcc.Markdown renders asynchronously: only mark a block once it has text.
+        bubble.querySelectorAll(".message-text").forEach(function (root) {
+          if (root.dataset.chipSig === idx.sig || !(root.textContent || "").trim()) return;
+          root.dataset.chipSig = idx.sig;
+          wrapMessage(root, idx);
+        });
+      });
+  }
+
+  let timer = null;
+  function schedule() { clearTimeout(timer); timer = setTimeout(decorate, 300); }
+
+  // Hover marks the node on the network (bypass style, removed on leave).
+  document.addEventListener("mouseover", function (e) {
+    const chip = e.target.closest && e.target.closest(".chat-entity-chip");
+    const cy = chip && graph();
+    if (!cy) return;
+    const node = cy.getElementById(chip.getAttribute("data-node-id"));
+    if (node && node.length) node.style({ "overlay-color": "#f59e0b", "overlay-opacity": 0.35, "overlay-padding": 6 });
+  });
+  document.addEventListener("mouseout", function (e) {
+    const chip = e.target.closest && e.target.closest(".chat-entity-chip");
+    const cy = chip && graph();
+    if (!cy) return;
+    const node = cy.getElementById(chip.getAttribute("data-node-id"));
+    if (node && node.length) node.removeStyle("overlay-color overlay-opacity overlay-padding");
+  });
+  // Capture phase: a chip inside a clickable path line focuses the entity, not the path.
+  document.addEventListener("click", function (e) {
+    const chip = e.target.closest && e.target.closest(".chat-entity-chip");
+    if (!chip) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (typeof netmedexFocusEntity === "function") netmedexFocusEntity(chip);
+  }, true);
+
+  // Network -> chat: highlight the reply sentences that mention the tapped node.
+  function clearHits() {
+    document.querySelectorAll(".chat-mention-hit").forEach((el) => el.classList.remove("chat-mention-hit"));
+  }
+  function showMentions(node) {
+    clearHits();
+    const id = node.id();
+    const name = String(node.data("name") || node.data("label") || "").trim().toLowerCase();
+    if (name.length < 3) return;
+    const hits = [];
+    document.querySelectorAll("#chat-messages .chat-message-assistant .message-text, #modal-chat-content .chat-message-assistant .message-text")
+      .forEach(function (root) {
+        root.querySelectorAll("li, p, td").forEach(function (block) {
+          if (block.querySelector("li, p")) return;  // innermost blocks only
+          const chipHit = block.querySelector('.chat-entity-chip[data-node-id="' + CSS.escape(id) + '"]');
+          if (chipHit || (block.textContent || "").toLowerCase().includes(name)) hits.push(block);
+        });
+      });
+    hits.forEach((b) => b.classList.add("chat-mention-hit"));
+    const last = hits[hits.length - 1];
+    if (last && last.offsetParent !== null) last.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  function bindGraph() {
+    const cy = graph();
+    if (!cy || cy._chatMentionsBound) return;
+    cy._chatMentionsBound = true;
+    cy.on("tap", "node", (evt) => showMentions(evt.target));
+    cy.on("tap", function (evt) { if (evt.target === cy) clearHits(); });
+    index = null;
+    schedule();
+  }
+
+  function attach() {
+    ["chat-messages", "modal-chat-content"].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (!el || el._chipObserver) return;
+      el._chipObserver = new MutationObserver(function (muts) {
+        const external = muts.some((m) => Array.from(m.addedNodes || []).some(
+          (n) => n.nodeType === 1 && !n.classList.contains("chat-entity-chip")));
+        if (external) schedule();
+      });
+      el._chipObserver.observe(el, { childList: true, subtree: true });
+    });
+    bindGraph();
+    schedule();
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", attach);
+  else attach();
+  setInterval(attach, 3000);  // chat panel / network may mount later or be rebuilt
+})();

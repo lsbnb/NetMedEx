@@ -7,7 +7,12 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from netmedex.headers import USE_MESH_VOCABULARY
+from netmedex.headers import (
+    PUBTATOR_QUERY_HEADER,
+    QUERY_HEADER,
+    USE_MESH_VOCABULARY,
+    make_kv_header,
+)
 from netmedex.stemmers import s_stemmer
 
 HEADER_SYMBOL = "##"
@@ -39,6 +44,25 @@ ANNOTATION_TYPES = {
 logger = logging.getLogger(__name__)
 
 
+_MIRNA_SURFACE_CANON_RE = re.compile(
+    r"^(?:(hsa|mmu|rno|ptr|pre|pri)[-\s]+)?(?:microrna|mirna|mir)[-\s]?(\d+[a-z]?(?:-[35]p)?)$",
+    re.IGNORECASE,
+)
+
+
+def canonicalize_mirna_surface(name: str) -> str:
+    """Canonicalize surface synonyms (microRNA-134 / miRNA-134 / miR-134 -> mir-134)
+    while strictly preserving species prefixes (hsa-/mmu-/rno-), precursor prefixes
+    (pre-/pri-), and mature arm suffixes (-5p/-3p) so distinct biological entities
+    are never merged."""
+    m = _MIRNA_SURFACE_CANON_RE.match(name.strip())
+    if not m:
+        return name
+    prefix = f"{m.group(1).lower()}-" if m.group(1) else ""
+    stem = m.group(2).lower()
+    return f"{prefix}mir-{stem}"
+
+
 @dataclass
 class PubTatorAnnotation:
     pmid: str
@@ -50,7 +74,8 @@ class PubTatorAnnotation:
     mesh: str  # TODO: better name for this should be 'identifier' rather than 'mesh' since not all IDs are MeSH terms
 
     def get_standardized_name(self) -> str:
-        return s_stemmer(self.name.strip().lower())
+        base = s_stemmer(self.name.strip().lower())
+        return canonicalize_mirna_surface(base)
 
     def get_non_mesh_node_id(self, standardized_name: str) -> str:
         """Generate the node ID for a non-MeSH term"""
@@ -193,10 +218,18 @@ class PubTatorCollection:
         self,
         annotation_use_identifier_name: bool = True,
         relation_use_identifier: bool = True,
+        query: str | None = None,
+        pubtator_query: str | None = None,
     ) -> str:
+        """``query`` / ``pubtator_query`` (the user's question and the query sent
+        to PubTator3) are written as ``##QUERY:`` / ``##PUBTATOR-QUERY:`` headers."""
         headers = []
         if annotation_use_identifier_name:
             headers.append(USE_MESH_VOCABULARY)
+        if query:
+            headers.append(make_kv_header(QUERY_HEADER, query))
+        if pubtator_query:
+            headers.append(make_kv_header(PUBTATOR_QUERY_HEADER, pubtator_query))
 
         pubtator_str = ""
         if len(headers) > 0:

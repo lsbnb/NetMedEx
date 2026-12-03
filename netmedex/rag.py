@@ -182,6 +182,9 @@ class AbstractDocument:
     entities: list[dict[str, str]]  # Entity metadata from graph
     edges: list[dict[str, Any]]  # Edge information
     weight: float = 1.0  # Citation-based weight
+    pub_date: str | None = None  # Publication date/year (e.g. "2024 Mar 15")
+    citation_count: int | None = None  # Citation count from NIH iCite / OpenCitations
+    study_category: str | None = None  # Original Research / Clinical Study / Review
 
 
 class AbstractRAG:
@@ -593,18 +596,41 @@ class AbstractRAG:
             Tuple of (formatted_context, list of PMIDs used)
         """
         results = self.search(query, top_k=top_k, preferred_pmids=preferred_pmids)
+        return self.format_context(results)
 
+    def format_context(
+        self,
+        results: list[tuple[str, float | None]],
+        supplement_notes: dict[str, str] | None = None,
+    ) -> tuple[str, list[str]]:
+        """Format (pmid, score) results as the LLM context block. A score of None marks a
+        document added for graph evidence rather than ranked by the text search."""
         if not results:
             return "No relevant abstracts found.", []
 
+        notes_map = supplement_notes or {}
         context_parts = []
         pmids_used = []
 
         for pmid, score in results:
             if pmid in self.documents:
                 doc = self.documents[pmid]
+                if score is None:
+                    note = notes_map.get(str(pmid))
+                    relevance = f"Graph supplement: {note}" if note else "Relevance: graph bridge evidence"
+                else:
+                    relevance = f"Relevance: {score:.2f}"
+                header_bits = []
+                if doc.pub_date:
+                    yr_m = re.search(r"(\d{4})", str(doc.pub_date))
+                    header_bits.append(yr_m.group(1) if yr_m else str(doc.pub_date))
+                if doc.citation_count is not None:
+                    header_bits.append(f"{doc.citation_count} citations")
+                if doc.study_category:
+                    header_bits.append(doc.study_category)
+                header_bits.append(relevance)
                 part = [
-                    f"PMID: {pmid} (Relevance: {score:.2f})",
+                    f"PMID: {pmid} ({' · '.join(header_bits)})",
                     f"Title: {doc.title}",
                     f"Abstract: {doc.abstract}",
                 ]

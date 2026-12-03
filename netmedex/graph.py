@@ -29,6 +29,13 @@ from netmedex.graph_schema import (
     graph_schema_status,
 )
 from netmedex.headers import HEADERS
+from netmedex.layout import (
+    LAYOUT_MAX_NODES,
+    force_directed_layout,
+    layout_scale,
+    positions_from_reference,
+)
+from netmedex.gene_ner import canonical_gene_symbol_for_entrez, find_gene_annotations
 from netmedex.mechanism_event import build_mechanism_event
 from netmedex.mirna_ner import find_mirna_annotations
 from netmedex.npmi import normalized_pointwise_mutual_information
@@ -53,6 +60,7 @@ except ImportError:
     # Semantic RE may not be available if dependencies are missing
     SemanticRelationshipExtractor = None
 from netmedex.citation_fetcher import fetch_citation_counts
+from netmedex.pubmed_metadata import enrich_articles_with_pubmed_metadata
 from netmedex.utils import (
     LNCRNA_QUERY_TRIGGERS,
     MIRNA_QUERY_TRIGGERS,
@@ -66,9 +74,57 @@ from netmedex.utils import (
 
 MIN_EDGE_WIDTH = 1.0
 MAX_EDGE_WIDTH = 20
+# NPMI evidence guards (see netmedex/npmi.py): pairs co-mentioned in fewer
+# articles score 0, and the score is scaled by support / (support + k).
+NPMI_MIN_SUPPORT = 2
+NPMI_SHRINKAGE = 1.0
+# Question entities in at least this share of the retrieved articles are topic
+# nodes: NPMI against them is damped by construction -- even a partner that
+# only ever occurs with x scores at most log p(x) / log p(y), about 0.4 at
+# p(x) = 0.2 (see _apply_topic_node_weights).
+NPMI_TOPIC_MIN_SHARE = 0.2
+NPMI_TOPIC_MIN_ARTICLES = 20
 
 
 logger = logging.getLogger(__name__)
+
+
+import re
+
+_MIRNA_ARM_RE = re.compile(
+    r"\b(?:hsa|mmu|rno|ptr)?[-\s]?(?:microrna|mirna|mir)[-\s]?\d+[a-z]?[- ]?(5p|3p)\b",
+    re.IGNORECASE,
+)
+_MIRNA_PRECURSOR_RE = re.compile(
+    r"\b(?:pre|pri)[-\s]?(?:microrna|mirna|mir)[-\s]?\d+[a-z]?\b",
+    re.IGNORECASE,
+)
+_MIRNA_GENERIC_RE = re.compile(
+    r"\b(?:hsa|mmu|rno|ptr)?[-\s]?(?:microrna|mirna|mir)[-\s]?\d+[a-z]?\b",
+    re.IGNORECASE,
+)
+
+
+def classify_mirna_entity_resolution(name: str) -> tuple[str | None, bool]:
+    """Classify a miRNA mention's arm resolution without collapsing 5p/3p arms.
+
+    Returns ``(mirna_arm, arm_unresolved)``:
+    - ``("5p", False)`` / ``("3p", False)`` for explicit mature arms (e.g. hsa-miR-21-5p)
+    - ``("precursor", False)`` for explicit pre-/pri-miRNA mentions
+    - ``(None, True)`` for generic miRNA mentions lacking 5p/3p (e.g. miR-21)
+    - ``(None, False)`` for non-miRNA entities
+    """
+    text = str(name or "").strip()
+    if not text:
+        return None, False
+    m_arm = _MIRNA_ARM_RE.search(text)
+    if m_arm:
+        return m_arm.group(1).lower(), False
+    if _MIRNA_PRECURSOR_RE.search(text):
+        return "precursor", False
+    if _MIRNA_GENERIC_RE.search(text):
+        return None, True
+    return None, False
 
 
 class PubTatorGraphBuilder:
@@ -137,14 +193,21 @@ class PubTatorGraphBuilder:
         verify_relations: bool = False,
         verifier_llm_client=None,
         merge_duplicates: bool = False,
+        merge_concepts: bool = True,
     ) -> None:
         self.node_type = node_type
         # Merge nodes naming one concept under several ids (species orthologs,
         # GO/KEGG/HPO/MeSH duplicates) -- see netmedex/node_merge.py. Off by default.
         self.merge_duplicates = merge_duplicates
+        # Same-name Disease / Phenotype / process / pathway nodes (MeSH vs the
+        # HPO / GO ids our own NER adds) are always merged unless disabled.
+        self.merge_concepts = merge_concepts
         self.edge_method = edge_method
         self._mesh_only = node_type in ("mesh", "relation")
         self.num_articles = 0
+        # Question / query texts of the search (add_collection, build); they name
+        # the topic nodes whose edges NPMI cannot weight (_apply_topic_node_weights).
+        self.question_texts: list[str] = []
         self.graph = nx.Graph()
         self._updated = False
         self._is_built = False
@@ -181,6 +244,19 @@ class PubTatorGraphBuilder:
         query: str | None = None,
     ):
         use_mesh_vocabulary = HEADERS["use_mesh_vocabulary"] in collection.headers
+
+        from netmedex.headers import PUBTATOR_QUERY_HEADER, QUERY_HEADER, parse_kv_headers
+
+        kv = parse_kv_headers(collection.headers)
+        self.add_question_texts(query, kv.get(QUERY_HEADER), kv.get(PUBTATOR_QUERY_HEADER))
+
+        # Backfill missing publication years / journals via batch PubMed ESummary
+        # (plain PubTator text omits dates; single fast request, fail-open offline).
+        enriched_dates = enrich_articles_with_pubmed_metadata(collection.articles)
+        if enriched_dates:
+            logger.info(
+                f"Enriched publication metadata (date/journal) for {enriched_dates}/{len(collection.articles)} articles"
+            )
 
         # Fetch citation counts if requested
         if self.fetch_citations:
@@ -279,9 +355,14 @@ class PubTatorGraphBuilder:
             self._add_anchor_cooccurrence_fallback_edges(query)
 
         else:
-            # Standard sequential processing
-            for article in collection.articles:
+            # Standard sequential processing. On large searches this takes tens of
+            # seconds (~20 s for 1,100 articles), so report progress for the UI.
+            n_articles = len(collection.articles)
+            step = max(1, n_articles // 50)
+            for i, article in enumerate(collection.articles, 1):
                 self.add_article(article, use_mesh_vocabulary=use_mesh_vocabulary)
+                if self.progress_callback and (i % step == 0 or i == n_articles):
+                    self.progress_callback(i, n_articles, "extracting co-mentions", None)
 
     def add_article(
         self,
@@ -347,6 +428,14 @@ class PubTatorGraphBuilder:
             node_collection.add_node(annotation)
             article.annotations.append(annotation)
 
+        # Approved HGNC human gene symbols missed by PubTator3 NER (e.g. METTL3 -> 56339_Gene)
+        # -- deterministic, case-sensitive dictionary gap-fill (see netmedex/gene_ner.py).
+        for annotation in find_gene_annotations(
+            article.pmid, article.title, article.abstract, article.annotations
+        ):
+            node_collection.add_node(annotation)
+            article.annotations.append(annotation)
+
         edges = []
 
         # Edge creation based on selected method
@@ -378,6 +467,11 @@ class PubTatorGraphBuilder:
 
         return node_collection.nodes
 
+    def add_question_texts(self, *texts: str | None) -> None:
+        for text in texts:
+            if text and str(text).strip() and str(text) not in self.question_texts:
+                self.question_texts.append(str(text))
+
     def build(
         self,
         pmid_weights: dict[str, int | float] | None = None,
@@ -385,6 +479,8 @@ class PubTatorGraphBuilder:
         edge_weight_cutoff: int = 0,
         community: bool = True,
         max_edges: int = 0,
+        with_layout: bool = True,
+        question_texts: list[str] | None = None,
     ):
         """Build the co-mention network with edge weights
 
@@ -399,7 +495,11 @@ class PubTatorGraphBuilder:
                 Whether to apply the community detection method. Defaults to True.
             max_edges (int, optional):
                 For keep top [max_edges] edges sorted descendingly by edge weights. Defaults to 0.
+            question_texts (list[str], optional):
+                Further question / query texts (e.g. the LLM-converted PubTator3
+                query), added to those given to `add_collection`.
         """
+        self.add_question_texts(*(question_texts or []))
 
         if self.num_articles == 0:
             logger.warning("PubTatorGraphBuilder.build called with 0 articles; returning empty graph.")
@@ -413,13 +513,16 @@ class PubTatorGraphBuilder:
             return self.graph
 
         self._build_nodes(pmid_weights)
-        if self.merge_duplicates:
+        if self.merge_duplicates or self.merge_concepts:
             from netmedex.node_merge import merge_duplicate_nodes
 
-            stats = merge_duplicate_nodes(self.graph)
+            concepts_only = not self.merge_duplicates
+            stats = merge_duplicate_nodes(self.graph, concepts_only=concepts_only)
+            stats["scope"] = "concepts" if concepts_only else "all"
             self.graph.graph["merge_duplicates"] = stats
             logger.info(f"Merged duplicate nodes: {stats}")
-            self._build_nodes(pmid_weights)  # article counts of the merged nodes
+            if stats["nodes_removed"]:
+                self._build_nodes(pmid_weights)  # article counts of the merged nodes
         self._build_edges(pmid_weights, weighting_method)
 
         self._remove_edges_by_weight(self.graph, edge_weight_cutoff)
@@ -433,7 +536,11 @@ class PubTatorGraphBuilder:
         # Remove isolated nodes and set layout AFTER community detection
         # (Community detection removes inter-community edges, which can create new isolates)
         self._remove_isolated_nodes(self.graph)
-        self._set_network_layout(self.graph)
+        # The web app lays out the filtered graph in rebuild_graph and passes
+        # with_layout=False: laying out the unfiltered graph here took 27 s of a
+        # 62 s build on a 3,281-node search and was never shown.
+        if with_layout:
+            self._set_network_layout(self.graph)
 
         self._log_graph_info()
         self._updated = False
@@ -501,27 +608,110 @@ class PubTatorGraphBuilder:
         # Apply stable IDs to edges
         self.normalize_graph_ids(self.graph)
 
+        def weight_of(pmids) -> float:
+            if pmid_weights is None:
+                return len(pmids)
+            return sum(pmid_weights.get(pmid, 1) for pmid in pmids)
+
+        # NPMI is document-level: every count is "articles mentioning ...", in the
+        # same unit as N. With citation weights N is the summed weight of all
+        # articles, not the article count (else p(x) could exceed 1).
+        all_pmids = self.graph.graph.get("pmid_title") or {}
+        corpus_size = weight_of(all_pmids) if len(all_pmids) == self.num_articles else self.num_articles
+
         # Update attributes for edges
         for u, v, data in self.graph.edges(data=True):
             data["num_relations"] = len(data["relations"])
             if pmid_weights is not None:
-                data["weighted_num_relations"] = round(
-                    sum([pmid_weights.get(pmid, 1) for pmid in data["relations"]]), 2
-                )
+                data["weighted_num_relations"] = round(weight_of(data["relations"]), 2)
             else:
                 data["weighted_num_relations"] = data["num_relations"]
 
-            # data["num_relations_doc_weighted"] = num_evidence *
+            # The joint count is the articles mentioning both entities, like the
+            # marginals -- not the articles where the LLM (semantic) or BioREx
+            # (relation) found a relation, which undercounts co-occurrence and
+            # biased NPMI downwards. For co-occurrence edges the two are equal.
+            co_pmids = set(self.graph.nodes[u].get("pmids") or ()) & set(
+                self.graph.nodes[v].get("pmids") or ()
+            )
+            co_pmids |= {p for p in data["relations"] if isinstance(p, str)}
+            data["num_comention_articles"] = len(co_pmids)
+            data["_comention_weight"] = weight_of(co_pmids)
+            # A semantic edge is a relation stated in the text, so one article is
+            # evidence; the two-article minimum is a guard against chance
+            # co-mention and zeroed 604 of 740 edges of a 50-article semantic
+            # graph (the NPMI view's 0.3 cutoff then showed 12 nodes). Shrinkage
+            # still keeps one-article relations at <= 0.5, below better-supported ones.
+            semantic = data.get("type") == "semantic"
             data["npmi"] = normalized_pointwise_mutual_information(
                 n_x=self.graph.nodes[u]["weighted_num_articles"],
                 n_y=self.graph.nodes[v]["weighted_num_articles"],
-                n_xy=data["weighted_num_relations"],
-                N=self.num_articles,
-                n_threshold=2,
+                n_xy=data["_comention_weight"],
+                N=corpus_size,
+                n_threshold=1 if semantic else 2,
+                support=len(co_pmids),
+                min_support=1 if semantic else NPMI_MIN_SUPPORT,
+                shrinkage=NPMI_SHRINKAGE,
             )
+
+        self._apply_topic_node_weights()
 
         # Calculate scaled weights
         self.recalculate_edge_weights(self.graph, weighting_method)
+
+    def _apply_topic_node_weights(self):
+        """Weight the edges of topic nodes by relative co-mention, not NPMI.
+
+        N is the retrieved articles, so an entity the search asked for is in
+        most of them (Alzheimer's disease in 92-98 % of an Alzheimer search):
+        p(x) near 1, p(x, y) near p(y), and NPMI near 0 with every partner, so
+        all of its edges fell below the default NPMI cutoff. Topic nodes are the
+        entities named in the question / query (whole-word match, see
+        question_focus.find_question_anchors) that are in at least
+        NPMI_TOPIC_MIN_SHARE of the articles. Frequent entities the question does
+        not name ("cancer", "patients") keep plain NPMI; without a question
+        there are no topic nodes. Its edges are scored
+        instead by how often the partner co-occurs with it relative to its most
+        co-mentioned partner, on a log scale:
+            log(1 + c_xy) / log(1 + max_y' c_xy')
+        which ranks partners by P(y | x) and maps the strongest to 1. Pairs below
+        NPMI_MIN_SUPPORT still score 0; an edge keeps the higher of its two
+        scores. The raw NPMI is kept as ``npmi_raw``.
+        """
+        total = self.num_articles
+        topic = {}
+        if total >= NPMI_TOPIC_MIN_ARTICLES and self.question_texts:
+            from netmedex.question_focus import find_question_anchors
+
+            for node in find_question_anchors(self.graph, self.question_texts):
+                share = (self.graph.nodes[node].get("num_articles") or 0) / total
+                if share >= NPMI_TOPIC_MIN_SHARE:
+                    topic[node] = share
+
+        best = {node: 0.0 for node in topic}
+        for u, v, data in self.graph.edges(data=True):
+            for node in (u, v):
+                if node in best and data["num_comention_articles"] >= NPMI_MIN_SUPPORT:
+                    best[node] = max(best[node], data["_comention_weight"])
+
+        for u, v, data in self.graph.edges(data=True):
+            count = data.pop("_comention_weight")
+            hubs = [n for n in (u, v) if n in topic]
+            if not hubs:
+                continue
+            data["npmi_raw"] = data["npmi"]
+            score = 0.0
+            if data["num_comention_articles"] >= NPMI_MIN_SUPPORT:
+                score = max(
+                    math.log1p(count) / math.log1p(best[h]) for h in hubs if best[h] > 0
+                )
+            data["npmi"] = round(max(data["npmi"], score), 6)
+            data["npmi_basis"] = "topic-relative co-mention"
+
+        self.graph.graph["npmi_topic_nodes"] = [
+            {"name": str(self.graph.nodes[n].get("name") or n), "share": round(s, 3)}
+            for n, s in sorted(topic.items(), key=lambda kv: (-kv[1], str(kv[0])))
+        ]
 
     @staticmethod
     def recalculate_edge_weights(
@@ -754,21 +944,20 @@ class PubTatorGraphBuilder:
             logger.warning(f"[Error] Find {num_selfloops} selfloops")
 
     @staticmethod
-    def _set_network_layout(graph: nx.Graph):
-        n_nodes = graph.number_of_nodes()
-        has_communities = graph.graph.get("num_communities", 0) > 0
-        scale = 1500 if (has_communities or n_nodes > 100) else 800
-        k = 1.5 if (has_communities or n_nodes > 100) else 0.8
-        if graph.number_of_edges() > 1500:
-            pos = nx.circular_layout(graph, scale=scale)
+    def _set_network_layout(graph: nx.Graph, reference_pos: dict | None = None):
+        """Store seeded initial positions in the ``pos`` node attribute.
+
+        With ``reference_pos`` (a layout of a larger graph containing this one),
+        positions are reused so filtered views keep the same picture.
+        """
+        if reference_pos:
+            pos = positions_from_reference(graph, reference_pos)
+        elif graph.number_of_nodes() > LAYOUT_MAX_NODES:
+            # O(n^2) force layout is too slow here (CLI exports of large graphs);
+            # keep the previous instant circular layout.
+            pos = nx.circular_layout(graph, scale=layout_scale(graph))
         else:
-            try:
-                pos = nx.spring_layout(
-                    graph, weight="edge_weight", scale=scale, k=k, iterations=50
-                )
-            except Exception as exc:
-                logger.warning("spring_layout failed (%s), falling back to circular_layout", exc)
-                pos = nx.circular_layout(graph, scale=scale)
+            pos = force_directed_layout(graph)
         nx.set_node_attributes(graph, pos, "pos")
 
     @staticmethod
@@ -973,7 +1162,19 @@ class PubTatorGraphBuilder:
 
             from netmedex.normalization import standardize_node_name
 
-            std_name, orig_acronym = standardize_node_name(data.name, data.type, data.mesh)
+            raw_name = data.name
+            # If PubTator3 tagged an Entrez Gene with a noisy synonym (e.g. 'm6A' for
+            # Entrez 56339 = METTL3), prefer the official HGNC symbol when it also
+            # appeared among the node's aliases (keeping 'm6A' in aliases).
+            if data.type == "Gene" and data.mesh:
+                hgnc_sym = canonical_gene_symbol_for_entrez(str(data.mesh).split(";")[0])
+                if hgnc_sym and any(
+                    str(a).strip().lower() == hgnc_sym.lower()
+                    for a in (data.aliases or {data.name})
+                ):
+                    raw_name = hgnc_sym
+
+            std_name, orig_acronym = standardize_node_name(raw_name, data.type, data.mesh)
 
             if self.graph.has_node(node_id):
                 self.graph.nodes[node_id]["pmids"].add(data.pmid)
@@ -985,6 +1186,7 @@ class PubTatorGraphBuilder:
                 if orig_acronym and orig_acronym.lower() not in {a.lower() for a in aliases}:
                     aliases.add(orig_acronym)
             else:
+                mirna_arm, arm_unresolved = classify_mirna_entity_resolution(std_name)
                 node_data = GraphNode(
                     _id=generate_stable_id(f"node_{node_id}"),
                     color=NODE_COLOR_MAP.get(data.type, "#888888"),
@@ -996,6 +1198,8 @@ class PubTatorGraphBuilder:
                     pmids={data.pmid},
                     num_articles=None,
                     weighted_num_articles=None,
+                    mirna_arm=mirna_arm,
+                    arm_unresolved=arm_unresolved,
                     marked=False,
                     parent=None,
                     pos=None,
@@ -1077,6 +1281,13 @@ class PubTatorGraphBuilder:
                         edge_data["mechanism_events"] = events
                     events.setdefault(edge.pmid, {})[edge.relation] = mechanism_event
 
+                if getattr(edge, "claim", None) is not None:
+                    claims = edge_data.get("claims")
+                    if not isinstance(claims, dict):
+                        claims = {}
+                        edge_data["claims"] = claims
+                    claims.setdefault(edge.pmid, []).append(edge.claim)
+
                 # Set source_id if present in PubTatorEdge and not already set
                 if edge.source_id is not None and edge_data.get("source_id") is None:
                     edge_data["source_id"] = edge.source_id
@@ -1085,6 +1296,7 @@ class PubTatorGraphBuilder:
                 confidences = None
                 evidences = None
                 mechanism_events = None
+                claims = None
 
                 if edge.confidence is not None:
                     confidences = {edge.pmid: {edge.relation: edge.confidence}}
@@ -1096,6 +1308,9 @@ class PubTatorGraphBuilder:
                     mechanism_events = {
                         edge.pmid: {edge.relation: mechanism_event}
                     }
+
+                if getattr(edge, "claim", None) is not None:
+                    claims = {edge.pmid: [edge.claim]}
 
                 edge_data = GraphEdge(
                     _id=generate_stable_id(f"edge_{edge.node1_id}_{edge.node2_id}"),
@@ -1109,6 +1324,7 @@ class PubTatorGraphBuilder:
                     confidences=confidences,
                     evidences=evidences,
                     mechanism_events=mechanism_events,
+                    claims=claims,
                     source_id=edge.source_id,
                 )
                 self.graph.add_edge(edge.node1_id, edge.node2_id, **asdict(edge_data))
@@ -1129,6 +1345,8 @@ class PubTatorGraphBuilder:
             "pages": article.pages,
             "authors": article.metadata.get("authors") if article.metadata else None,
             "citation_count": article.metadata.get("citation_count") if article.metadata else None,
+            "study_category": article.metadata.get("study_category") if article.metadata else None,
+            "is_review": article.metadata.get("is_review") if article.metadata else None,
         }
         self.graph.graph["pmid_metadata"][article.pmid] = pmid_metadata
 
@@ -1205,7 +1423,12 @@ class _RestrictedGraphUnpickler(pickle.Unpickler):
             "bytes",
             "bytearray",
         },
-        "collections": {"defaultdict"},
+        "collections": {"defaultdict", "OrderedDict", "deque"},
+        "datetime": {"timedelta", "datetime", "date", "time", "timezone"},
+        "http.cookiejar": {"Cookie", "DefaultCookiePolicy"},
+        "netmedex.pubtator_data": {"PubTatorAnnotation", "PubTatorArticle", "PubTatorRelation"},
+        "netmedex.pubtator_graph_data": {"PubTatorEdge", "PubTatorNode"},
+        "netmedex.semantic_re": {"SemanticEdge"},
         "networkx.classes.graph": {"Graph"},
         "networkx.classes.digraph": {"DiGraph"},
         "networkx.classes.multigraph": {"MultiGraph"},
@@ -1238,10 +1461,16 @@ class _RestrictedGraphUnpickler(pickle.Unpickler):
             "UnionMultiInner",
         },
         "networkx.classes.filters": {"no_filter", "hide_nodes", "hide_edges"},
-        "numpy": {"ndarray", "dtype"},
-        "numpy.core.multiarray": {"_reconstruct", "scalar"},
-        "numpy._core.multiarray": {"_reconstruct", "scalar"},
-        "numpy._core._multiarray_umath": {"_reconstruct"},
+        "numpy": {"ndarray", "dtype", "int64", "int32", "float64", "float32", "bool_"},
+        "numpy.core.multiarray": {"_reconstruct", "scalar", "_vec_string"},
+        "numpy._core.multiarray": {"_reconstruct", "scalar", "_vec_string"},
+        "numpy.core.numeric": {"_frombuffer", "_reconstruct", "scalar"},
+        "numpy._core.numeric": {"_frombuffer", "_reconstruct", "scalar"},
+        "numpy._core._multiarray_umath": {"_reconstruct", "scalar"},
+        "requests.cookies": {"RequestsCookieJar"},
+        "requests.models": {"PreparedRequest", "Response"},
+        "requests.structures": {"CaseInsensitiveDict"},
+        "urllib3.response": {"HTTPResponse"},
     }
 
     def find_class(self, module, name):
@@ -1252,6 +1481,9 @@ class _RestrictedGraphUnpickler(pickle.Unpickler):
 
 
 def safe_load_graph_pickle(payload: bytes) -> nx.Graph:
+    # No fallback to plain pickle: uploaded graph files reach this function, and
+    # an unrestricted load would run whatever code the file references. A graph
+    # that needs another class gets it added to _RestrictedGraphUnpickler._ALLOWED.
     graph = _RestrictedGraphUnpickler(io.BytesIO(payload)).load()
     if not isinstance(graph, nx.Graph):
         raise ValueError("Graph pickle payload is not a NetworkX graph.")

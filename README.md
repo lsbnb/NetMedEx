@@ -1,4 +1,4 @@
-# NetMedEx v1.10.1
+# NetMedEx v1.10.2
 
 [![Python package](https://img.shields.io/pypi/v/netmedex)](https://pypi.org/project/netmedex/)
 [![GitHub](https://img.shields.io/badge/GitHub-latest-blue)](https://github.com/lsbnb/NetMedEx)
@@ -25,6 +25,10 @@ NetMedEx follows a three-step discovery workflow — each step corresponds to a 
 
 <details>
 <summary><h2>🆕 Recent Updates</h2></summary>
+
+### v1.10.2 — 2026-11-11
+
+- **Triad Bridge Discovery for Directly Connected Pairs**: searching or connecting two entities that already share a direct 1-hop edge no longer short-circuits on the direct link alone. Graph Search, Connect to Core Nodes, and 2-hop Graph RAG now uncover and highlight top intermediate mediating nodes (`A — B — C`) via common-neighbor triad ranking and direct-edge-masked shortest paths.
 
 ### v1.10.1 — 2026-10-14
 

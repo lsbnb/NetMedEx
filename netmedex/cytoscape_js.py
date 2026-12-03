@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import time
 from collections import defaultdict
@@ -11,6 +12,7 @@ from typing import Literal
 import networkx as nx
 
 from netmedex.cytoscape_html_template import HTML_TEMPLATE
+from netmedex.edge_direction import edge_source_node
 from netmedex.relation_types import (
     get_relation_display_name,
     is_directional_relation,
@@ -49,9 +51,20 @@ def save_as_html(G: nx.Graph, savepath: str, layout="preset"):
         cytoscape_js = create_cytoscape_js(G, style="cyjs")
         f.write(
             HTML_TEMPLATE.format(
-                cytoscape_js=json.dumps(cytoscape_js), layout=layout, **js_contents
+                cytoscape_js=json.dumps(cytoscape_js),
+                layout=layout,
+                provenance_comment=_provenance_comment(G),
+                **js_contents,
             )
         )
+
+
+def _provenance_comment(G: nx.Graph) -> str:
+    """Build settings as an HTML comment at the top of the exported file."""
+    from netmedex.provenance import get_provenance, provenance_text
+
+    text = provenance_text(get_provenance(G.graph, G))
+    return "<!--\n" + text.replace("--", "- -") + "\n-->\n"
 
 
 def save_as_json(G: nx.Graph, savepath: str):
@@ -163,29 +176,58 @@ def create_cytoscape_js(G: nx.Graph, style: Literal["dash", "cyjs"] = "cyjs"):
     return {"elements": {"nodes": nodes_json, "edges": edges_json}}
 
 
+def _xy(pos) -> tuple[float, float] | None:
+    """Node position as plain floats. networkx layouts return numpy arrays, which
+    an ``isinstance(pos, (list, tuple))`` check silently rejected -- every node then
+    fell back to a hash-based ring and the browser layout started from scratch."""
+    if pos is None:
+        return None
+    try:
+        x, y = float(pos[0]), float(pos[1])
+    except (TypeError, ValueError, IndexError, KeyError):
+        return None
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return None
+    return (x, y)
+
+
 def create_cytoscape_node(node, size=25, degree=0):
     def convert_shape(shape):
         return SHAPE_JS_MAP.get(shape, shape).lower()
 
     node_id, node_attr = node
     is_community_node = bool(COMMUNITY_NODE_PATTERN.search(str(node_id)))
-    node_type = "Community" if is_community_node else node_attr["type"]
+    node_type = "Community" if is_community_node else node_attr.get("type", "Gene")
+    from netmedex.graph_data import NODE_COLOR_MAP, NODE_SHAPE_MAP
+
+    node_color = node_attr.get("color") or NODE_COLOR_MAP.get(node_type, "#888888")
+    label_color = node_attr.get("label_color", "#000000")
+    node_shape = convert_shape(node_attr.get("shape") or NODE_SHAPE_MAP.get(node_type, "ELLIPSE"))
+    pmids = list(node_attr.get("pmids") or [])
+    num_articles = node_attr.get("num_articles")
+    if num_articles is None:
+        num_articles = len(pmids)
+    mesh = node_attr.get("mesh") or str(node_id)
+    label = node_attr.get("name") or str(node_id)
+
     node_info = {
         "data": {
-            "id": node_attr["_id"],
+            "id": node_attr.get("_id") or str(node_id),
             "raw_node_id": str(node_id),
             "parent": node_attr.get("parent", None),
-            "color": node_attr["color"],
-            "label_color": node_attr["label_color"],
-            "label": node_attr["name"],
+            "color": node_color,
+            "label_color": label_color,
+            "label": label,
             "aliases": list(node_attr.get("aliases", [])),
-            "shape": convert_shape(node_attr["shape"]),
-            "pmids": list(node_attr["pmids"]),
-            "num_articles": node_attr["num_articles"],
-            "standardized_id": node_attr["mesh"],
+            "shape": node_shape,
+            "pmids": pmids,
+            "num_articles": num_articles,
+            "standardized_id": mesh,
             "node_type": node_type,
             "is_community": is_community_node,
             "node_size": size,
+            "is_anchor": bool(node_attr.get("is_anchor")),
+            "focus_core": bool(node_attr.get("focus_core")),
             "degree": degree,
         },
     }
@@ -193,13 +235,8 @@ def create_cytoscape_node(node, size=25, degree=0):
     # Compound (parent/community) nodes in Cytoscape.js MUST NOT have an explicit position property;
     # Cytoscape.js dynamically bounds parent nodes based on the layout of their member nodes.
     if not is_community_node:
-        pos = node_attr.get("pos")
-        if (
-            pos is not None
-            and isinstance(pos, (list, tuple))
-            and len(pos) >= 2
-            and not (pos[0] == 0 and pos[1] == 0)
-        ):
+        pos = _xy(node_attr.get("pos"))
+        if pos is not None and pos != (0.0, 0.0):
             node_info["position"] = {
                 "x": round(pos[0], 3),
                 "y": round(pos[1], 3),
@@ -284,11 +321,14 @@ def create_cytoscape_edge(edge, G, with_id=True):
     source_raw_id = str(node_id_1)
     target_raw_id = str(node_id_2)
 
-    if "source_id" in edge_attr:
-        if edge_attr["source_id"] != node_id_1:
-            source_id, target_id = target_id, source_id
-            source_name, target_name = target_name, source_name
-            source_raw_id, target_raw_id = target_raw_id, source_raw_id
+    direction_known = True
+    source_node = edge_source_node(G, node_id_1, node_id_2, edge_attr)
+    if source_node is None and edge_attr.get("source_id") is not None:
+        direction_known = False
+    if source_node == node_id_2:
+        source_id, target_id = target_id, source_id
+        source_name, target_name = target_name, source_name
+        source_raw_id, target_raw_id = target_raw_id, source_raw_id
 
     relations = _convert_sets_to_lists(edge_attr.get("relations", {}))
 
@@ -302,6 +342,45 @@ def create_cytoscape_edge(edge, G, with_id=True):
     else:
         resolved_edge_type = "semantic" if edge_attr.get("confidences") else "node"
 
+    # Aggregate publication years, citation impact, and Original vs Review consensus
+    pmid_metadata = (G.graph.get("pmid_metadata") or {}) if hasattr(G, "graph") else {}
+    edge_years: list[int] = []
+    total_citations = 0
+    impact_scores: list[float] = []
+    original_pmid_count = 0
+    review_pmid_count = 0
+    if pmid_metadata and pmids:
+        import datetime
+        import re as _re
+
+        from netmedex.utils import calculate_citation_weight
+
+        cur_year = datetime.datetime.now().year
+        for p in pmids:
+            meta = pmid_metadata.get(p) or pmid_metadata.get(str(p))
+            if not isinstance(meta, dict):
+                continue
+            m_yr = _re.search(r"(\d{4})", str(meta.get("date") or ""))
+            if m_yr:
+                edge_years.append(int(m_yr.group(1)))
+            c_cnt = meta.get("citation_count")
+            if isinstance(c_cnt, (int, float)) and c_cnt > 0:
+                total_citations += int(c_cnt)
+            if c_cnt is not None or meta.get("date"):
+                impact_scores.append(calculate_citation_weight(c_cnt, meta.get("date"), cur_year))
+            if meta.get("is_review") is True or str(meta.get("study_category") or "").lower() == "review":
+                review_pmid_count += 1
+            elif meta.get("study_category"):
+                original_pmid_count += 1
+
+    consensus_tier = None
+    if original_pmid_count >= 2:
+        consensus_tier = "High Consensus"
+    elif original_pmid_count == 1:
+        consensus_tier = "Original Study"
+    elif review_pmid_count > 0:
+        consensus_tier = "Review-Only"
+
     edge_data = {
         "source": source_id,
         "target": target_id,
@@ -313,6 +392,18 @@ def create_cytoscape_edge(edge, G, with_id=True):
         "primary_relation": primary_relation,
         "relation_display": relation_display,
         "relation_confidence": round(confidence, 2) if confidence > 0 else None,
+        # Set by netmedex.edge_evidence.annotate_evidence_ranks (rebuild_graph);
+        # drives the Graph tab's evidence-strength filter.
+        "evidence_score": edge_attr.get("evidence_score"),
+        "evidence_rank": edge_attr.get("evidence_rank"),
+        "evidence_support": edge_attr.get("evidence_support"),
+        "max_year": max(edge_years) if edge_years else None,
+        "min_year": min(edge_years) if edge_years else None,
+        "total_citations": total_citations,
+        "citation_impact": round(sum(impact_scores) / len(impact_scores), 3) if impact_scores else None,
+        "original_pmid_count": original_pmid_count,
+        "review_pmid_count": review_pmid_count,
+        "consensus_tier": consensus_tier,
         "source_name": source_name,
         "target_name": target_name,
         "source_raw_id": source_raw_id,
@@ -322,7 +413,7 @@ def create_cytoscape_edge(edge, G, with_id=True):
         "mechanism_events": edge_attr.get("mechanism_events", None),
     }
 
-    if is_directional:
+    if is_directional and direction_known:
         edge_data["is_directional"] = True
 
     edge_info = {"data": edge_data}

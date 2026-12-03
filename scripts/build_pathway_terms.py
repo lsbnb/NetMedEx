@@ -44,6 +44,8 @@ _REACTOME_ROOT_CATEGORIES = {
     "organelle biogenesis and maintenance", "programmed cell death", "protein localization",
     "reproduction", "sensory perception", "signal transduction", "transport of small molecules",
     "vesicle-mediated transport",
+    # Overly generic single-word Reactome sub-pathway names (e.g. R-HSA-168298 Influenza "Release")
+    "release", "budding", "translation", "digestion", "vitamins", "xenobiotics",
 }
 
 # Literature often uses compact pathway-family labels that are absent from the

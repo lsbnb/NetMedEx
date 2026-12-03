@@ -81,18 +81,18 @@ def callbacks(app):
         Output("api-wrapper", "style"),
         Output("pubtator-file-wrapper", "style"),
         Output("graph-file-wrapper", "style"),
+        # Sort / MeSH / full-text options only apply to a PubTator3 API search.
+        Output("search-section-options", "style"),
         Input("api-toggle-items", "value"),
         prevent_initial_call=True,
     )
     def update_api_toggle(api_toggle):
-        if api_toggle == "api":
-            return display.block, display.none, display.none
-        elif api_toggle == "file":
-            return display.none, display.block, display.none
+        if api_toggle == "file":
+            return display.none, display.block, display.none, display.none
         elif api_toggle == "graph_file":
-            return display.none, display.none, display.block
-        # fallback
-        return display.block, display.none, display.none
+            return display.none, display.none, display.block, display.none
+        # "api" and fallback
+        return display.block, display.none, display.none, display.block
 
     @app.callback(
         Output("input-type", "children"),

@@ -1,8 +1,15 @@
-"""Optional merging of nodes that name the same concept under different ids.
+"""Merging of nodes that name the same concept under different ids.
 
-Enabled with ``PubTatorGraphBuilder(merge_duplicates=True)`` /
-``netmedex network --merge_duplicates``; off by default, so graphs keep one
-node per PubTator identifier unless asked otherwise.
+Two scopes:
+- ``concepts_only`` (on by default, ``PubTatorGraphBuilder(merge_concepts=True)``):
+  Disease / Phenotype / BiologicalProcess / Pathway / CellularComponent nodes
+  with the same name, plus ad-hoc nodes of that name. These come from
+  NetMedEx's own NER adding a GO / HPO / KEGG id next to PubTator's MeSH id
+  (e.g. osteoporosis as MeSH D010024 Disease and HPO HP:0000939 Phenotype, each
+  in ~half of the evidence).
+- everything below (``merge_duplicates=True`` / ``netmedex network
+  --merge_duplicates``, off by default): also species orthologs, same-name
+  nodes of any other type and gene alias pairs.
 
 PubTator3 gives one concept several identifiers in common cases:
 - species orthologs: one NCBI Gene id per species (human IL6 3569, mouse Il6
@@ -44,7 +51,11 @@ def _is_adhoc(G, n) -> bool:
 
 
 def _keep_rank(G, protected: set[str]):
-    return lambda n: (n in protected, not _is_adhoc(G, n), G.degree(n),
+    # A Phenotype node (HPO id from our own NER) never wins over a same-name
+    # node of another type: osteoporosis stays a Disease, keeping its colour
+    # and the Disease filter.
+    return lambda n: (n in protected, not _is_adhoc(G, n),
+                      G.nodes[n].get("type") != "Phenotype", G.degree(n),
                       len(G.nodes[n].get("pmids") or ()), str(n))
 
 
@@ -87,7 +98,7 @@ def merge_into(G: nx.Graph, keep: str, drop: str) -> None:
     G.remove_node(drop)
 
 
-def _name_groups(G, protected) -> list[list[str]]:
+def _name_groups(G, protected, concepts_only: bool = False) -> list[list[str]]:
     rank = _keep_rank(G, protected)
     by_name = defaultdict(list)
     for n in G.nodes:
@@ -109,7 +120,11 @@ def _name_groups(G, protected) -> list[list[str]]:
                 t = G.nodes[n].get("type")
                 key = "concept" if t in CONCEPT_TYPES and "concept" in buckets else t
                 buckets[key if key in buckets else main].append(n)
-        groups += [sorted(m, key=rank, reverse=True) for m in buckets.values() if len(m) > 1]
+        groups += [
+            sorted(m, key=rank, reverse=True)
+            for b, m in buckets.items()
+            if len(m) > 1 and (b == "concept" or not concepts_only)
+        ]
     return groups
 
 
@@ -147,12 +162,18 @@ def _gene_alias_pairs(G, protected) -> list[list[str]]:
     return groups
 
 
-def merge_duplicate_nodes(G: nx.Graph, protected: set[str] | None = None) -> dict[str, int]:
+def merge_duplicate_nodes(
+    G: nx.Graph, protected: set[str] | None = None, concepts_only: bool = False
+) -> dict[str, int]:
     """Merge same-concept nodes in place; returns counts for logging.
-    `protected` nodes are always kept when they take part in a merge."""
+    `protected` nodes are always kept when they take part in a merge.
+    `concepts_only` limits merging to same-name concept nodes (module docstring)."""
     protected = set(protected or ())
     stats = {"name_groups": 0, "gene_alias_pairs": 0, "nodes_removed": 0}
-    for key, groups in (("name_groups", _name_groups), ("gene_alias_pairs", _gene_alias_pairs)):
+    steps = [("name_groups", lambda G, p: _name_groups(G, p, concepts_only))]
+    if not concepts_only:
+        steps.append(("gene_alias_pairs", _gene_alias_pairs))
+    for key, groups in steps:
         found = groups(G, protected)
         for keep, *drops in found:
             for n in drops:

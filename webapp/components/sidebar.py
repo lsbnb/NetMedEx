@@ -8,12 +8,15 @@ from webapp.components.chat import chat_panel
 from webapp.components.graph_tools import (
     core_connect,
     edge_weight_cutoff,
+    fcose_repulsion,
     graph_layout,
     minimal_degree,
 )
 from webapp.components.utils import (
+    collapsible_section,
     generate_param_title,
     icon_download,
+    stat_chip,
 )
 from webapp.utils import display
 
@@ -161,6 +164,31 @@ api_params = html.Div(
                     ],
                     className="d-flex align-items-center flex-wrap",
                 ),
+                html.Div(
+                    [
+                        dbc.Switch(
+                            id="mechanism-focus-toggle",
+                            value=False,
+                            className="me-2",
+                        ),
+                        html.Span(
+                            "🔬 Mechanism focus",
+                            className="fw-bold me-2",
+                            style={"fontSize": "0.9rem"},
+                        ),
+                        html.Small(
+                            "— prefer papers on pathways and molecular mechanisms. Helps when the "
+                            "top results are mostly clinical studies (e.g. diet, exercise); can make "
+                            "already-mechanistic topics less on-topic.",
+                            className="text-muted",
+                            style={"fontSize": "0.78rem"},
+                        ),
+                    ],
+                    className="d-flex align-items-center flex-wrap mt-1",
+                    title="Adds: AND (\"signaling pathway\" OR \"molecular mechanism\" OR \"mechanism of action\" "
+                          "OR \"network pharmacology\" OR \"regulatory network\"). If fewer than 20 papers match, "
+                          "the search runs without it.",
+                ),
             ],
             className="param",
         ),
@@ -181,207 +209,167 @@ api_params = html.Div(
             id="input-type",
             className="param",
         ),
-        html.Div(id="search-history-panel"),
-        # --- Collapsible: Search Options ---
-        html.Div(
-            dbc.Button(
-                [
-                    html.I(
-                        className="bi bi-chevron-down collapse-chevron me-2",
-                        id="search-options-chevron",
-                    ),
-                    "Search Options",
-                ],
-                id="search-options-toggle-btn",
-                className="collapse-section-btn",
-            ),
-            className="param py-1",
-        ),
-        dbc.Collapse(
-            [
-                html.Div(
-                    [
-                        generate_param_title("Sort", "Sort articles by recency or relevance"),
-                        dbc.RadioItems(
-                            id="sort-toggle-methods",
-                            options=[
-                                {"label": "Recency", "value": "date"},
-                                {"label": "Relevance", "value": "score"},
-                            ],
-                            value="score",
-                            inline=True,
-                        ),
-                    ],
-                    className="param",
-                ),
-                html.Div(
-                    [
-                        html.Div(
-                            [
-                                generate_param_title(
-                                    "PubTator Parameters",
-                                    (
-                                        "Use MeSH Vocabulary: Replace original text in articles with standardized MeSH terms\n"
-                                        "Full Text: Build network from full-text articles if available, defaulting to abstracts otherwise (not recommended to enable)\n"
-                                        "Fetch Citation Counts: Fetch citation counts from OpenCitations for all articles"
-                                    ),
-                                ),
-                            ],
-                            className="flex-grow-1",
-                        ),
-                        dbc.Checklist(
-                            options=[
-                                {"label": "Use MeSH Vocabulary", "value": "use_mesh"},
-                                {"label": "Full Text", "value": "full_text"},
-                                {"label": "Fetch Citation Counts", "value": "fetch_citations"},
-                            ],
-                            id="pubtator-params",
-                            value=["use_mesh"],
-                            switch=True,
-                            inline=True,
-                            style={"fontSize": "0.76rem"},
-                        ),
-                    ],
-                    className="param",
-                ),
-            ],
-            id="search-options-collapse",
-            is_open=True,
-        ),
     ],
     id="api-wrapper",
 )
 
-
-network_params = html.Div(
-    [
-        # --- Collapsible: Advanced Network Options ---
+search_options = [
         html.Div(
-            dbc.Button(
-                [
-                    html.I(
-                        className="bi bi-chevron-down collapse-chevron me-2",
-                        id="network-options-chevron",
-                    ),
-                    "Advanced Network Options",
-                ],
-                id="network-options-toggle-btn",
-                className="collapse-section-btn",
-            ),
-            className="param py-1",
+            [
+                generate_param_title("Sort", "Sort articles by recency or relevance"),
+                dbc.RadioItems(
+                    id="sort-toggle-methods",
+                    options=[
+                        {"label": "Recency", "value": "date"},
+                        {"label": "Relevance", "value": "score"},
+                    ],
+                    value="score",
+                    inline=True,
+                ),
+            ],
+            className="param",
         ),
-        dbc.Collapse(
+        html.Div(
             [
                 html.Div(
                     [
                         generate_param_title(
-                            "Node Filter",
+                            "PubTator Parameters",
                             (
-                                "All: Retain all annotations\n"
-                                "MeSH: Retain annotations with standardized MeSH terms only\n"
-                                "BioREx Relation: Retain annotations with high-confidence relationships from PubTator3 BioREx model"
+                                "Use MeSH Vocabulary: Replace original text in articles with standardized MeSH terms\n"
+                                "Full Text: Build network from full-text articles if available, defaulting to abstracts otherwise (not recommended to enable)\n"
+                                "Fetch Citation Counts: Fetch citation counts via NIH iCite batch API (fast, with OpenCitations fallback)"
                             ),
                         ),
-                        dcc.Dropdown(
-                            id="node-type",
-                            options=[
-                                {"label": "All", "value": "all"},
-                                {"label": "MeSH", "value": "mesh"},
-                                {"label": "BioREx Relation", "value": "relation"},
-                            ],
-                            value="all",
-                            style={"width": "200px"},
-                        ),
                     ],
-                    className="param",
+                    className="flex-grow-1",
                 ),
-                html.Div(
-                    [
-                        generate_param_title(
-                            "Edge Construction Method",
-                            (
-                                "Semantic Analysis (default): LLM-based relationship extraction (balanced "
-                                "precision/recall) ⚡ — required for Chat's Layer 3 (Causal Biomedical Mechanism) "
-                                "to produce graph-grounded causal reasoning. Adds ~2-3s per article; progress "
-                                "is reported live during network construction. Requires an LLM API key.\n"
-                                "Co-occurrence: Fast, free edge creation based on entity co-mentions (high recall), "
-                                "with no API key needed — use this if you haven't configured an LLM yet. Produces "
-                                "only symmetric/undirected edges, so Layer 3 will mostly skip or fall back to a "
-                                "low-confidence text-only summary.\n"
-                                "BioREx Relations Only: Use only expert-curated relationships (high precision, low coverage)"
-                            ),
-                        ),
-                        dcc.Dropdown(
-                            id="edge-method",
-                            options=[
-                                {"label": "Semantic Analysis (LLM) ⚡", "value": "semantic"},
-                                {"label": "Co-occurrence (Fast)", "value": "co-occurrence"},
-                                {"label": "BioREx Relations Only", "value": "relation"},
-                            ],
-                            value="semantic",
-                            style={"width": "250px"},
-                        ),
+                dbc.Checklist(
+                    options=[
+                        {"label": "Use MeSH Vocabulary", "value": "use_mesh"},
+                        {"label": "Full Text", "value": "full_text"},
+                        {"label": "Fetch Citation Counts", "value": "fetch_citations"},
                     ],
-                    className="param",
-                ),
-                html.Div(
-                    [
-                        html.Div(
-                            [
-                                html.Small(
-                                    "⚠️ Semantic analysis requires LLM configuration and may incur API costs.",
-                                    className="text-warning",
-                                ),
-                            ],
-                            className="mb-2",
-                        ),
-                        generate_param_title(
-                            "Semantic Confidence Threshold",
-                            (
-                                "Suggested Settings:\n"
-                                "• 0.3 - 0.5: Recommended (Balanced recall & precision)\n"
-                                "• > 0.7: Strict (High-confidence evidence)\n"
-                                "• < 0.2: Exploratory (Weak/novel associations)"
-                            ),
-                        ),
-                        dcc.Slider(
-                            0,
-                            1.0,
-                            0.05,
-                            value=0.4,
-                            marks={0: "0.0", 0.4: "0.4", 0.7: "0.7", 1.0: "1.0"},
-                            id="semantic-threshold",
-                            tooltip={"placement": "bottom", "always_visible": True},
-                        ),
-                    ],
-                    className="param",
-                    id="semantic-options",
-                    style=display.hidden_panel,
-                ),
-                html.Div(
-                    [
-                        generate_param_title(
-                            "Weighting Method",
-                            (
-                                "Frequency: Calculate edge weights using co-occurence counts\n"
-                                "NPMI: Calulate edge weights using normalized mutual pointwise information"
-                            ),
-                        ),
-                        dcc.Dropdown(
-                            id="weighting-method",
-                            options=[
-                                {"label": "Frequency", "value": "freq"},
-                                {"label": "NPMI", "value": "npmi"},
-                            ],
-                            value="freq",
-                            style={"width": "200px"},
-                        ),
-                    ],
-                    className="param",
+                    id="pubtator-params",
+                    value=["use_mesh", "fetch_citations"],
+                    switch=True,
+                    inline=True,
+                    style={"fontSize": "0.76rem"},
                 ),
             ],
-            id="network-options-collapse",
-            is_open=False,
+            className="param",
+        ),
+]
+
+
+network_params = html.Div(
+    [
+        html.Div(
+            [
+                generate_param_title(
+                    "Node Filter",
+                    (
+                        "All: Retain all annotations\n"
+                        "MeSH: Retain annotations with standardized MeSH terms only\n"
+                        "BioREx Relation: Retain annotations with high-confidence relationships from PubTator3 BioREx model"
+                    ),
+                ),
+                dcc.Dropdown(
+                    id="node-type",
+                    options=[
+                        {"label": "All", "value": "all"},
+                        {"label": "MeSH", "value": "mesh"},
+                        {"label": "BioREx Relation", "value": "relation"},
+                    ],
+                    value="all",
+                    style={"width": "200px"},
+                ),
+            ],
+            className="param",
+        ),
+        html.Div(
+            [
+                generate_param_title(
+                    "Edge Construction Method",
+                    (
+                        "Semantic Analysis (default): LLM-based relationship extraction (balanced "
+                        "precision/recall) ⚡ — required for Chat's Layer 3 (Causal Biomedical Mechanism) "
+                        "to produce graph-grounded causal reasoning. Adds ~2-3s per article; progress "
+                        "is reported live during network construction. Requires an LLM API key.\n"
+                        "Co-occurrence: Fast, free edge creation based on entity co-mentions (high recall), "
+                        "with no API key needed — use this if you haven't configured an LLM yet. Produces "
+                        "only symmetric/undirected edges, so Layer 3 will mostly skip or fall back to a "
+                        "low-confidence text-only summary.\n"
+                        "BioREx Relations Only: Use only expert-curated relationships (high precision, low coverage)"
+                    ),
+                ),
+                dcc.Dropdown(
+                    id="edge-method",
+                    options=[
+                        {"label": "Semantic Analysis (LLM) ⚡", "value": "semantic"},
+                        {"label": "Co-occurrence (Fast)", "value": "co-occurrence"},
+                        {"label": "BioREx Relations Only", "value": "relation"},
+                    ],
+                    value="semantic",
+                    style={"width": "250px"},
+                ),
+            ],
+            className="param",
+        ),
+        html.Div(
+            [
+                html.Div(
+                    [
+                        html.Small(
+                            "⚠️ Semantic analysis requires LLM configuration and may incur API costs.",
+                            className="text-warning",
+                        ),
+                    ],
+                    className="mb-2",
+                ),
+                generate_param_title(
+                    "Semantic Confidence Threshold",
+                    (
+                        "Suggested Settings:\n"
+                        "• 0.3 - 0.5: Recommended (Balanced recall & precision)\n"
+                        "• > 0.7: Strict (High-confidence evidence)\n"
+                        "• < 0.2: Exploratory (Weak/novel associations)"
+                    ),
+                ),
+                dcc.Slider(
+                    0,
+                    1.0,
+                    0.05,
+                    value=0.4,
+                    marks={0: "0.0", 0.4: "0.4", 0.7: "0.7", 1.0: "1.0"},
+                    id="semantic-threshold",
+                    tooltip={"placement": "bottom", "always_visible": True},
+                ),
+            ],
+            className="param",
+            id="semantic-options",
+            style=display.hidden_panel,
+        ),
+        html.Div(
+            [
+                generate_param_title(
+                    "Weighting Method",
+                    (
+                        "Frequency: Calculate edge weights using co-occurence counts\n"
+                        "NPMI: Calulate edge weights using normalized mutual pointwise information"
+                    ),
+                ),
+                dcc.Dropdown(
+                    id="weighting-method",
+                    options=[
+                        {"label": "Frequency", "value": "freq"},
+                        {"label": "NPMI", "value": "npmi"},
+                    ],
+                    value="npmi",
+                    style={"width": "200px"},
+                ),
+            ],
+            className="param",
         ),
     ],
     id="cy-wrapper",
@@ -396,12 +384,29 @@ NODE_TYPE_OPTIONS = [
     {"label": "Gene", "value": "Gene"},
     {"label": "Disease", "value": "Disease"},
     {"label": "Chemical", "value": "Chemical"},
+    {"label": "Phenotype", "value": "Phenotype"},
+    {"label": "Pathway", "value": "Pathway"},
+    {"label": "BiologicalProcess", "value": "BiologicalProcess"},
+    {"label": "CellularComponent", "value": "CellularComponent"},
     {"label": "Species", "value": "Species"},
     {"label": "CellLine", "value": "CellLine"},
     {"label": "DNAMutation", "value": "DNAMutation"},
     {"label": "ProteinMutation", "value": "ProteinMutation"},
     {"label": "SNP", "value": "SNP"},
     {"label": "Community", "value": "Community"},
+]
+
+EDGE_TYPE_OPTIONS = [
+    {"label": "activates", "value": "activates"},
+    {"label": "promotes", "value": "promotes"},
+    {"label": "inhibits", "value": "inhibits"},
+    {"label": "suppresses", "value": "suppresses"},
+    {"label": "regulates", "value": "regulates"},
+    {"label": "treats", "value": "treats"},
+    {"label": "causes", "value": "causes"},
+    {"label": "associated with", "value": "associated_with"},
+    {"label": "interacts with", "value": "interacts_with"},
+    {"label": "co-mention", "value": "co_mention"},
 ]
 
 
@@ -446,19 +451,19 @@ progress = html.Div(
         html.Div(
             [
                 dbc.Button(
-                    "Submit",
+                    [html.I(className="bi bi-search me-2"), "Submit"],
                     id="submit-button",
                     color="primary",
                     size="lg",
-                    className="mb-2",
+                    className="mb-2 d-inline-flex align-items-center justify-content-center",
                     style={"borderRadius": "8px", "flex": "2"},
                 ),
                 dbc.Button(
-                    "Reset",
+                    [html.I(className="bi bi-arrow-counterclockwise me-2"), "Reset"],
                     id="reset-button",
                     color="danger",
                     size="lg",
-                    className="mb-2",
+                    className="mb-2 d-inline-flex align-items-center justify-content-center",
                     style={"borderRadius": "8px", "flex": "1"},
                 ),
             ],
@@ -472,8 +477,9 @@ progress = html.Div(
 export_buttons = html.Div(
     [
         generate_param_title(
-            "Export",
+            "Download as",
             (
+                "Image: use the camera button on the graph (PNG / JPG, whole network or view).\n"
                 "HTML/XGMML: Browser previews or Cytoscape import (preserves full network depth).\n"
                 "PubTator: Original annotation file for re-analysis.\n"
                 "RIS (EndNote): Full bibliographic metadata (authors, journal, DOI) for citation management.\n"
@@ -482,6 +488,12 @@ export_buttons = html.Div(
         ),
         html.Div(
             [
+                dbc.Button(
+                    [html.I(className="bi bi-camera-fill me-1"), "Image (PNG)"],
+                    id="export-btn-png",
+                    className="export-btn d-none",  # the camera menu on the canvas saves images
+                    title="Save the network as drawn (layout, filters, highlights) as a high-resolution PNG",
+                ),
                 dbc.Button(
                     [icon_download(), "HTML"], id="export-btn-html", className="export-btn"
                 ),
@@ -518,217 +530,631 @@ export_buttons = html.Div(
     className="param export-container",
 )
 
+# ---- Search tab: same collapsible-section layout as the Graph tab -----------
+source_section = collapsible_section(
+    "search-section-source",
+    "bi-search",
+    "Data Source & Query",
+    "PubTator3 search, PubTator or .pkl file",
+    [api_or_file, api_params, pubtator_file, graph_file],
+    is_open=True,
+)
+
+# Only meaningful for a PubTator3 API search: input_type_update.py hides this
+# section (together with api-wrapper) when a file source is selected.
+search_options_section = collapsible_section(
+    "search-section-options",
+    "bi-sliders",
+    "Search Options",
+    "sort, MeSH, full text, citations",
+    search_options,
+)
+
+network_section = collapsible_section(
+    "search-section-network",
+    "bi-diagram-3",
+    "Network Construction",
+    "edge method, threshold, weighting",
+    [network_params],
+)
+
+# Earlier searches of this browser (webapp/callbacks/search_history.py).
+history_section = collapsible_section(
+    "search-section-history",
+    "bi-clock-history",
+    "Search History",
+    [html.Span(id="search-history-count", className="me-1"), "view, re-run or delete"],
+    [
+        html.Div(id="search-history-panel"),
+        dcc.ConfirmDialog(id="search-history-delete-confirm"),
+        dcc.Store(id="search-history-delete-pending"),
+        dcc.Store(id="search-history-rerun"),
+    ],
+)
+
 search_panel = html.Div(
     [
-        api_or_file,
-        api_params,
-        pubtator_file,
-        graph_file,
-        network_params,
-        progress,
+        source_section,
+        history_section,
+        search_options_section,
+        network_section,
+        html.Div(progress, className="search-run-block"),
     ],
     id="search-panel",
 )
 
-graph_settings_panel = html.Div(
+_graph_section = collapsible_section
+_stat = stat_chip
+
+
+network_stats_bar = html.Div(
     [
-        # Network Statistics Summary Card
-        dbc.Card(
+        _stat("bi-file-earmark-text", "stat-articles", "articles"),
+        _stat("bi-circle-fill", "stat-nodes", "nodes"),
+        _stat("bi-share", "stat-edges", "edges"),
+        html.I(
+            className="bi bi-info-circle graph-stat-info",
+            id="network-stats-info",
+        ),
+        dbc.Tooltip(
+            "Articles counts unique PMIDs linked to relationships (edges) in the current graph. "
+            "It may be smaller than the Chat panel count because it excludes isolated nodes without edges.",
+            target="network-stats-info",
+            placement="bottom",
+        ),
+    ],
+    className="graph-stats-bar",
+)
+
+provenance_section = _graph_section(
+    "graph-section-provenance",
+    "bi-journal-text",
+    "Data Source",
+    "how this graph was built",
+    [
+        html.Div(
+            "Open a graph to see how it was built.",
+            id="graph-provenance-body",
+            className="graph-provenance-body",
+        ),
+        html.Div(
             [
-                dbc.CardBody(
+                dcc.Clipboard(
+                    target_id="graph-provenance-text",
+                    title="Copy build settings as text (e.g. for a Methods section)",
+                    className="graph-provenance-copy",
+                ),
+                html.Span("Copy as text", className="graph-provenance-copy-label"),
+            ],
+            className="graph-provenance-actions",
+        ),
+        html.Pre(id="graph-provenance-text", style={"display": "none"}),
+    ],
+)
+
+graph_view_toggle = html.Div(
+    [
+        generate_param_title(
+            "View",
+            "Question focus: the entities named in your question (outlined, in the centre),\n"
+            "the links between them and their 5 strongest neighbours, arranged in rings\n"
+            "by distance from the question.\n"
+            "The whole literature network stays available as the base map: add nodes with\n"
+            "Expand Network or by tapping a node; filters apply to both.\n\n"
+            "Full network: every entity that passes the filters.",
+        ),
+        dbc.RadioItems(
+            id="graph-view-mode",
+            options=[
+                {"label": "Question focus", "value": "focus"},
+                {"label": "Full network", "value": "full"},
+            ],
+            value="focus",
+            inline=True,
+            className="graph-view-toggle",
+        ),
+        html.Div(id="graph-view-status", className="graph-view-status"),
+    ],
+    className="param",
+)
+
+find_focus_section = _graph_section(
+    "graph-section-find",
+    "bi-search",
+    "Find & Focus",
+    "view, search, paths, isolate",
+    [
+        graph_view_toggle,
+        generate_param_title(
+            "Search Nodes",
+            "Search nodes by name, ID, or aliases; separate several terms with commas.\n"
+            "Two or more terms list the connecting paths (A → B → C) below the box —\n"
+            "click one to spotlight it on the canvas.\n\n"
+            "Syntax examples:\n"
+            "  hypoxia, nrf2     Paths between the two nodes\n"
+            "  hypoxia -> nrf2   Directed paths from hypoxia to nrf2\n"
+            "  @Gene             Highlight all Gene nodes\n"
+            '  @Gene:gut         Gene nodes containing "gut"\n'
+            '  gut, @Gene        Paths between "gut" and the top Gene nodes\n\n'
+            "Outlines on the canvas:\n"
+            "  Cyan   = searched node (path endpoint)\n"
+            "  Amber  = bridge node in the middle of a path\n"
+            "  Purple = node matched by @Type",
+        ),
+        dbc.Input(
+            id="graph-node-search",
+            type="text",
+            placeholder="e.g. hypoxia -> nrf2   or   hypoxia, nrf2",
+        ),
+        html.Div(
+            id="search-full-graph-hint",
+            className="mt-1",
+        ),
+        html.Div(
+            id="search-bridge-status",
+            className="small text-muted mt-2",
+            style={"whiteSpace": "pre-line"},
+        ),
+        html.Div(
+            [
+                dbc.Switch(
+                    id="search-bridge-mode-toggle",
+                    label="Include indirect bridges (A → B → C) for linked pairs",
+                    value=True,
+                    className="small mb-2",
+                ),
+                dbc.Tooltip(
+                    "Applies when searching 2+ nodes (e.g. 'A, B') or using Connect to Core Nodes: "
+                    "even if two nodes already have a direct 1-hop edge, also list 2-hop bridging paths through intermediate nodes.",
+                    target="search-bridge-mode-toggle",
+                    placement="right",
+                ),
+                dbc.Switch(
+                    id="isolate-subnetwork-toggle",
+                    label="Isolate: hide everything outside the focus",
+                    value=False,
+                    className="small mb-0",
+                ),
+                html.Div(
+                    id="isolate-subnetwork-status",
+                    className="small text-warning mt-1",
+                ),
+            ],
+            className="graph-switch-group mt-2",
+        ),
+        html.Div("Directional Path Search (A → B)", className="graph-subhead"),
+        html.Div(
+            [
+                html.Div(
                     [
                         html.Div(
-                            [
-                                html.H5("Network Statistics", className="mb-0 text-center"),
-                                html.Span(
-                                    [
-                                        html.I(
-                                            className="bi bi-info-circle ms-2 text-muted",
-                                            id="network-stats-info",
-                                            style={"cursor": "pointer", "fontSize": "0.8rem"},
-                                        ),
-                                        dbc.Tooltip(
-                                            "This count represents unique PMIDs linked to explicit relationships (edges) in the current graph. "
-                                            "It may be smaller than the Chat panel count because it excludes isolated nodes without edges.",
-                                            target="network-stats-info",
-                                            placement="bottom",
-                                        ),
-                                    ]
-                                ),
-                            ],
-                            className="d-flex align-items-center justify-content-center mb-3",
+                            dcc.Dropdown(
+                                id="path-source-select",
+                                options=[],
+                                placeholder="Start node A (type to search)...",
+                                clearable=True,
+                                style={"width": "100%"},
+                            ),
+                            className="flex-grow-1",
+                            style={"minWidth": "0"},
                         ),
-                        html.Div(
-                            [
-                                # Articles count
-                                html.Div(
-                                    [
-                                        html.Div("📄", style={"fontSize": "1.5rem"}),
-                                        html.Div(
-                                            [
-                                                html.H4("0", id="stat-articles", className="mb-0"),
-                                                html.Small("Articles", className="text-muted"),
-                                            ]
-                                        ),
-                                    ],
-                                    className="d-flex align-items-center gap-2 mb-2",
-                                ),
-                                # Nodes count
-                                html.Div(
-                                    [
-                                        html.Div("🔵", style={"fontSize": "1.5rem"}),
-                                        html.Div(
-                                            [
-                                                html.H4("0", id="stat-nodes", className="mb-0"),
-                                                html.Small("Nodes", className="text-muted"),
-                                            ]
-                                        ),
-                                    ],
-                                    className="d-flex align-items-center gap-2 mb-2",
-                                ),
-                                # Edges count
-                                html.Div(
-                                    [
-                                        html.Div("🔗", style={"fontSize": "1.5rem"}),
-                                        html.Div(
-                                            [
-                                                html.H4("0", id="stat-edges", className="mb-0"),
-                                                html.Small("Edges", className="text-muted"),
-                                            ]
-                                        ),
-                                    ],
-                                    className="d-flex align-items-center gap-2",
-                                ),
-                            ]
+                        dbc.Button(
+                            html.I(className="bi bi-arrow-down-up"),
+                            id="path-swap-btn",
+                            color="light",
+                            outline=True,
+                            size="sm",
+                            title="Swap Start (A) and End (B)",
+                            className="px-2",
+                            style={"flexShrink": 0},
                         ),
-                    ]
-                )
-            ],
-            className="shadow-sm mb-3",
-            style={"backgroundColor": "rgba(255, 255, 255, 0.1)"},
-        ),
-        export_buttons,
-        html.Div(
-            [
-                generate_param_title(
-                    "Network Display",
-                    "Community: Group nodes into communities for better visualization",
-                ),
-                dbc.Checklist(
-                    options=[
-                        {"label": "Show Communities", "value": "community"},
                     ],
-                    switch=True,
-                    id="cy-params",
-                    value=[],
+                    className="d-flex gap-1 align-items-center mb-1",
                 ),
-                html.Div(id="community-toggle-status", className="small text-muted mt-1"),
-            ],
-            className="param",
-        ),
-        graph_layout,
-        edge_weight_cutoff,
-        html.Div(
-            [
-                generate_param_title(
-                    "Search Nodes",
-                    "🔍 Find nodes by name/ID (comma-separated).\n"
-                    "💡 Supports case-insensitive fuzzy match & synonyms.\n"
-                    "⚠️ Unmatched terms are skipped silently; paths are computed from found terms.\n"
-                    "\n"
-                    "🧬 @Type Syntax — Filter by biological type:\n"
-                    "  🟣 @Gene            Highlight all Gene nodes (No path/dimming)\n"
-                    '  🟠 @Gene:gut        Gene nodes with "gut" in name → Anchors\n'
-                    '  🛤️ gut, @Gene        Path: "gut" anchors + top-20 Gene anchors\n'
-                    '  🛤️ dementia, @Gene   If "gut" is absent, uses "dementia" + top-20 Genes\n'
-                    "\n"
-                    "🎨 Color Legend:\n"
-                    "  🟠 Orange border = Anchor nodes\n"
-                    "  🟢 Teal border = Path intermediate nodes\n"
-                    "  🟣 Purple border = Type-highlighted nodes\n"
-                    "\n"
-                    "📌 Supported Types:\n"
-                    "  Gene · Disease · Chemical · Species\n"
-                    "  CellLine · DNAMutation · ProteinMutation · SNP",
+                dcc.Dropdown(
+                    id="path-target-select",
+                    options=[],
+                    placeholder="End node B (type to search)...",
+                    clearable=True,
+                    className="mb-1",
                 ),
                 dbc.Input(
-                    id="graph-node-search",
+                    id="path-via-filter",
                     type="text",
-                    placeholder="e.g. TP53, BRAF  or  gut, @Gene  or  @Gene:gut",
+                    size="sm",
+                    placeholder="Via middle node (optional, e.g. mir, sirt1, @Gene)...",
+                    className="mb-2",
+                ),
+                html.Div(
+                    [
+                        html.Span("Max hops", className="small me-1"),
+                        dcc.Dropdown(
+                            id="path-max-hops",
+                            options=[
+                                {"label": "2 hops", "value": 2},
+                                {"label": "3 hops", "value": 3},
+                                {"label": "4 hops", "value": 4},
+                                {"label": "5 hops", "value": 5},
+                            ],
+                            value=3,
+                            clearable=False,
+                            searchable=False,
+                            style={"width": "96px"},
+                        ),
+                        dbc.Switch(
+                            id="path-strict-direction",
+                            label="Follow arrows",
+                            value=True,
+                            className="small mb-0 ms-2",
+                        ),
+                        dbc.Tooltip(
+                            "When on, rejects paths that go backwards against a directional relation arrow (B → A). "
+                            "Symmetric/co-mention edges are still allowed when no pure directed path exists.",
+                            target="path-strict-direction",
+                            placement="top",
+                        ),
+                    ],
+                    className="d-flex align-items-center flex-wrap gap-1 mb-2",
+                ),
+                html.Div(
+                    [
+                        html.Span("Rank by", className="small me-1"),
+                        dcc.Dropdown(
+                            id="path-rank-mode",
+                            options=[
+                                {"label": "Balanced (Default)", "value": "balanced"},
+                                {"label": "High Impact (Citations)", "value": "impact"},
+                                {"label": "Recent (Newest Years)", "value": "recent"},
+                            ],
+                            value="balanced",
+                            clearable=False,
+                            searchable=False,
+                            className="flex-grow-1",
+                            style={"minWidth": "160px"},
+                        ),
+                    ],
+                    className="d-flex align-items-center gap-1 mb-2",
+                ),
+                html.Div(
+                    [
+                        dbc.Button(
+                            [html.I(className="bi bi-signpost-split me-1"), "Find Paths (A → B)"],
+                            id="path-find-btn",
+                            color="primary",
+                            size="sm",
+                            className="flex-grow-1",
+                        ),
+                        dbc.Button(
+                            "Clear",
+                            id="path-clear-btn",
+                            color="light",
+                            outline=True,
+                            size="sm",
+                        ),
+                    ],
+                    className="d-flex gap-1",
+                ),
+                html.Div(
+                    id="path-search-status",
+                    className="small mt-2",
+                    style={"whiteSpace": "pre-line"},
+                ),
+            ],
+            className="path-search-box p-2 rounded mt-1",
+        ),
+        html.Div("Arrange the focused nodes", className="graph-subhead"),
+        html.Div(
+            [
+                graph_layout,
+                dbc.Button(
+                    [html.I(className="bi bi-diagram-3-fill me-1"), "Arrange"],
+                    id="arrange-toggle-btn",
+                    color="outline-primary",
+                    size="sm",
+                    className="arrange-toggle",
+                    title="Arrange the highlighted nodes (or the whole view) with the chosen layout; "
+                    "choosing another layout re-arranges them. Click again to put the nodes back.",
+                ),
+            ],
+            className="d-flex gap-1 align-items-center arrange-row",
+        ),
+    ],
+    is_open=True,
+)
+
+filter_section = _graph_section(
+    "graph-section-filter",
+    "bi-funnel",
+    "Filter",
+    "relations, node types, strength",
+    [
+        html.Div(
+            [
+                generate_param_title(
+                    "Relationship Types",
+                    "Click a category to show or hide its edges. "
+                    "Use Causal Only (above) to keep just the directional categories.",
+                ),
+                html.Div(
+                    [
+                                html.Div(
+                                    [
+                                        html.Button(
+                                            [html.I(className="bi bi-arrow-up-circle me-1"), "Activation"],
+                                            id="btn-rel-cat-activation",
+                                            className="btn btn-sm rel-cat-btn cat-activation active me-1 mb-1 px-2 py-0",
+                                            title="Toggle Activation / Promotion category (activates, promotes, upregulates, induces...)",
+                                            **{"data-cat": "activation"},
+                                        ),
+                                        html.Button(
+                                            [html.I(className="bi bi-slash-circle me-1"), "Inhibition"],
+                                            id="btn-rel-cat-inhibition",
+                                            className="btn btn-sm rel-cat-btn cat-inhibition active me-1 mb-1 px-2 py-0",
+                                            title="Toggle Inhibition / Suppression category (inhibits, suppresses, downregulates, blocks...)",
+                                            **{"data-cat": "inhibition"},
+                                        ),
+                                        html.Button(
+                                            [html.I(className="bi bi-gear me-1"), "Regulation"],
+                                            id="btn-rel-cat-regulation",
+                                            className="btn btn-sm rel-cat-btn cat-regulation active me-1 mb-1 px-2 py-0",
+                                            title="Toggle Regulation / Modification category (regulates, modifies, targets, expresses...)",
+                                            **{"data-cat": "regulation"},
+                                        ),
+                                        html.Button(
+                                            [html.I(className="bi bi-heart-pulse me-1"), "Treatment"],
+                                            id="btn-rel-cat-treatment",
+                                            className="btn btn-sm rel-cat-btn cat-treatment active me-1 mb-1 px-2 py-0",
+                                            title="Toggle Treatment / Pathology category (treats, prevents, causes, triggers...)",
+                                            **{"data-cat": "treatment"},
+                                        ),
+                                        html.Button(
+                                            [html.I(className="bi bi-bezier2 me-1"), "Association"],
+                                            id="btn-rel-cat-interaction",
+                                            className="btn btn-sm rel-cat-btn cat-interaction active me-1 mb-1 px-2 py-0",
+                                            title="Toggle Association / Interaction category (associated_with, interacts_with, binds_to...)",
+                                            **{"data-cat": "interaction"},
+                                        ),
+                                        html.Button(
+                                            [html.I(className="bi bi-file-text me-1"), "Co-mention"],
+                                            id="btn-rel-cat-cooccurrence",
+                                            className="btn btn-sm rel-cat-btn cat-cooccurrence active me-1 mb-1 px-2 py-0",
+                                            title="Toggle Co-mention and other edges (co-mention, node, community)",
+                                            **{"data-cat": "cooccurrence"},
+                                        ),
+                                        html.Button(
+                                            [html.I(className="bi bi-lightning-charge-fill me-1"), "Directional / Intervention"],
+                                            id="quick-causal-edges-btn",
+                                            className="btn btn-sm arrange-toggle causal-chip me-1 mb-1 px-2 py-0",
+                                            title="Show only edges with directional / intervention relations (activates, inhibits, regulates, treats…); "
+                                            "note that individual directional edges do not automatically prove an entire multi-hop chain. Click again to show all.",
+                                        ),
+                                    ],
+                                    className="d-flex flex-wrap gap-1 mb-1",
+                                ),
+                        html.Div(
+                            [
+                                html.A(
+                                    "Show all",
+                                    id="rel-select-all-btn",
+                                    href="#",
+                                    className="small rel-link me-3 fw-bold",
+                                ),
+                                html.A(
+                                    "Hide all",
+                                    id="rel-clear-all-btn",
+                                    href="#",
+                                    className="small rel-link",
+                                ),
+                            ],
+                            className="d-flex align-items-center mb-1",
+                        ),
+                    ],
+                    className="rel-type-toggles-wrapper mb-2",
+                ),
+                html.Details(
+                    [
+                        html.Summary(
+                            "Individual relation types",
+                            className="small text-muted fw-bold mb-1",
+                            style={"cursor": "pointer"},
+                        ),
+                        dbc.Checklist(
+                            id="graph-visible-edge-types",
+                            options=EDGE_TYPE_OPTIONS,
+                            value=[option["value"] for option in EDGE_TYPE_OPTIONS],
+                            inline=True,
+                            className="small mt-1 specific-edge-types-checklist",
+                        ),
+                    ],
+                    open=False,
+                    className="border rounded p-2 relation-types-box",
                 ),
             ],
             className="param",
         ),
-        core_connect,
         html.Div(
             [
-                dbc.Button(
-                    "Reset Graph View",
-                    id="graph-reset-view-btn",
-                    color="secondary",
-                    outline=True,
-                    className="w-100",
+                generate_param_title(
+                    "Node Types",
+                    "Choose which node types remain visible in the graph.",
+                ),
+                dbc.Checklist(
+                    id="graph-visible-node-types",
+                    options=NODE_TYPE_OPTIONS,
+                    value=[option["value"] for option in NODE_TYPE_OPTIONS],
+                    inline=True,
+                ),
+            ],
+            className="param",
+        ),
+        minimal_degree,
+        html.Div(
+            [
+                generate_param_title(
+                    "Edge Strength",
+                    "Hide the weakest edges on screen; the slider sets the share to hide.\n"
+                    "Semantic (LLM-extracted) edges are ranked by an evidence-strength score "
+                    "that combines:\n"
+                    "  • Paper support (40%): how many papers report the relation\n"
+                    "  • LLM confidence (30%), rescaled to the range models actually use\n"
+                    "  • Agreement (15%): share of the edge's papers reporting the same relation\n"
+                    "  • Specificity (15%): directional relations rank above 'associated with'\n"
+                    "Co-occurrence edges are ranked by their weight (frequency or NPMI).\n"
+                    "Each kind loses the same share of its edges on screen (e.g. in the question "
+                    "focus view), so 25% hides a quarter of what you see. "
+                    "Nodes left without visible edges are hidden.",
+                ),
+                dcc.Slider(
+                    id="confidence-threshold",
+                    min=0,
+                    max=0.9,
+                    step=0.05,
+                    value=0.0,
+                    marks={0: "Show all", 0.25: "25%", 0.5: "50%", 0.75: "75%", 0.9: "90%"},
+                    updatemode="drag",
+                ),
+                html.Div(
+                    id="confidence-threshold-status",
+                    className="small mt-1",
+                    style={"opacity": 0.85},
+                ),
+            ],
+            className="param",
+            id="confidence-threshold-wrapper",
+        ),
+        html.Div(
+            [
+                generate_param_title(
+                    "Timeline & Citation Focus",
+                    "Filter or color edges using PubMed publication years and NIH iCite citation counts.\n"
+                    "• All: Show every edge\n"
+                    "• Emerging (≤3 yrs): Keep only edges backed by papers from the last 3 years\n"
+                    "• High-Impact (≥20 cites): Keep only edges backed by ≥20 total citations\n"
+                    "• Color by recency & impact: Warm red = recent breakthroughs, cool blue = older classics; thicker = higher annualized impact",
+                ),
+                dbc.RadioItems(
+                    id="graph-timeline-mode",
+                    options=[
+                        {"label": "All", "value": "all"},
+                        {"label": "Emerging (≤3 yrs)", "value": "emerging"},
+                        {"label": "High-Impact (≥20 cites)", "value": "high_impact"},
+                    ],
+                    value="all",
+                    inline=True,
+                    className="small mb-2",
+                ),
+                html.Div(
+                    [
+                        html.Div("Publication Year Range", className="small fw-semibold mb-1"),
+                        dcc.RangeSlider(
+                            id="graph-year-range",
+                            min=2000,
+                            max=2026,
+                            step=1,
+                            value=[2000, 2026],
+                            marks={2000: "2000", 2013: "2013", 2026: "2026"},
+                            tooltip={"placement": "bottom", "always_visible": False},
+                            updatemode="drag",
+                            disabled=True,
+                        ),
+                        html.Div(
+                            id="graph-year-range-status",
+                            className="small mt-1 mb-2",
+                            style={"opacity": 0.85},
+                        ),
+                    ],
+                ),
+                dbc.Switch(
+                    id="edge-recency-color-toggle",
+                    label="Color & scale edges by recency & citation impact",
+                    value=False,
+                    className="small mb-0",
+                ),
+            ],
+            className="param",
+        ),
+        edge_weight_cutoff,
+    ],
+    is_open=True,
+)
+
+layout_section = _graph_section(
+    "graph-section-layout",
+    "bi-bounding-box",
+    "Display",
+    "labels, reset, advanced",
+    [
+        html.Div(
+            [
+                dbc.Checklist(
+                    options=[
+                        {"label": "Show Edge Labels", "value": "show_edge_labels"},
+                    ],
+                    switch=True,
+                    id="edge-label-toggle",
+                    value=["show_edge_labels"],
                 ),
             ],
             className="param",
         ),
         html.Div(
             dbc.Button(
-                [
-                    html.I(
-                        className="bi bi-chevron-down collapse-chevron me-2",
-                        id="display-filters-chevron",
-                    ),
-                    "Display Filters",
-                ],
-                id="display-filters-toggle-btn",
-                className="collapse-section-btn",
+                [html.I(className="bi bi-arrow-counterclockwise me-1"), "Reset Graph View"],
+                id="graph-reset-view-btn",
+                color="secondary",
+                outline=True,
+                size="sm",
+                className="w-100",
             ),
-            className="param py-1",
+            className="param",
         ),
-        dbc.Collapse(
+        # Settings few people change.
+        html.Details(
             [
-                html.Div(
-                    [
-                        generate_param_title(
-                            "Edge Confidence Threshold",
-                            "Only show semantic edges with confidence score above this value. "
-                            "Higher values prioritize precision, while lower values increase recall.",
-                        ),
-                        dcc.Slider(
-                            id="confidence-threshold",
-                            min=0,
-                            max=1,
-                            step=0.05,
-                            value=0.0,
-                            marks={0: "0.0", 0.5: "0.5", 1.0: "1.0"},
-                            tooltip={"placement": "bottom", "always_visible": True},
-                            updatemode="drag",
-                        ),
+                html.Summary("Advanced", className="small fw-bold mb-1", style={"cursor": "pointer"}),
+                dbc.Checklist(
+                    options=[
+                        {"label": "Show Communities (group nodes into detected communities)",
+                         "value": "community"},
                     ],
-                    className="param",
-                    id="confidence-threshold-wrapper",
+                    switch=True,
+                    id="cy-params",
+                    value=[],
+                    className="small",
                 ),
-                html.Div(
-                    [
-                        generate_param_title(
-                            "Visible Node Types",
-                            "Choose which node types remain visible in the graph.",
-                        ),
-                        dbc.Checklist(
-                            id="graph-visible-node-types",
-                            options=NODE_TYPE_OPTIONS,
-                            value=[option["value"] for option in NODE_TYPE_OPTIONS],
-                            inline=True,
-                        ),
-                    ],
-                    className="param",
-                ),
-                minimal_degree,
+                html.Div(id="community-toggle-status", className="small text-muted mt-1"),
+                fcose_repulsion,
             ],
-            id="display-filters-collapse",
-            is_open=False,
+            className="border rounded p-2 advanced-box",
         ),
+    ],
+)
+
+expand_section = _graph_section(
+    "graph-section-expand",
+    "bi-plus-circle",
+    "Expand Network",
+    "add entities from the full graph",
+    [core_connect],
+)
+
+export_section = _graph_section(
+    "graph-section-export",
+    "bi-download",
+    "Export",
+    "HTML, XGMML, PubTator, RIS, .pkl",
+    [export_buttons],
+)
+
+graph_settings_panel = html.Div(
+    [
+        network_stats_bar,
+        provenance_section,
+        find_focus_section,
+        filter_section,
+        layout_section,
+        expand_section,
+        export_section,
     ],
     id="graph-settings-panel",
     style=display.hidden_panel,
@@ -736,36 +1162,42 @@ graph_settings_panel = html.Div(
 
 # Store to hold total statistics
 total_stats_store = dcc.Store(id="total-stats", data={"articles": 0, "nodes": 0, "edges": 0})
+# Raw ids of the nodes on the canvas: in Question focus, nodes the user added are
+# kept when a filter change rebuilds the view.
+focus_shown_nodes_store = dcc.Store(id="focus-shown-nodes", data=[])
 
 sidebar_toggle = dbc.Tabs(
     [
         dbc.Tab(
-            label="🔍 Search",
+            label="Search",
             tab_id="search",
-            label_style={"cursor": "pointer", "color": "black"},
+            label_class_name="tab-icon tab-icon-search",
+            label_style={"cursor": "pointer"},
             active_label_style={
-                "color": "black",
+                "color": "#1f0737",
                 "fontWeight": "bold",
                 "backgroundColor": "white",
             },
         ),
         dbc.Tab(
-            label="🕸️ Graph",
+            label="Graph",
             tab_id="graph",
-            label_style={"cursor": "pointer", "color": "black"},
+            label_class_name="tab-icon tab-icon-graph",
+            label_style={"cursor": "pointer"},
             active_label_style={
-                "color": "black",
+                "color": "#1f0737",
                 "fontWeight": "bold",
                 "backgroundColor": "white",
             },
         ),
         dbc.Tab(
-            label="💬 Chat",
+            label="Chat",
             tab_id="chat",
             tab_class_name="chat-tab",
-            label_style={"cursor": "pointer", "color": "black"},
+            label_class_name="tab-icon tab-icon-chat",
+            label_style={"cursor": "pointer"},
             active_label_style={
-                "color": "#0d9488",
+                "color": "#0f766e",
                 "fontWeight": "bold",
                 "backgroundColor": "white",
             },
@@ -778,32 +1210,76 @@ sidebar_toggle = dbc.Tabs(
     persistence_type="session",
 )
 
-# Header row containing tabs and settings
+# Header row containing tabs, settings trigger, and collapse button in one clean row
 header_row = html.Div(
     [
         sidebar_toggle,
         html.Div(
             [
-                html.Small("v1.10.1", className="text-muted", style={"fontSize": "0.7rem"}),
                 advanced_settings,
+                dbc.Button(
+                    html.I(className="bi bi-chevron-double-left"),
+                    id="sidebar-inline-collapse-btn",
+                    color="light",
+                    size="sm",
+                    className="sidebar-inline-collapse-btn",
+                    title="Collapse sidebar to slim icon rail",
+                ),
             ],
-            className="d-flex flex-column align-items-center ms-auto",
+            className="sidebar-header-actions d-flex align-items-center gap-1 ms-2 flex-shrink-0",
         ),
     ],
-    className="d-flex align-items-center mb-3",
+    className="sidebar-header-bar d-flex align-items-center mb-3",
+)
+
+sidebar_mini_rail = html.Div(
+    [
+        dbc.Button(
+            html.I(className="bi bi-chevron-double-right"),
+            id="sidebar-rail-expand-btn",
+            color="light",
+            size="sm",
+            className="rail-btn",
+            title="Expand sidebar",
+        ),
+        html.Div(className="rail-divider"),
+        html.Button(
+            html.I(className="bi bi-search"),
+            type="button",
+            className="btn rail-btn rail-tab-btn",
+            title="Search & Pipeline",
+            **{"data-rail-tab": "search"},
+        ),
+        html.Button(
+            html.I(className="bi bi-diagram-3"),
+            type="button",
+            className="btn rail-btn rail-tab-btn",
+            title="Graph Controls & Path Search",
+            **{"data-rail-tab": "graph"},
+        ),
+        html.Button(
+            html.I(className="bi bi-chat-dots"),
+            type="button",
+            className="btn rail-btn rail-tab-btn",
+            title="Chat Settings & Scope",
+            **{"data-rail-tab": "chat"},
+        ),
+        html.Span("V2.1", className="rail-version-pill"),
+    ],
+    id="sidebar-mini-rail",
 )
 
 sidebar = html.Div(
     [
+        sidebar_mini_rail,
+        html.Div(className="sidebar-resizer", id="sidebar-resizer", title="Drag to resize sidebar"),
         header_row,
         search_panel,
         graph_settings_panel,
         chat_panel,
         total_stats_store,
+        focus_shown_nodes_store,
         dcc.Store(id="search-history-store", storage_type="local", data=[]),
-        dcc.Store(id="search-options-open-store", storage_type="local", data=True),
-        dcc.Store(id="network-options-open-store", storage_type="local", data=False),
-        dcc.Store(id="display-filters-open-store", storage_type="local", data=False),
     ],
     className="sidebar",
     id="sidebar-container",

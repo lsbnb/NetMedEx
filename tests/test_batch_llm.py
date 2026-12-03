@@ -117,3 +117,16 @@ def test_extraction_prompts_do_not_depend_on_the_hash_seed():
         assert out.returncode == 0, out.stderr[-1500:]
         digests.add(out.stdout.strip().splitlines()[-1])
     assert len(digests) == 1
+
+
+def test_reasoning_models_get_the_live_output_cap(tmp_path):
+    """The live extractor call multiplies max_tokens by 4 for GPT-5 / o-series models (reasoning
+    tokens share the limit); a Batch request must do the same or most answers come back empty."""
+    from netmedex.batch_llm import BatchRun, request_key
+
+    reasoning = BatchRun(tmp_path / "r", "gpt-5.6-luna", client=None)
+    assert reasoning._body("sys", "p", 3000, None)["max_completion_tokens"] == 12000
+    plain = BatchRun(tmp_path / "p", "gpt-4o-mini", client=None)
+    assert plain._body("sys", "p", 3000, None)["max_completion_tokens"] == 3000
+    # replay keys still use the extractor's own max_tokens
+    assert request_key("p", 3000, None) == request_key("p", 3000, None)

@@ -2,9 +2,10 @@
 
 :root {
     --SIDEBAR-BTN: #134b70;
-    --SIDEBAR-TEXT: #eeeeee;
+    --SIDEBAR-TEXT: #ffffff;
     --MAIN-BACKGROUND: #eeeeee;
-    --SIDEBAR-BACKGROUND: #508c9b;
+    /* #508c9b with #eee text was 3.3:1; same hue, darker, white text = 5.3:1 (WCAG AA) */
+    --SIDEBAR-BACKGROUND: #427380;
     --TEXT: #1f0737;
     --SETTINGS-BACKGROUND: #e2dad6;
     --GRAY-TEXT: #585858;
@@ -55,6 +56,7 @@ h4 {
     0% {
         background-position-x: 1rem;
     }
+
     100% {
         background-position-x: 0;
     }
@@ -64,9 +66,11 @@ h4 {
     0% {
         filter: brightness(1);
     }
+
     50% {
         filter: brightness(1.25);
     }
+
     100% {
         filter: brightness(1);
     }
@@ -76,6 +80,7 @@ h4 {
     0% {
         transform: rotate(0deg);
     }
+
     100% {
         transform: rotate(360deg);
     }
@@ -87,16 +92,14 @@ h4 {
 }
 
 .progress-bar-striped {
-    background-image: linear-gradient(
-        45deg,
-        rgba(255, 255, 255, 0.3) 25%,
-        transparent 25%,
-        transparent 50%,
-        rgba(255, 255, 255, 0.3) 50%,
-        rgba(255, 255, 255, 0.3) 75%,
-        transparent 75%,
-        transparent
-    ) !important;
+    background-image: linear-gradient(45deg,
+            rgba(255, 255, 255, 0.3) 25%,
+            transparent 25%,
+            transparent 50%,
+            rgba(255, 255, 255, 0.3) 50%,
+            rgba(255, 255, 255, 0.3) 75%,
+            transparent 75%,
+            transparent) !important;
     background-size: 1rem 1rem !important;
 }
 
@@ -106,16 +109,14 @@ h4 {
 
 .sidebar .progress-bar {
     background-color: var(--SIDEBAR-BTN) !important;
-    background-image: linear-gradient(
-        45deg,
-        rgba(255, 255, 255, 0.3) 25%,
-        transparent 25%,
-        transparent 50%,
-        rgba(255, 255, 255, 0.3) 50%,
-        rgba(255, 255, 255, 0.3) 75%,
-        transparent 75%,
-        transparent
-    ) !important;
+    background-image: linear-gradient(45deg,
+            rgba(255, 255, 255, 0.3) 25%,
+            transparent 25%,
+            transparent 50%,
+            rgba(255, 255, 255, 0.3) 50%,
+            rgba(255, 255, 255, 0.3) 75%,
+            transparent 75%,
+            transparent) !important;
     background-size: 1rem 1rem !important;
     animation: progress-bar-stripes 0.8s linear infinite, progress-pulse 2s ease-in-out infinite !important;
     color: white !important;
@@ -139,6 +140,9 @@ h4 {
     background-color: var(--MAIN-BACKGROUND);
     max-height: calc(100% - 1px);
     max-width: calc(100% - 450px);
+    /* Let the graph shrink when the chat strip takes room on the left
+       (a flex item never shrinks below its content's width by default). */
+    min-width: 0;
     padding: 10px 10px 0 10px;
 }
 
@@ -164,10 +168,11 @@ a:hover {
 .sidebar {
     flex: 0 0 450px;
     position: relative;
-    padding: 1.5rem 20px 0 20px;
+    padding: 1.5rem 20px 2rem 20px;
     height: 100vh;
+    height: 100dvh;
     overflow-y: auto;
-    overflow-x: visible;
+    overflow-x: hidden;
     background-color: var(--SIDEBAR-BACKGROUND);
     transition: flex 0.25s ease, min-width 0.25s ease, padding 0.25s ease, background-color 0.3s ease;
 }
@@ -188,7 +193,8 @@ a:hover {
 }
 
 .sidebar.graph-mode {
-    background-color: #509B84;
+    /* #509B84 with white text was 3.3:1; same hue, darker = 5.3:1 (WCAG AA) */
+    background-color: #3d7664;
 }
 
 #sidebar-panel-toggle .nav-link {
@@ -268,12 +274,12 @@ a:hover {
     top: 40px;
     background-color: var(--SETTINGS-BACKGROUND);
     border: 2px solid var(--TEXT);
-    width: 350px;
-    max-height: 80vh;
+    width: min(440px, 92vw);
+    max-height: 82vh;
     overflow-y: auto;
-    padding: 15px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
-    border-radius: 8px;
+    padding: 16px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+    border-radius: 10px;
     z-index: 2000;
 }
 
@@ -301,6 +307,9 @@ a:hover {
     height: 200px;
     align-items: flex-end;
     justify-content: flex-end;
+    /* Room for the legend (bottom right): it covered the right end of the
+       Edge / Node Info panels, including the edge CSV button. */
+    padding-right: 162px;
 }
 
 #edge-info-container,
@@ -516,15 +525,27 @@ a:hover {
     animation: chat-dot-bounce 1.4s infinite ease-in-out both;
 }
 
-.chat-thinking-dots span:nth-child(1) { animation-delay: -0.32s; }
-.chat-thinking-dots span:nth-child(2) { animation-delay: -0.16s; }
-.chat-thinking-dots span:nth-child(3) { animation-delay: 0s; }
+.chat-thinking-dots span:nth-child(1) {
+    animation-delay: -0.32s;
+}
+
+.chat-thinking-dots span:nth-child(2) {
+    animation-delay: -0.16s;
+}
+
+.chat-thinking-dots span:nth-child(3) {
+    animation-delay: 0s;
+}
 
 @keyframes chat-dot-bounce {
-    0%, 80%, 100% {
+
+    0%,
+    80%,
+    100% {
         transform: scale(0.5);
         opacity: 0.3;
     }
+
     40% {
         transform: scale(1.2);
         opacity: 1;
@@ -657,38 +678,215 @@ a:hover {
 }
 
 .chat-message-assistant-content {
-    background-color: #ffffff;
+    background-color: transparent;
     padding: 2px 0;
     width: 100%;
-    max-width: 90%;
+    max-width: 96%;
 }
 
 .chat-message-assistant-content .message-bubble {
-    border: 1px solid #e5e7eb;
-    padding: 16px 20px;
-    border-radius: 18px;
+    border: 1px solid #e2e8f0;
+    padding: 20px 24px;
+    border-radius: 14px;
     border-top-left-radius: 4px;
-    background-color: white;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.05);
+    background-color: #ffffff;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
 }
 
 /* Force standard dark colors inside assistant messages to override sidebar globals */
-.message-text :is(h1, h2, h3, h4, h5, h6, p, li, span, strong) {
-    color: #1f2937 !important;
+.message-text {
+    font-size: 0.93rem;
+    line-height: 1.72;
+    color: #1e293b;
+    word-break: break-word;
 }
 
+.message-text :is(h1, h2, h3, h4, h5, h6, p, li, span, strong) {
+    color: #1e293b !important;
+}
+
+/* Layer section banners (Layer 1..4) */
 .message-text h2 {
-    color: #1a6bbf !important;
-    font-size: 1.1rem !important;
+    color: #1e40af !important;
+    background: linear-gradient(90deg, #eff6ff 0%, #f8fafc 100%);
+    border-left: 4px solid #2563eb;
+    border-radius: 0 8px 8px 0;
+    padding: 8px 14px;
+    font-size: 1.02rem !important;
     font-weight: 700;
-    margin-top: 1.2rem;
-    margin-bottom: 0.6rem;
+    letter-spacing: 0.01em;
+    margin-top: 1.5rem;
+    margin-bottom: 0.85rem;
     text-align: left;
 }
 
+.message-text h2:first-of-type {
+    margin-top: 0.15rem;
+}
+
+/* Executive Takeaway callout for the Core Conclusion paragraph right under Layer 1 */
+.message-text h2:first-of-type + p {
+    background-color: #f0f9ff;
+    border: 1px solid #bae6fd;
+    border-left: 4px solid #0284c7;
+    border-radius: 8px;
+    padding: 12px 15px;
+    margin: 0.65rem 0 1.05rem 0;
+    line-height: 1.68;
+}
+
+/* Hypothesis / subsection headers */
+.message-text h3 {
+    color: #0f172a !important;
+    font-size: 0.96rem !important;
+    font-weight: 700;
+    margin-top: 1.15rem;
+    margin-bottom: 0.5rem;
+    padding-bottom: 4px;
+    border-bottom: 1px dashed #cbd5e1;
+    text-align: left;
+}
+
+.message-text h4 {
+    color: #334155 !important;
+    font-size: 0.92rem !important;
+    font-weight: 700;
+    margin-top: 0.9rem;
+    margin-bottom: 0.4rem;
+}
+
 .message-text p {
-    margin-bottom: 0.75rem;
-    line-height: 1.6;
+    margin-bottom: 0.78rem;
+    line-height: 1.72;
+}
+
+/* Structured bullet hierarchy */
+.message-text ul,
+.message-text ol {
+    padding-left: 1.35rem;
+    margin-bottom: 0.85rem;
+}
+
+.message-text > ul > li,
+.message-text > ol > li {
+    margin-bottom: 0.65rem;
+    line-height: 1.68;
+}
+
+.message-text ul ul,
+.message-text ol ul {
+    margin-top: 0.35rem;
+    margin-bottom: 0.45rem;
+    padding-left: 1.2rem;
+    border-left: 2px solid #e2e8f0;
+}
+
+.message-text ul ul li,
+.message-text ol ul li {
+    margin-bottom: 0.3rem;
+    font-size: 0.89rem;
+    color: #334155 !important;
+}
+
+/* Direct quotes & blockquotes */
+.message-text blockquote {
+    background-color: #f8fafc;
+    border-left: 3px solid #94a3b8;
+    border-radius: 0 6px 6px 0;
+    padding: 8px 12px;
+    margin: 0.65rem 0;
+    color: #475569 !important;
+    font-size: 0.89rem;
+}
+
+.message-text li em {
+    color: #475569;
+    background-color: #f8fafc;
+    padding: 1px 5px;
+    border-radius: 4px;
+}
+
+/* Inline code / molecular symbols */
+.message-text code {
+    background-color: #f1f5f9;
+    color: #334155;
+    border: 1px solid #e2e8f0;
+    border-radius: 5px;
+    padding: 1px 6px;
+    font-size: 0.85em;
+    font-weight: 500;
+}
+
+/* Inline PubMed / PMID citation pills */
+.message-text a[href*="pubmed.ncbi.nlm.nih.gov"] {
+    display: inline-block;
+    background-color: #eff6ff;
+    color: #1d4ed8 !important;
+    border: 1px solid #bfdbfe;
+    border-radius: 999px;
+    padding: 0 7px;
+    margin: 0 2px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    line-height: 1.55;
+    text-decoration: none !important;
+    white-space: nowrap;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.message-text a[href*="pubmed.ncbi.nlm.nih.gov"]:hover {
+    background-color: #2563eb;
+    border-color: #1d4ed8;
+    color: #ffffff !important;
+}
+
+/* Evidence Assessment Tables: clean, scannable, horizontally scrollable */
+.message-text table {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    border-collapse: separate;
+    border-spacing: 0;
+    margin: 0.9rem 0 1.1rem 0;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    font-size: 0.83rem;
+    line-height: 1.5;
+}
+
+.message-text thead th {
+    background-color: #f1f5f9;
+    color: #0f172a !important;
+    font-weight: 700;
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 2px solid #cbd5e1;
+    white-space: nowrap;
+}
+
+.message-text tbody td {
+    padding: 8px 10px;
+    border-bottom: 1px solid #e2e8f0;
+    color: #334155 !important;
+    vertical-align: top;
+}
+
+.message-text tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.message-text tbody tr:nth-child(even) {
+    background-color: #f8fafc;
+}
+
+.message-text tbody tr:hover {
+    background-color: #eff6ff;
+}
+
+.message-text hr {
+    border: 0;
+    border-top: 1px solid #e2e8f0;
+    margin: 1.15rem 0;
 }
 
 .suggested-question-btn {
@@ -732,6 +930,96 @@ a:hover {
     background-color: #f0f7ff !important;
 }
 
+.path-focus-btn {
+    border-radius: 50rem !important;
+    border: 1px solid rgba(13, 110, 253, 0.3) !important;
+    background-color: #f0f7ff !important;
+    color: #0d6efd !important;
+    font-size: 0.8rem !important;
+    font-weight: 500 !important;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1) !important;
+    text-transform: none !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05) !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    cursor: pointer !important;
+}
+
+.path-focus-btn:hover {
+    background-color: #0d6efd !important;
+    border-color: #0a58ca !important;
+    color: #ffffff !important;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 8px rgba(13, 110, 253, 0.25) !important;
+}
+
+.path-focus-btn:hover i {
+    color: #ffffff !important;
+}
+
+.path-focus-btn:active,
+.path-focus-btn.active {
+    background-color: #0a58ca !important;
+    color: #ffffff !important;
+    transform: translateY(0px) !important;
+}
+
+.path-focus-btn:active i,
+.path-focus-btn.active i {
+    color: #ffd700 !important;
+}
+
+.entity-focus-btn {
+    border-radius: 50rem !important;
+    border: 1px solid #cbd5e1 !important;
+    background-color: #f8fafc !important;
+    color: #334155 !important;
+    font-size: 0.78rem !important;
+    font-weight: 500 !important;
+    transition: all 0.15s ease !important;
+    cursor: pointer !important;
+}
+
+.entity-focus-btn:hover {
+    background-color: #0284c7 !important;
+    border-color: #0284c7 !important;
+    color: #ffffff !important;
+    transform: translateY(-1px);
+    box-shadow: 0 2px 6px rgba(2, 132, 199, 0.25) !important;
+}
+
+.entity-focus-btn:hover i {
+    color: #ffffff !important;
+}
+
+.entity-focus-btn.is-off-canvas {
+    border: 1px dashed #7c3aed !important;
+    background-color: #f5f3ff !important;
+    color: #6d28d9 !important;
+}
+
+.entity-focus-btn.is-off-canvas:hover {
+    background-color: #7c3aed !important;
+    border-color: #6d28d9 !important;
+    color: #ffffff !important;
+}
+
+.js-sync-chat-entities-btn {
+    border-radius: 50rem !important;
+    border: 1px solid #7c3aed !important;
+    background-color: #7c3aed !important;
+    color: #ffffff !important;
+    font-size: 0.76rem !important;
+    font-weight: 600 !important;
+    cursor: pointer !important;
+    transition: all 0.15s ease !important;
+}
+
+.js-sync-chat-entities-btn:hover {
+    background-color: #6d28d9 !important;
+    transform: translateY(-1px);
+    box-shadow: 0 2px 6px rgba(124, 58, 237, 0.3) !important;
+}
 
 .message-suggestions {
     background-color: transparent !important;
@@ -868,21 +1156,90 @@ a:hover {
     height: auto;
 }
 
-.history-chip {
-    font-size: 0.72rem !important;
-    padding: 2px 8px !important;
-    border-radius: 999px !important;
-    background-color: rgba(255, 255, 255, 0.15) !important;
-    border: 1px solid rgba(255, 255, 255, 0.3) !important;
-    color: var(--SIDEBAR-TEXT) !important;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    max-width: 200px;
+/* Search History (Search tab) */
+.search-history-empty {
+    font-size: 0.8rem;
+    color: var(--SIDEBAR-TEXT);
+    opacity: 0.8;
 }
 
-.history-chip:hover {
-    background-color: rgba(255, 255, 255, 0.3) !important;
+.search-history-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 420px;
+    overflow-y: auto;
+}
+
+.search-history-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background-color: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.search-history-item.is-current {
+    border-color: #fbbf24;
+    background-color: rgba(251, 191, 36, 0.12);
+}
+
+.search-history-text {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.search-history-query {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--SIDEBAR-TEXT);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+}
+
+.search-history-meta {
+    font-size: 0.72rem;
+    color: var(--SIDEBAR-TEXT);
+    opacity: 0.75;
+}
+
+.search-history-actions {
+    display: flex;
+    gap: 2px;
+    flex: 0 0 auto;
+}
+
+.search-history-btn.btn {
+    padding: 2px 6px;
+    font-size: 0.85rem;
+    line-height: 1.2;
+    color: var(--SIDEBAR-TEXT);
+    background: transparent;
+    border: 1px solid transparent;
+}
+
+.search-history-btn.btn:hover:not(:disabled) {
+    background-color: rgba(255, 255, 255, 0.2);
+    border-color: rgba(255, 255, 255, 0.35);
+    color: var(--SIDEBAR-TEXT);
+}
+
+.search-history-delete.btn:hover:not(:disabled) {
+    background-color: #dc2626;
+    border-color: #dc2626;
+    color: #fff;
+}
+
+.search-history-btn.btn:disabled {
+    opacity: 0.35;
+    background: transparent;
+    border-color: transparent;
+    color: var(--SIDEBAR-TEXT);
 }
 
 #graph-empty-state {
@@ -916,37 +1273,1473 @@ a:hover {
     line-height: 1.5;
 }
 
-/* Collapsible section header buttons */
-.sidebar .collapse-section-btn {
-    background-color: rgba(0, 0, 0, 0.18) !important;
-    border: none !important;
-    color: var(--SIDEBAR-TEXT) !important;
-    font-size: 0.82rem !important;
-    font-weight: 600 !important;
-    letter-spacing: 0.02em;
-    padding: 5px 10px !important;
-    width: 100%;
-    text-align: left !important;
-    border-radius: 4px !important;
-    transition: background-color 0.15s ease;
-}
-
-.sidebar .collapse-section-btn:hover {
-    background-color: rgba(0, 0, 0, 0.28) !important;
-}
-
-.collapse-chevron {
-    display: inline-block;
-    transition: transform 0.25s ease;
-}
-
 /* Chat tab — teal accent when active */
 #sidebar-panel-toggle .chat-tab .nav-link.active {
-    color: #0d9488 !important;
+    color: #0f766e !important;
+    /* #0d9488 on white was 3.7:1 */
 }
 
 /* AI Search inline toggle — subtle left border accent */
 .sidebar .param .ai-search-row {
     border-left: 3px solid rgba(13, 202, 240, 0.5);
     padding-left: 8px;
+}
+
+/* Relationship category toggle buttons */
+.rel-cat-btn {
+    border-radius: 50rem !important;
+    font-size: 0.72rem !important;
+    font-weight: 500 !important;
+    transition: all 0.15s ease-in-out !important;
+    border: 1px solid transparent !important;
+    cursor: pointer !important;
+}
+
+.rel-cat-btn.cat-activation {
+    background-color: rgba(40, 167, 69, 0.15) !important;
+    color: #28a745 !important;
+    border-color: rgba(40, 167, 69, 0.4) !important;
+}
+
+.rel-cat-btn.cat-activation.active {
+    background-color: #1f7a35 !important;
+    color: #ffffff !important;
+}
+
+.rel-cat-btn.cat-inhibition {
+    background-color: rgba(220, 53, 69, 0.15) !important;
+    color: #dc3545 !important;
+    border-color: rgba(220, 53, 69, 0.4) !important;
+}
+
+.rel-cat-btn.cat-inhibition.active {
+    background-color: #c82333 !important;
+    color: #ffffff !important;
+}
+
+.rel-cat-btn.cat-regulation {
+    background-color: rgba(13, 110, 253, 0.15) !important;
+    color: #0d6efd !important;
+    border-color: rgba(13, 110, 253, 0.4) !important;
+}
+
+.rel-cat-btn.cat-regulation.active {
+    background-color: #0a58ca !important;
+    color: #ffffff !important;
+}
+
+.rel-cat-btn.cat-treatment {
+    background-color: rgba(111, 66, 193, 0.15) !important;
+    color: #6f42c1 !important;
+    border-color: rgba(111, 66, 193, 0.4) !important;
+}
+
+.rel-cat-btn.cat-treatment.active {
+    background-color: #6f42c1 !important;
+    color: #ffffff !important;
+}
+
+.rel-cat-btn.cat-interaction {
+    background-color: rgba(253, 126, 20, 0.15) !important;
+    color: #fd7e14 !important;
+    border-color: rgba(253, 126, 20, 0.4) !important;
+}
+
+.rel-cat-btn.cat-interaction.active {
+    background-color: #b85000 !important;
+    color: #ffffff !important;
+}
+
+.rel-cat-btn.cat-cooccurrence {
+    background-color: rgba(108, 117, 125, 0.15) !important;
+    color: #495057 !important;
+    border-color: rgba(108, 117, 125, 0.4) !important;
+}
+
+.rel-cat-btn.cat-cooccurrence.active {
+    background-color: #6c757d !important;
+    color: #ffffff !important;
+}
+
+.specific-edge-types-checklist .form-check {
+    margin-right: 12px;
+    margin-bottom: 4px;
+}
+
+/* ==========================================================================
+   Floating Draggable Chat Window (Independent & Non-blocking Network Interactive Mode)
+   ========================================================================== */
+
+/* Independent Floating Chat Window Element */
+.independent-floating-chat {
+    position: fixed;
+    right: 28px;
+    bottom: 28px;
+    width: 520px;
+    max-width: calc(100vw - 40px);
+    height: 640px;
+    max-height: calc(100vh - 40px);
+    margin: 0;
+    z-index: 1060;
+    border-radius: 14px;
+    border: 1px solid rgba(0, 0, 0, 0.16);
+    box-shadow: 0 18px 48px rgba(15, 23, 42, 0.28), 0 4px 16px rgba(15, 23, 42, 0.12);
+    display: flex;
+    flex-direction: column;
+    background: #ffffff;
+    overflow: hidden;
+    resize: both;
+    min-width: 320px;
+    min-height: 220px;
+    transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1), height 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.1s ease;
+}
+
+.independent-floating-chat[style*="display: none"] {
+    display: none !important;
+}
+
+.independent-floating-chat.is-dragging {
+    transition: none !important;
+    user-select: none;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.36), 0 8px 24px rgba(15, 23, 42, 0.2) !important;
+    opacity: 0.96;
+}
+
+.independent-floating-chat.is-minimized {
+    height: 48px !important;
+    width: 340px !important;
+    min-height: 0 !important;
+    resize: none !important;
+    overflow: hidden !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18) !important;
+}
+
+.independent-floating-chat.is-minimized .floating-chat-header {
+    border-radius: 14px;
+    border-bottom: none;
+    padding: 8px 12px;
+    cursor: pointer;
+}
+
+.independent-floating-chat.is-minimized:hover {
+    box-shadow: 0 12px 32px rgba(13, 148, 136, 0.28) !important;
+}
+
+.independent-floating-chat.is-minimized .floating-chat-body,
+.independent-floating-chat.is-minimized .floating-chat-footer {
+    display: none !important;
+}
+
+.independent-floating-chat.is-maximized:not(.is-minimized) {
+    position: fixed !important;
+    top: 20px !important;
+    bottom: 20px !important;
+    left: 20px !important;
+    right: 20px !important;
+    width: calc(100vw - 40px) !important;
+    height: calc(100vh - 40px) !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    resize: none !important;
+}
+
+/* AI assistant: a resident chat window at the top right of the network,
+   below the camera button. It floats over the canvas (the graph keeps its
+   width) and stops above the Edge / Node Info panels and the legend. Drag its
+   left edge to change the width; minimizing leaves an "AI Assistant" button. */
+.independent-floating-chat.is-assistant:not(.is-maximized) {
+    position: fixed;
+    top: 128px;
+    right: 18px;
+    left: auto;
+    bottom: auto;
+    width: var(--chat-strip-width, clamp(360px, 30vw, 480px));
+    min-width: 320px;
+    max-width: 70vw;
+    height: calc(100vh - 128px - 232px);
+    min-height: 340px;
+    max-height: none;
+    margin: 0;
+    border-radius: 14px;
+    resize: none;
+    z-index: 1060;
+    transition: none;
+}
+
+/* While the conversation is open beside the network, the sidebar Chat tab
+   keeps its scope / Analyze controls but not a second copy of the messages. */
+.chat-strip-hint {
+    display: none;
+}
+
+body.chat-assistant-on .chat-strip-hint {
+    display: flex;
+    align-items: center;
+    margin: 12px 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--SIDEBAR-TEXT);
+    font-size: 0.9rem;
+}
+
+body.chat-assistant-on #chat-messages,
+body.chat-assistant-on #chat-panel-container .chat-input-area,
+body.chat-assistant-on #expand-chat-btn {
+    display: none !important;
+}
+
+/* Legend entry for the last addition to the network (dashed green). */
+.legend-new {
+    display: none !important;
+}
+
+.legend-new.show {
+    display: flex !important;
+}
+
+.legend-new-swatch {
+    display: inline-block;
+    width: 22px;
+    height: 22px;
+    margin: 0 2px;
+    border: 3px dashed #059669;
+    border-radius: 50%;
+    flex: 0 0 auto;
+}
+
+/* Canvas "Undo last addition" (inside the legend), shown while there is one. */
+.legend-undo {
+    display: none !important;
+    margin-top: 4px;
+    width: 100%;
+    font-size: 0.75rem;
+    padding: 2px 6px;
+}
+
+.legend-undo.show {
+    display: block !important;
+}
+
+/* Arrange row: layout dropdown + Arrange toggle */
+.arrange-row .Select,
+.arrange-row .dash-dropdown {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+/* "Causal only" preset among the relationship chips */
+.rel-cat-btn~.causal-chip,
+.causal-chip {
+    border: 1px solid #f59e0b;
+    color: #fde68a;
+    background: transparent;
+}
+
+.causal-chip.active {
+    background: #f59e0b;
+    color: #1f2937;
+    font-weight: 600;
+}
+
+.advanced-box {
+    border-color: rgba(255, 255, 255, 0.25) !important;
+    overflow: visible;
+}
+
+.advanced-box .form-check-label {
+    line-height: 1.4 !important;
+    word-break: break-word;
+}
+
+.advanced-box .form-switch {
+    margin-bottom: 8px !important;
+}
+
+/* First-question choice in the chat window */
+.chat-start-choice {
+    display: none;
+    margin: 0 12px 8px;
+    padding: 10px 12px;
+    border: 1px solid #99d5cd;
+    border-radius: 10px;
+    background: #f0faf8;
+    font-size: 0.9rem;
+}
+
+.chat-start-choice.show {
+    display: block;
+}
+
+.chat-start-choice-text {
+    margin-bottom: 8px;
+    color: #134e4a;
+}
+
+/* Left-edge handle for resizing the strip (the native resize corner would sit
+   at the window's right edge, where it cannot be dragged outwards). */
+.chat-strip-resizer {
+    display: none;
+}
+
+.independent-floating-chat.is-assistant:not(.is-maximized):not(.is-minimized) .chat-strip-resizer {
+    display: block;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 6px;
+    cursor: col-resize;
+    z-index: 2;
+}
+
+.chat-strip-resizer:hover,
+.chat-strip-resizing .chat-strip-resizer {
+    background: rgba(13, 148, 136, 0.35);
+}
+
+body.chat-strip-resizing {
+    cursor: col-resize;
+    user-select: none;
+}
+
+/* No horizontal scrolling in the chat window: long words, tables, code and
+   images wrap or shrink to the window width. */
+.independent-floating-chat .floating-chat-body {
+    overflow-x: hidden !important;
+}
+
+.independent-floating-chat .chat-message-assistant-content,
+.independent-floating-chat .chat-message-user-content,
+.independent-floating-chat .message-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.independent-floating-chat .message-text table {
+    width: 100%;
+    table-layout: auto;
+}
+
+.independent-floating-chat .message-text th,
+.independent-floating-chat .message-text td {
+    padding: 6px 8px;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+    text-transform: none;
+    letter-spacing: 0;
+}
+
+/* A table wider than the chat (the 8-column causal evidence table needs about
+   900 px) is shown as one card per row, each cell labelled with its column
+   name (data-label is filled in by clientside_scripts_v10.js). */
+.independent-floating-chat .floating-chat-body {
+    container-type: inline-size;
+}
+
+@container (max-width: 900px) {
+
+    .message-text table.chat-table-stacked,
+    .message-text table.chat-table-stacked tbody,
+    .message-text table.chat-table-stacked tr,
+    .message-text table.chat-table-stacked td {
+        display: block;
+        width: 100%;
+    }
+
+    .message-text table.chat-table-stacked thead {
+        display: none;
+    }
+
+    .message-text table.chat-table-stacked tr {
+        margin-bottom: 10px;
+        border: 1px solid #d7dee6;
+        border-radius: 8px;
+        overflow: hidden;
+    }
+
+    .message-text table.chat-table-stacked td {
+        display: grid;
+        grid-template-columns: minmax(80px, 32%) 1fr;
+        gap: 8px;
+        border-bottom: 1px solid #edf1f5;
+        overflow-wrap: break-word;
+    }
+
+    .message-text table.chat-table-stacked td:last-child {
+        border-bottom: none;
+    }
+
+    .message-text table.chat-table-stacked td::before {
+        content: attr(data-label);
+        font-weight: 600;
+        color: #0f766e;
+    }
+}
+
+.independent-floating-chat .message-text pre,
+.independent-floating-chat .message-text code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.independent-floating-chat .message-text img,
+.independent-floating-chat .message-text svg {
+    max-width: 100%;
+    height: auto;
+}
+
+.independent-floating-chat .floating-chat-footer .row {
+    margin-left: 0;
+    margin-right: 0;
+}
+
+.independent-floating-chat.is-assistant .floating-chat-header {
+    cursor: move;
+}
+
+/* Minimized assistant: an "AI Assistant" button at the same corner. */
+.independent-floating-chat.is-assistant.is-minimized:not(.is-maximized) {
+    width: 190px !important;
+    min-width: 0 !important;
+    height: 44px !important;
+    min-height: 0 !important;
+    border-radius: 22px !important;
+    box-shadow: 0 6px 18px rgba(13, 148, 136, 0.35) !important;
+}
+
+.independent-floating-chat.is-assistant.is-minimized .floating-chat-header {
+    height: 100%;
+    border-radius: 22px;
+    border-bottom: none;
+    padding: 0 16px;
+    cursor: pointer;
+    background: #0f766e;
+    color: #ffffff;
+}
+
+.independent-floating-chat.is-assistant.is-minimized .floating-chat-header .col-auto,
+.independent-floating-chat.is-assistant.is-minimized .floating-chat-header .badge {
+    display: none !important;
+}
+
+.independent-floating-chat.is-assistant.is-minimized .floating-chat-header .modal-title-text,
+.independent-floating-chat.is-assistant.is-minimized .floating-chat-header .bi-chat-dots-fill {
+    color: #ffffff !important;
+}
+
+/* Paths named in a chat reply ("A —[inhibits]→ B", "A → B → C") are
+   clickable and show the path on the network. */
+.chat-path-line {
+    cursor: pointer;
+    border-radius: 6px;
+    transition: background-color 0.15s ease;
+}
+
+.chat-path-line>strong,
+.chat-path-line>code {
+    text-decoration: underline dotted #0d9488;
+    text-underline-offset: 3px;
+}
+
+.chat-path-line:hover {
+    background-color: rgba(13, 148, 136, 0.08);
+}
+
+.chat-path-line.active {
+    background-color: rgba(245, 158, 11, 0.16);
+    box-shadow: inset 3px 0 0 #f59e0b;
+}
+
+.chat-path-line ul,
+.chat-path-line ol {
+    cursor: auto;
+}
+
+.chat-path-line.pending {
+    opacity: 0.6;
+}
+
+.chat-path-toast {
+    position: fixed;
+    z-index: 3000;
+    max-width: 420px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: #0f172a;
+    color: #ffffff;
+    font-size: 0.85rem;
+    line-height: 1.4;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.3);
+    pointer-events: none;
+}
+
+/* Ensure body does not lock scroll when floating modal is open */
+body.modal-open:has(.floating-chat-window) {
+    overflow: auto !important;
+    padding-right: 0 !important;
+}
+
+/* Remove any backdrop rendered for floating chat window */
+.floating-chat-window.modal,
+.floating-chat-window~.modal-backdrop {
+    background: transparent !important;
+}
+
+.floating-chat-window~.modal-backdrop {
+    display: none !important;
+    pointer-events: none !important;
+}
+
+/* Floating window container: allows all mouse clicks to fall through to Cytoscape */
+.floating-chat-window.modal {
+    pointer-events: none !important;
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    background: transparent !important;
+    overflow: visible !important;
+    z-index: 1055 !important;
+    padding: 0 !important;
+}
+
+/* Floating dialog: captures mouse events for chat interaction */
+.floating-chat-window .modal-dialog {
+    pointer-events: auto !important;
+    position: fixed !important;
+    right: 28px;
+    bottom: 28px;
+    width: 520px;
+    max-width: calc(100vw - 40px);
+    height: 640px;
+    max-height: calc(100vh - 40px);
+    margin: 0 !important;
+    z-index: 1060 !important;
+    border-radius: 14px;
+    box-shadow: 0 18px 48px rgba(15, 23, 42, 0.24), 0 4px 16px rgba(15, 23, 42, 0.12);
+    display: flex;
+    flex-direction: column;
+    transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1), height 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.1s ease;
+}
+
+.floating-chat-window .modal-dialog.is-dragging {
+    transition: none !important;
+    user-select: none;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.32), 0 8px 24px rgba(15, 23, 42, 0.18);
+    opacity: 0.96;
+}
+
+.floating-chat-window .modal-content {
+    height: 100% !important;
+    border-radius: 14px !important;
+    border: 1px solid rgba(0, 0, 0, 0.14) !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+    resize: both;
+    min-width: 320px;
+    min-height: 220px;
+    max-width: 95vw;
+    max-height: 95vh;
+}
+
+/* Header */
+.floating-chat-header {
+    background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+    border-bottom: 1px solid #e2e8f0;
+    cursor: move;
+    user-select: none;
+    display: flex;
+    align-items: center;
+    padding: 10px 14px;
+    border-top-left-radius: 14px;
+    border-top-right-radius: 14px;
+    flex-shrink: 0;
+}
+
+.floating-chat-header .drag-handle-icon {
+    cursor: grab;
+    color: #64748b;
+    font-size: 1.15rem;
+    transition: color 0.15s ease;
+}
+
+.floating-chat-header:active .drag-handle-icon {
+    cursor: grabbing;
+    color: #0f172a;
+}
+
+.floating-chat-header .modal-title-text {
+    font-size: 0.95rem;
+    color: #1e293b;
+    letter-spacing: -0.01em;
+}
+
+.floating-win-btn {
+    border: none !important;
+    background: transparent !important;
+    padding: 4px 6px !important;
+    border-radius: 6px !important;
+    color: #64748b !important;
+    transition: all 0.15s ease !important;
+    line-height: 1 !important;
+    box-shadow: none !important;
+}
+
+.floating-win-btn:hover {
+    background-color: rgba(0, 0, 0, 0.08) !important;
+    color: #0f172a !important;
+}
+
+.floating-win-btn.close-btn:hover {
+    background-color: #fee2e2 !important;
+    color: #dc2626 !important;
+}
+
+/* Body */
+.floating-chat-body {
+    flex: 1 1 auto;
+    min-height: 120px;
+    overflow-y: auto;
+    padding: 16px;
+    background: #ffffff;
+}
+
+/* Footer */
+.floating-chat-footer {
+    border-top: 1px solid #e2e8f0;
+    background: #f8fafc;
+    padding: 10px 14px;
+    border-bottom-left-radius: 14px;
+    border-bottom-right-radius: 14px;
+    flex-shrink: 0;
+}
+
+/* Minimized State (Legacy modal-dialog) */
+.floating-chat-window .modal-dialog.is-minimized {
+    height: 46px !important;
+    width: 320px !important;
+    min-height: 0 !important;
+    resize: none !important;
+    overflow: hidden !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18) !important;
+}
+
+.floating-chat-window .modal-dialog.is-minimized .modal-content {
+    height: 46px !important;
+    min-height: 0 !important;
+    resize: none !important;
+    border-radius: 12px;
+}
+
+.floating-chat-window .modal-dialog.is-minimized .floating-chat-header {
+    border-radius: 12px;
+    border-bottom: none;
+    padding: 8px 12px;
+}
+
+.floating-chat-window .modal-dialog.is-minimized .floating-chat-body,
+.floating-chat-window .modal-dialog.is-minimized .floating-chat-footer {
+    display: none !important;
+}
+
+/* Maximized State (Legacy modal-dialog) */
+.floating-chat-window .modal-dialog.is-maximized {
+    position: fixed !important;
+    top: 20px !important;
+    bottom: 20px !important;
+    left: 20px !important;
+    right: 20px !important;
+    width: calc(100vw - 40px) !important;
+    height: calc(100vh - 40px) !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+}
+
+.floating-chat-window .modal-dialog.is-maximized .modal-content {
+    resize: none !important;
+    max-width: 100% !important;
+    max-height: 100% !important;
+}
+
+
+/* ---- Graph tab: compact stats bar + collapsible sections ---------------- */
+.graph-stats-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    margin-bottom: 12px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.12);
+    font-size: 0.85rem;
+}
+
+.graph-stat {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+}
+
+.graph-stat .fw-bold {
+    font-size: 1.05rem;
+}
+
+.graph-stat-label {
+    opacity: 0.92;
+}
+
+.graph-stat-info {
+    cursor: pointer;
+    opacity: 0.85;
+}
+
+.graph-section {
+    margin-bottom: 10px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.08);
+}
+
+.graph-section-summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    cursor: pointer;
+    list-style: none;
+    border-radius: 8px;
+    /* Deep blue over the teal sidebar with white text: >= 4.5:1 (WCAG AA). The
+       previous dark text on rgba(0,0,0,.18) measured 2.9:1 (title) / 2.2:1 (hint). */
+    background: rgba(19, 75, 112, 0.7);
+    color: #ffffff;
+    user-select: none;
+}
+
+.graph-section-summary::-webkit-details-marker {
+    display: none;
+}
+
+.graph-section-summary:hover {
+    background: rgba(19, 75, 112, 0.88);
+}
+
+.graph-section-summary:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
+}
+
+.graph-section-icon {
+    font-size: 1rem;
+}
+
+.graph-section-title {
+    font-weight: 700;
+    font-size: 0.95rem;
+}
+
+.graph-section-hint {
+    flex: 1;
+    min-width: 0;
+    font-size: 0.75rem;
+    color: rgba(255, 255, 255, 0.86);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.graph-section-chevron {
+    transition: transform 0.2s ease;
+    transform: rotate(-90deg);
+}
+
+.graph-section[open]>.graph-section-summary .graph-section-chevron {
+    transform: none;
+}
+
+.graph-section[open]>.graph-section-summary {
+    border-radius: 8px 8px 0 0;
+}
+
+.graph-section-body {
+    padding: 12px;
+}
+
+.graph-section-body .param {
+    padding-bottom: 14px;
+}
+
+.graph-section-body .param-title h5 {
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+
+.graph-section-body .export-container {
+    text-align: left;
+}
+
+.graph-switch-group {
+    padding: 6px 8px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.graph-switch-group .form-check-label {
+    line-height: 1.35;
+}
+
+.path-search-box {
+    background: rgba(0, 0, 0, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.graph-subhead {
+    margin: 10px 0 4px 0;
+    font-size: 0.75rem;
+    font-weight: 600;
+    opacity: 0.8;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.graph-section-body>.param:last-child {
+    padding-bottom: 0;
+}
+
+.sidebar .rel-link {
+    color: var(--SIDEBAR-TEXT);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    opacity: 0.9;
+}
+
+.sidebar .rel-link:hover {
+    opacity: 1;
+}
+
+/* ---- Search tab: run block (Submit / Reset + progress) ------------------- */
+#search-section-network[open],
+#search-panel .graph-section:last-of-type[open] {
+    margin-bottom: 90px;
+}
+
+#cy-wrapper .param:last-child {
+    padding-bottom: 12px;
+}
+
+.search-run-block {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    margin: 4px -20px 0 -20px;
+    padding: 12px 20px 6px 20px;
+    background: var(--SIDEBAR-BACKGROUND);
+    box-shadow: 0 -6px 10px -8px rgba(0, 0, 0, 0.35);
+}
+
+/* ---- Chat tab: conversation toolbar ------------------------------------- */
+.chat-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 4px 0 8px 0;
+}
+
+.chat-toolbar-title {
+    font-weight: 700;
+    font-size: 0.95rem;
+    color: var(--SIDEBAR-TEXT);
+}
+
+.chat-toolbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.sidebar .chat-tool-btn {
+    background: rgba(0, 0, 0, 0.18) !important;
+    border: 1px solid rgba(255, 255, 255, 0.25) !important;
+    color: var(--SIDEBAR-TEXT) !important;
+    font-size: 0.78rem !important;
+    padding: 2px 10px !important;
+    border-radius: 999px !important;
+}
+
+.sidebar .chat-tool-btn:hover {
+    background: rgba(0, 0, 0, 0.32) !important;
+}
+
+.sidebar .chat-tool-btn:disabled {
+    opacity: 0.42 !important;
+    cursor: not-allowed !important;
+}
+
+.chat-status:empty {
+    display: none;
+}
+
+.chat-status {
+    margin: -2px 0 8px 0;
+}
+
+#chat-analyze-status-text {
+    color: var(--SIDEBAR-TEXT);
+    opacity: 0.85;
+}
+
+/* Query / Gene List / PMID headings are rendered by input_type_update.py as bare <h5>. */
+.graph-section-body #input-type h5 {
+    font-size: 0.95rem;
+    font-weight: 600;
+    margin-bottom: 0.35rem;
+}
+
+/* Graph tab: Data Source (build provenance) */
+.graph-provenance-list {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    column-gap: 10px;
+    row-gap: 3px;
+    margin: 0;
+    font-size: 0.82rem;
+}
+
+.graph-provenance-list dt {
+    font-weight: 600;
+    opacity: 0.85;
+}
+
+.graph-provenance-list dd {
+    margin: 0;
+    word-break: break-word;
+}
+
+.graph-provenance-body {
+    font-size: 0.82rem;
+}
+
+.graph-provenance-note {
+    font-size: 0.78rem;
+    font-style: italic;
+    opacity: 0.85;
+    margin-bottom: 6px;
+}
+
+.graph-provenance-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    font-size: 0.8rem;
+}
+
+.graph-provenance-copy {
+    cursor: pointer;
+}
+
+
+/* ---- Sidebar readability (WCAG AA, >= 4.5:1) ---------------------------- */
+/* Tab icons: Bootstrap Icons via ::before (dbc.Tab labels are plain strings). */
+#sidebar-panel-toggle .tab-icon::before {
+    font-family: "bootstrap-icons" !important;
+    font-size: 1.2rem;
+    line-height: 1;
+    vertical-align: -0.2em;
+    margin-right: 6px;
+    font-weight: normal !important;
+}
+
+#sidebar-panel-toggle .tab-icon-search::before {
+    content: "\f52a";
+}
+
+/* Graph tab: a network (nodes + links) icon; Bootstrap Icons 1.10 has no
+   network glyph (bi-diagram-3 is a hierarchy). Drawn as a mask so it takes
+   the tab text colour. */
+#sidebar-panel-toggle .tab-icon-graph::before {
+    content: "";
+    display: inline-block;
+    width: 1.2rem;
+    height: 1.2rem;
+    background-color: currentColor;
+    -webkit-mask: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg stroke='black' stroke-width='1.1' fill='none' stroke-linecap='round'%3E%3Cpath d='M2.6 5.6 7.4 2.4M7.4 2.4l5.9 2.7M7.4 2.4l1.5 6.8M2.6 5.6l6.3 3.6M13.3 5.1l-4.4 4.1M8.9 9.2 3.4 13.3M8.9 9.2l4.3 4.2M13.3 5.1l-.1 8.3'/%3E%3C/g%3E%3Cg fill='black'%3E%3Ccircle cx='8.9' cy='9.2' r='2.3'/%3E%3Ccircle cx='7.4' cy='2.4' r='1.6'/%3E%3Ccircle cx='2.6' cy='5.6' r='1.5'/%3E%3Ccircle cx='13.3' cy='5.1' r='1.7'/%3E%3Ccircle cx='3.4' cy='13.3' r='1.5'/%3E%3Ccircle cx='13.2' cy='13.4' r='1.4'/%3E%3C/g%3E%3C/svg%3E") no-repeat center / contain;
+    mask: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg stroke='black' stroke-width='1.1' fill='none' stroke-linecap='round'%3E%3Cpath d='M2.6 5.6 7.4 2.4M7.4 2.4l5.9 2.7M7.4 2.4l1.5 6.8M2.6 5.6l6.3 3.6M13.3 5.1l-4.4 4.1M8.9 9.2 3.4 13.3M8.9 9.2l4.3 4.2M13.3 5.1l-.1 8.3'/%3E%3C/g%3E%3Cg fill='black'%3E%3Ccircle cx='8.9' cy='9.2' r='2.3'/%3E%3Ccircle cx='7.4' cy='2.4' r='1.6'/%3E%3Ccircle cx='2.6' cy='5.6' r='1.5'/%3E%3Ccircle cx='13.3' cy='5.1' r='1.7'/%3E%3Ccircle cx='3.4' cy='13.3' r='1.5'/%3E%3Ccircle cx='13.2' cy='13.4' r='1.4'/%3E%3C/g%3E%3C/svg%3E") no-repeat center / contain;
+}
+
+#sidebar-panel-toggle .tab-icon-chat::before {
+    content: "\f24a";
+}
+
+/* Panel text: Bootstrap's default #212529 inherited onto the dark sidebar was
+   2.2-3.4:1; secondary text is white at 82 %. */
+#search-panel,
+#graph-settings-panel,
+#chat-panel-container {
+    color: var(--SIDEBAR-TEXT);
+}
+
+.sidebar .text-muted,
+.sidebar .graph-subhead {
+    color: rgba(255, 255, 255, 0.9) !important;
+    opacity: 1 !important;
+}
+
+/* White surfaces inside the panels keep dark text. */
+.sidebar .chat-messages-container,
+.sidebar .chat-context-banner,
+#modal-chat-content {
+    color: var(--TEXT);
+}
+
+.sidebar .chat-messages-container .text-muted,
+.sidebar .chat-context-banner .text-muted,
+#modal-chat-content .text-muted {
+    color: #5c636a !important;
+}
+
+.relation-types-box {
+    background: rgba(0, 0, 0, 0.14);
+}
+
+.sidebar .text-warning {
+    color: #ffe082 !important;
+}
+
+.graph-stats-bar {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--SIDEBAR-TEXT);
+}
+
+.graph-stat-label {
+    opacity: 1;
+}
+
+.specific-edge-types-checklist .form-check {
+    background: rgba(0, 0, 0, 0.1);
+}
+
+/* Relation category buttons, off state: the tinted fill with coloured text was
+   1.1-2.1:1 on the dark sidebar. Off = outlined, white text; on = solid fill. */
+.rel-cat-btn:not(.active) {
+    background-color: rgba(255, 255, 255, 0.06) !important;
+    color: rgba(255, 255, 255, 0.92) !important;
+    border-width: 1.5px !important;
+}
+
+/* Status text on the dark sidebar: saturated green/red fall to 1.5-2:1, so the
+   sidebar uses pale tints (>= 4.5:1); white surfaces keep Bootstrap's colours. */
+.sidebar .upload-ready,
+.sidebar .text-success {
+    color: #d1fadf !important;
+}
+
+.sidebar .text-danger {
+    color: #ffebed !important;
+    font-weight: 600;
+}
+
+.sidebar .chat-messages-container .text-success,
+.sidebar .chat-context-banner .text-success {
+    color: #146c43 !important;
+}
+
+.sidebar .chat-messages-container .text-danger,
+.sidebar .chat-context-banner .text-danger {
+    color: #b02a37 !important;
+    font-weight: normal;
+}
+
+/* The info icon SVG is dark olive (#464c40): render it light on the sidebar. */
+.sidebar .info-img {
+    filter: brightness(0) invert(1);
+    opacity: 0.85;
+}
+
+.sidebar .chat-messages-container .info-img {
+    filter: none;
+    opacity: 1;
+}
+
+/* Advanced Settings is a light (#e2dad6) panel inside .sidebar: undo the
+   dark-sidebar overrides above so its text and icons stay dark (>= 4.5:1). */
+#advanced-settings-collapse {
+    color: var(--TEXT);
+}
+
+#advanced-settings-collapse .text-muted {
+    color: #565e64 !important;
+}
+
+#advanced-settings-collapse .text-success {
+    color: #0f5132 !important;
+}
+
+#advanced-settings-collapse .text-danger {
+    color: #8f1d2a !important;
+    font-weight: normal;
+}
+
+#advanced-settings-collapse .text-warning {
+    color: #6b4a00 !important;
+}
+
+#advanced-settings-collapse .info-img {
+    filter: none;
+    opacity: 1;
+}
+
+#advanced-settings-collapse .param {
+    margin-bottom: 10px;
+}
+
+#advanced-settings-collapse .param:last-child {
+    margin-bottom: 0;
+}
+
+#advanced-settings-collapse .settings-section-card {
+    background: rgba(255, 255, 255, 0.72);
+    border: 1px solid rgba(28, 35, 33, 0.12);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 12px;
+}
+
+#advanced-settings-collapse .settings-section-title {
+    font-size: 0.76rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #3c4642;
+    padding-bottom: 6px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid rgba(28, 35, 33, 0.1);
+}
+
+#advanced-settings-collapse .settings-tabs .nav-tabs {
+    border-bottom: 1px solid rgba(28, 35, 33, 0.18);
+    gap: 4px;
+}
+
+#advanced-settings-collapse .settings-tabs .nav-link {
+    color: #4a534f;
+    font-weight: 600;
+    font-size: 0.85rem;
+    padding: 6px 12px;
+    border-radius: 8px 8px 0 0;
+}
+
+#advanced-settings-collapse .settings-tabs .nav-link.active {
+    background-color: rgba(255, 255, 255, 0.82);
+    color: var(--TEXT);
+    border-color: rgba(28, 35, 33, 0.18) rgba(28, 35, 33, 0.18) transparent;
+}
+
+#advanced-settings-collapse #llm-provider-selector {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+}
+
+#advanced-settings-collapse #llm-provider-selector .form-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    padding: 6px 8px 6px 26px;
+    border-radius: 7px;
+    border: 1px solid rgba(28, 35, 33, 0.14);
+    background: rgba(255, 255, 255, 0.85);
+    font-size: 0.84rem;
+    cursor: pointer;
+}
+
+#advanced-settings-collapse #llm-provider-selector .form-check:has(input:checked) {
+    border-color: var(--SIDEBAR-BTN);
+    background: rgba(31, 78, 121, 0.1);
+    font-weight: 600;
+}
+
+#advanced-settings-collapse .btn-outline-secondary,
+#advanced-settings-collapse .btn-outline-primary {
+    background-color: #ffffff;
+    color: var(--TEXT);
+    border-color: rgba(28, 35, 33, 0.35);
+}
+
+#advanced-settings-collapse .btn-outline-secondary:hover,
+#advanced-settings-collapse .btn-outline-primary:hover {
+    background-color: rgba(28, 35, 33, 0.08);
+    color: var(--TEXT);
+}
+
+#advanced-settings-collapse .btn-success {
+    background-color: #198754;
+    border-color: #198754;
+    color: #ffffff;
+}
+
+/* Stats bar with a selection: "2/53 articles" on one line (was "53 (2 selected)",
+   which wrapped the bar onto three lines). */
+.graph-stat {
+    white-space: nowrap;
+}
+
+.graph-stat-sel {
+    /* Navy pill: a colour tint cannot reach 4.5:1 on this bar, white on navy can. */
+    background: var(--SIDEBAR-BTN);
+    color: #ffffff;
+    border-radius: 6px;
+    padding: 0 5px;
+    margin-right: 2px;
+}
+
+.graph-stat-of {
+    font-weight: 500;
+    font-size: 0.85em;
+}
+
+/* Large counts (e.g. "12/3000 edges") wrap whole chips to a second row instead
+   of overflowing the bar. */
+.graph-stats-bar {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    column-gap: 6px;
+    padding: 8px 10px;
+}
+
+.graph-stat-sel {
+    padding: 0 4px;
+}
+
+.graph-stat-of {
+    font-size: 0.8em;
+}
+
+/* Graph view toggle (Question focus / Full network) */
+.graph-view-toggle .form-check-inline {
+    margin-right: 14px;
+}
+
+.graph-view-status {
+    font-size: 0.8rem;
+    margin-top: 4px;
+    color: rgba(255, 255, 255, 0.9);
+}
+
+.graph-view-status .anchor-swatch {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 2px solid #f59e0b;
+    margin-right: 4px;
+    vertical-align: -1px;
+}
+
+/* Find & Focus arrange buttons are on/off toggles. Off: outlined, like any
+   unpressed button. On: filled amber with dark text and a pressed inset.
+   Higher specificity than `.sidebar .btn`, which otherwise paints every
+   sidebar button the same filled navy whatever its state. */
+.sidebar .btn.arrange-toggle {
+    background-color: transparent;
+    border: 1.5px solid rgba(255, 255, 255, 0.75);
+    color: #ffffff;
+    font-weight: 600;
+    box-shadow: none;
+}
+
+.sidebar .btn.arrange-toggle:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+    border-color: #ffffff;
+    color: #ffffff;
+}
+
+.sidebar .btn.arrange-toggle.active,
+.sidebar .btn.arrange-toggle.active:hover {
+    background-color: #fbbf24;
+    border-color: #fbbf24;
+    color: #1f2937;
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.3);
+}
+
+.sidebar .btn.arrange-toggle:focus-visible {
+    outline: 2px solid #ffffff;
+    outline-offset: 2px;
+}
+
+/* Camera menu over the top-right corner of the network canvas. */
+.graph-snapshot-menu {
+    position: absolute;
+    top: 10px;
+    right: 12px;
+    z-index: 15;
+}
+
+.graph-snapshot-menu .graph-snapshot-toggle {
+    background: #ffffff;
+    border: 1px solid #94a3b8;
+    color: #134b70;
+    font-size: 1.15rem;
+    padding: 4px 10px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+}
+
+.graph-snapshot-menu .graph-snapshot-toggle:hover,
+.graph-snapshot-menu.show .graph-snapshot-toggle {
+    background: #134b70;
+    border-color: #134b70;
+    color: #ffffff;
+}
+
+.graph-snapshot-menu .dropdown-item {
+    font-size: 0.875rem;
+    color: #1f2937;
+}
+
+/* Primary Submit & Reset action buttons in sidebar */
+.sidebar #submit-button {
+    background-color: #2563eb;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    color: #ffffff;
+    font-weight: 600;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+    transition: background-color 0.15s ease, transform 0.1s ease, box-shadow 0.15s ease;
+}
+
+.sidebar #submit-button:hover {
+    background-color: #1d4ed8;
+    border-color: rgba(255, 255, 255, 0.4);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+}
+
+.sidebar #reset-button {
+    background-color: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.38);
+    color: #ffffff;
+    font-weight: 500;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.sidebar #reset-button:hover {
+    background-color: #c82333;
+    border-color: #dc3545;
+    color: #ffffff;
+}
+/* ---- Assistant reply layout (components/chat_layout.py): summary card, collapsible layers,
+   numbered references ---- */
+.answer-summary {
+    background-color: #f0f9ff;
+    border: 1px solid #bae6fd;
+    border-left: 4px solid #0284c7;
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-bottom: 0.9rem;
+}
+.answer-summary-label {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #0369a1;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 4px;
+}
+.answer-summary .message-text p:last-child { margin-bottom: 0; }
+.answer-layer {
+    border-top: 1px solid #eef2f7;
+    padding: 6px 0;
+}
+.answer-layer > summary {
+    cursor: pointer;
+    list-style: none;
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 4px 2px;
+}
+.answer-layer > summary::-webkit-details-marker { display: none; }
+.answer-layer > summary::before {
+    content: "▸";
+    color: #64748b;
+    transition: transform 0.15s;
+    display: inline-block;
+}
+.answer-layer[open] > summary::before { transform: rotate(90deg); }
+.answer-layer-title {
+    font-weight: 700;
+    color: #1e40af;
+    font-size: 0.98rem;
+}
+.answer-layer-2 .answer-layer-title,
+.answer-layer-3 .answer-layer-title { color: #7c2d12; }
+.answer-layer-hint {
+    color: #9a3412;
+    font-size: 0.74rem;
+    background: #fff7ed;
+    border: 1px solid #fed7aa;
+    border-radius: 10px;
+    padding: 0 8px;
+}
+.answer-layer-body { padding: 4px 2px 2px 18px; }
+.answer-quotes { margin: 2px 0 6px 0; }
+.answer-quotes > summary,
+.answer-refs > summary {
+    cursor: pointer;
+    font-size: 0.8rem;
+    color: #64748b;
+}
+.answer-quotes .message-text { font-size: 0.86rem; color: #475569; }
+.answer-ref-list {
+    font-size: 0.8rem;
+    margin: 6px 0 0 0;
+    padding-left: 1.6rem;
+}
+.answer-ref-list li { margin-bottom: 3px; }
+.message-text a[title^="PMID"] {
+    font-size: 0.8em;
+    vertical-align: super;
+    text-decoration: none;
+}
+
+/* Study-type badges (components/chat_layout.study_badges): #study-<kind>[-unstated] links */
+.message-text a[href^="#study-"] {
+    display: inline-block;
+    cursor: help;
+    text-decoration: none;
+    font-size: 0.74rem;
+    font-weight: 600;
+    line-height: 1.3;
+    padding: 1px 8px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    vertical-align: 1px;
+    white-space: nowrap;
+}
+.message-text a[href^="#study-human"] { background: #ecfdf5; color: #047857 !important; border-color: #a7f3d0; }
+.message-text a[href^="#study-nonhuman"] { background: #fffbeb; color: #b45309 !important; border-color: #fde68a; }
+.message-text a[href^="#study-mixed"] { background: #f1f5f9; color: #475569 !important; border-color: #cbd5e1; }
+.message-text a[href$="-unstated"] { border-style: dashed; }
+
+/* Inline entity chips and network-to-chat mention highlight (netmedexChatEntityChips) */
+.chat-entity-chip {
+    cursor: pointer;
+    border-bottom: 1px dotted #0284c7;
+    border-radius: 3px;
+    padding: 0 1px;
+    transition: background-color 0.15s;
+}
+.chat-entity-chip:hover { background-color: #e0f2fe; }
+.chat-entity-chip.active { background-color: #fde68a; border-bottom-color: #d97706; }
+.message-text .chat-mention-hit {
+    background-color: #fef9c3;
+    border-radius: 4px;
+    box-shadow: 0 0 0 3px #fef9c3;
+    transition: background-color 0.3s;
 }

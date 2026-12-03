@@ -155,3 +155,54 @@ def test_agreeing_pmids_do_not_trigger_a_false_conflict():
     )
 
     assert "{CONFLICT:" not in context
+
+
+def test_closed_triad_bridge_between_directly_connected_endpoints_is_claim_safe():
+    """When A and C are directly connected AND linked via a 2-hop mediator B (A -> B -> C)
+    with complete Tier-A directional evidence, querying 'A and C' must promote A -> B -> C
+    to Gate Tier A (claim_safe=True) even without explicit 'via' keywords."""
+    graph = nx.Graph()
+    for node_id in ("Icariin", "miR21", "Osteogenesis"):
+        _add_gene(graph, node_id)
+
+    # Direct 1-hop edge between Icariin and Osteogenesis
+    graph.add_edge(
+        "Icariin",
+        "Osteogenesis",
+        edge_weight=1.0,
+        source_id="Icariin",
+        relations={"101": {"promotes"}},
+        evidences={"101": {"promotes": "Icariin promotes Osteogenesis in BMSCs."}},
+        confidences={"101": {"promotes": 0.92}},
+    )
+    # 2-hop mediating path: Icariin -> miR21 -> Osteogenesis
+    graph.add_edge(
+        "Icariin",
+        "miR21",
+        edge_weight=0.95,
+        source_id="Icariin",
+        relations={"102": {"upregulates"}},
+        evidences={"102": {"upregulates": "Icariin upregulates miR21 expression."}},
+        confidences={"102": {"upregulates": 0.94}},
+    )
+    graph.add_edge(
+        "miR21",
+        "Osteogenesis",
+        edge_weight=0.95,
+        source_id="miR21",
+        relations={"103": {"promotes"}},
+        evidences={"103": {"promotes": "miR21 promotes Osteogenesis differentiation."}},
+        confidences={"103": {"promotes": 0.93}},
+    )
+
+    _context, paths = GraphRetriever(graph).get_subgraph_context_with_paths(
+        ["Icariin", "Osteogenesis"],
+        query="What is the relationship between Icariin and Osteogenesis?",
+        max_hops=2,
+    )
+
+    triad_paths = [p for p in paths if p["names"] == ["Icariin", "miR21", "Osteogenesis"]]
+    assert len(triad_paths) == 1
+    assert triad_paths[0]["gate_tier"] == "A"
+    assert triad_paths[0]["claim_safe"] is True
+

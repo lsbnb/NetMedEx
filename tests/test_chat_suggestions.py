@@ -192,3 +192,97 @@ def test_pmid_grounding_english_disclosures_pure_english():
     assert not any("\u4e00" <= c <= "\u9fff" for c in eng_disc)
     assert "PMID: 1234567" in eng_disc
 
+
+def test_strip_message_suggestions_nested_dict():
+    import json
+    from webapp.callbacks.chat_callbacks import _strip_message_suggestions
+
+    tree = {
+        "props": {
+            "className": "chat-message-assistant mb-3",
+            "children": [
+                {"props": {"className": "chat-avatar assistant-avatar"}},
+                {
+                    "props": {
+                        "className": "",
+                        "children": [
+                            {"props": {"className": "chat-message-assistant-content"}},
+                            {"props": {"className": "message-suggestions", "children": ["btn1"]}},
+                            {"props": {"className": "message-sources mt-2"}},
+                        ],
+                    }
+                },
+            ],
+        }
+    }
+    result = _strip_message_suggestions([tree])
+    dumped = json.dumps(result)
+    assert "message-suggestions" not in dumped
+    assert "chat-avatar assistant-avatar" in dumped
+    assert "message-sources" in dumped
+
+
+def test_strip_message_suggestions_component():
+    from webapp.callbacks.chat_callbacks import _strip_message_suggestions
+    from webapp.components.chat import create_message_component
+
+    comp = create_message_component("assistant", "test response", suggestions=["Q1", "Q2"])
+    stripped = _strip_message_suggestions([comp])
+
+    def find_suggestions(node):
+        if not node:
+            return False
+        if isinstance(node, dict):
+            if "message-suggestions" in node.get("props", {}).get("className", ""):
+                return True
+            children = node.get("props", {}).get("children")
+            if isinstance(children, list):
+                return any(find_suggestions(c) for c in children)
+            return find_suggestions(children)
+        if hasattr(node, "className") and "message-suggestions" in (node.className or ""):
+            return True
+        if hasattr(node, "children"):
+            if isinstance(node.children, list):
+                return any(find_suggestions(c) for c in node.children)
+            return find_suggestions(node.children)
+        return False
+
+    assert not find_suggestions(stripped[0])
+
+
+def test_detect_entity_listing_request_relational_guard():
+    from unittest.mock import MagicMock
+    from netmedex.chat import ChatSession
+
+    rag_mock = MagicMock()
+    rag_mock.documents = []
+    llm_mock = MagicMock()
+
+    session = ChatSession(rag_system=rag_mock, llm_client=llm_mock)
+
+    # 1. Pure inventory queries SHOULD trigger listing request
+    assert session._detect_entity_listing_request("列出所有 miRNA") == "mirna"
+    assert session._detect_entity_listing_request("list all mirna") == "mirna"
+
+    # 2. Relational, mechanistic, or causal queries MUST NOT trigger listing request
+    assert (
+        session._detect_entity_listing_request(
+            "在骨鬆研究中哪一些miRNAs是源自mitochondrial？"
+        )
+        is None
+    )
+    assert (
+        session._detect_entity_listing_request(
+            "哪些 miRNA 調控了 PTEN？"
+        )
+        is None
+    )
+    assert (
+        session._detect_entity_listing_request(
+            "What is the function of miR-21 in osteoporosis?"
+        )
+        is None
+    )
+
+
+

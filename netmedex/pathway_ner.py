@@ -23,6 +23,17 @@ from netmedex.pubtator_data import PubTatorAnnotation
 _DATA_PATH = Path(__file__).parent / "data" / "pathway_terms.json"
 _MAX_NGRAM = 8
 _TOKEN_RE = re.compile(r"[A-Za-z0-9]+(?:[-'/][A-Za-z0-9]+)*")
+# Single-word Reactome sub-pathway labels that are overly generic English words
+# (e.g. R-HSA-168298 "Release" is Influenza viral release, but falsely matches
+# "cytokine release", "Aβ release", etc. in general abstracts).
+_GENERIC_PATHWAY_BLOCKLIST = frozenset({
+    "release",
+    "budding",
+    "translation",
+    "digestion",
+    "vitamins",
+    "xenobiotics",
+})
 
 
 @lru_cache(maxsize=1)
@@ -31,7 +42,7 @@ def _load_term_index() -> dict[str, tuple[str, str, str]]:
         return {}
     with _DATA_PATH.open(encoding="utf-8") as handle:
         raw = json.load(handle)
-    return {k: tuple(v) for k, v in raw.items()}
+    return {k: tuple(v) for k, v in raw.items() if k not in _GENERIC_PATHWAY_BLOCKLIST}
 
 
 def find_pathway_annotations(pmid: str, title: str, abstract: str | None) -> list[PubTatorAnnotation]:
