@@ -158,6 +158,7 @@ def create_message_component(
     paths: list[dict] | None = None,
     language: str | None = None,
     pmid_titles: dict | None = None,
+    view_snapshot: dict | None = None,
 ):
     """
     Create a chat message component.
@@ -239,12 +240,57 @@ def create_message_component(
     )
 
     if is_user:
-        # User Layout: right-aligned bubble with avatar
+        # User Layout: right-aligned bubble with avatar (plus optional graph snapshot card on the left)
         avatar = html.Div(
             html.I(className="bi bi-person-fill"), className="chat-avatar user-avatar"
         )
         bubble_content = html.Div(markdown_component, className=f"{base_message_class}-content")
-        message_parts = [bubble_content, avatar]
+        snapshot_card = None
+        if isinstance(view_snapshot, dict) and (view_snapshot.get("thumbnail") or view_snapshot.get("state")):
+            import json as _json
+
+            state = view_snapshot.get("state") or {}
+            thumb = view_snapshot.get("thumbnail")
+            n_nodes = state.get("node_count") or len(state.get("visible_raw_ids") or [])
+            n_edges = state.get("edge_count") or len(state.get("visible_edge_pairs") or [])
+            if language == "Traditional Chinese":
+                cap_text = f"{n_nodes} 節點 · {n_edges} 邊 · ↺ 還原"
+                tip_text = "點擊讓 Graph 回到當時精選的子網路狀態"
+            else:
+                cap_text = f"{n_nodes} nodes · {n_edges} edges · ↺ Restore"
+                tip_text = "Click to restore the Graph to this curated view state"
+            card_children = []
+            if isinstance(thumb, str) and thumb.startswith("data:image/"):
+                card_children.append(
+                    html.Img(
+                        src=thumb,
+                        className="chat-view-snapshot-img",
+                        alt="Captured graph view",
+                    )
+                )
+            card_children.append(
+                html.Div(
+                    [html.I(className="bi bi-diagram-3 me-1"), html.Span(cap_text)],
+                    className="chat-view-snapshot-caption",
+                )
+            )
+            snapshot_card = html.Button(
+                card_children,
+                type="button",
+                className="chat-view-snapshot-card",
+                title=tip_text,
+                **{"data-snapshot-state": _json.dumps(state, ensure_ascii=False)},
+            )
+        if snapshot_card is not None:
+            message_parts = [
+                html.Div(
+                    [snapshot_card, bubble_content],
+                    className="chat-message-user-with-snapshot",
+                ),
+                avatar,
+            ]
+        else:
+            message_parts = [bubble_content, avatar]
     else:
         # Assistant Layout: full-width bubble with avatar
         avatar = html.Div(
@@ -784,7 +830,7 @@ chat_modal = html.Div(
                                     id="floating-chat-minimize-btn",
                                     color="link",
                                     className="floating-win-btn me-1",
-                                    title="Minimize / 最小化 (保持網絡視野)",
+                                    title="Minimize / 最小化 (保持網路視野)",
                                 ),
                                 dbc.Button(
                                     html.I(className="bi bi-arrows-fullscreen", id="floating-chat-maximize-icon"),
@@ -930,7 +976,7 @@ chat_panel = html.Div(
         html.Div(
             [
                 html.I(className="bi bi-layout-sidebar-reverse me-2"),
-                "The conversation is in the AI Assistant at the top right of the network. / 對話在網絡圖右上角的 AI 助手中。",
+                "The conversation is in the AI Assistant at the top right of the network.",
             ],
             className="chat-strip-hint",
         ),
@@ -948,6 +994,9 @@ chat_panel = html.Div(
         dcc.Store(id="chat-path-ack", data=None),
         # Nodes shown / highlighted in the Network panel, for questions about "this graph"
         dcc.Store(id="chat-visible-subnetwork", data=None),
+        # Pending & restore requests for Synthesize Answer from View graph snapshots
+        dcc.Store(id="pending-view-snapshot", data=None),
+        dcc.Store(id="restore-view-snapshot-request", data=None),
     ],
     id="chat-panel-container",
     style=display.none,

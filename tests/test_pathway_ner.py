@@ -69,3 +69,24 @@ def test_pathway_passes_graph_retriever_node_filter():
     graph.add_node("map04151_Pathway", name="PI3K-Akt signaling pathway", type="Pathway")
     retriever = GraphRetriever(graph)
     assert retriever._is_valid_node("map04151_Pathway")
+
+
+def test_finds_biomedical_signaling_axis_aliases_and_greek_names():
+    text = (
+        "Herbal compounds activate Nrf2/HO-1 and PI3K/Akt, suppress NF-κB signaling "
+        "and NLRP3 inflammasome, and modulate Wnt/β-catenin, AMPK/mTOR, JAK/STAT, "
+        "PINK1/Parkin, and BDNF/TrkB signaling."
+    )
+    annotations = find_pathway_annotations("1", "Title", text)
+    matched_ids = {a.mesh for a in annotations}
+    assert {
+        "R-HSA-9755511",  # Nrf2/HO-1
+        "map04151",       # PI3K/Akt
+        "map04064",       # NF-κB signaling
+        "map04621",       # NLRP3 inflammasome
+        "map04310",       # Wnt/β-catenin
+        "map04152",       # AMPK/mTOR
+        "map04630",       # JAK/STAT
+        "map04137",       # PINK1/Parkin
+        "map04722",       # BDNF/TrkB
+    } <= matched_ids

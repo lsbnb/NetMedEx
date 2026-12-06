@@ -7,6 +7,7 @@ This module manages chat sessions and coordinates between the RAG system
 and LLM to provide contextualized responses.
 """
 
+import inspect
 import logging
 import re
 from dataclasses import dataclass
@@ -56,6 +57,17 @@ def _refers_to_displayed_graph(*texts: str) -> bool:
     return any(t and _DISPLAYED_GRAPH.search(str(t)) for t in texts)
 
 
+_VIEW_SYNTHESIS_RE = re.compile(
+    r"所有可見節點|所有可见节点|精選的子網路|精选的子网络|策展好的子網路|策展好的子网络|all visible nodes|curated subnetwork",
+    re.IGNORECASE,
+)
+
+
+def _is_view_synthesis_request(*texts: str) -> bool:
+    """True when the request explicitly asks to synthesize the curated subnetwork on screen."""
+    return any(t and _VIEW_SYNTHESIS_RE.search(str(t)) for t in texts)
+
+
 def _is_reasoning_model(model: str) -> bool:
     """GPT-5+ family and o-series models, whose reasoning tokens share the
     output limit (same families webapp.llm sends max_completion_tokens for)."""
@@ -74,6 +86,7 @@ class ChatMessage:
     msg_id: str | None = None
     full_content: str | None = None  # full uncompressed assistant response for export
     language: str | None = None  # response locale retained across history restores
+    view_snapshot: dict[str, Any] | None = None  # curated graph thumbnail & state
 
     def __post_init__(self):
         import uuid
@@ -85,7 +98,7 @@ class ChatMessage:
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary for JSON serialization"""
-        return {
+        data = {
             "role": self.role,
             "content": self.content,
             "sources": self.sources,
@@ -94,6 +107,9 @@ class ChatMessage:
             "full_content": self.full_content,
             "language": self.language,
         }
+        if self.view_snapshot is not None:
+            data["view_snapshot"] = self.view_snapshot
+        return data
 
 
 # Opt-in prompt rules for the graph path-specificity mode (NETMEDEX_ENABLE_PATH_SPECIFICITY=1):
@@ -1101,16 +1117,18 @@ Each question MUST:
             res = re.sub(pat, rep, res)
         return res
 
-    MAX_DISPLAYED_CONTEXT_NODES = 40
+    MAX_DISPLAYED_CONTEXT_NODES = 60
 
-    def _displayed_subnetwork(self, view_nodes: dict | None) -> list:
+    def _displayed_subnetwork(self, view_nodes: dict | None, prefer_visible: bool = False) -> list:
         """Nodes of the subnetwork shown in the Network panel, for questions about
-        "this graph". Highlighted (focused) nodes win over everything visible;
-        a large view is cut to its best-connected nodes."""
+        "this graph". When ``prefer_visible`` is True (Synthesize Answer from View),
+        only an active user selection narrows ``visible`` — stale focus highlights do not
+        drop visible nodes from the view."""
         if not view_nodes or not self.graph_retriever:
             return []
         graph = self.graph_retriever.graph
-        for key in ("focused", "visible"):
+        keys = ("selected", "visible") if prefer_visible else ("selected", "focused", "visible")
+        for key in keys:
             ids = [n for n in dict.fromkeys(view_nodes.get(key) or []) if n in graph]
             if ids:
                 if len(ids) > self.MAX_DISPLAYED_CONTEXT_NODES:
@@ -1550,6 +1568,7 @@ Each question MUST:
         view_nodes: dict | None = None,
         auditor_llm=None,
         enable_audit: bool = False,
+        view_snapshot: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """
         Process user message and generate AI response.
@@ -1577,7 +1596,12 @@ Each question MUST:
         try:
             self.session_language = session_language
             # Add user message to history
-            user_msg = ChatMessage(role="user", content=user_message, language=session_language)
+            user_msg = ChatMessage(
+                role="user",
+                content=user_message,
+                language=session_language,
+                view_snapshot=view_snapshot,
+            )
             self.history.append(user_msg)
             self.full_history.append(user_msg)
 
@@ -1714,6 +1738,10 @@ Each question MUST:
             rag_query = search_query
             displayed_edge_pmids: list[str] = []
             supplement_notes: dict[str, str] = {}
+            used_displayed_network = False
+            is_view_synthesis = _is_view_synthesis_request(user_message, search_query)
+            strict_view_nodes: set | None = None
+            view_scope_header = ""
             if self.graph_retriever and not is_meta:
                 logger.info("Retrieving graph context...")
                 relevant_nodes = (
@@ -1722,10 +1750,14 @@ Each question MUST:
                     else self.graph_retriever.find_relevant_nodes(search_query)
                 )
                 graph_query = search_query
-                used_displayed_network = False
                 if focus_nodes is None:
-                    shown = self._displayed_subnetwork(view_nodes)
-                    if shown and _refers_to_displayed_graph(user_message, search_query):
+                    shown = self._displayed_subnetwork(view_nodes, prefer_visible=is_view_synthesis)
+                    if shown and is_view_synthesis:
+                        relevant_nodes = list(shown)
+                        used_displayed_network = True
+                        strict_view_nodes = set(shown)
+                        logger.info("Strict view synthesis scope: %d visible nodes", len(shown))
+                    elif shown and _refers_to_displayed_graph(user_message, search_query):
                         # "此圖", "this network": the subnetwork on screen, plus
                         # any entity the question names.
                         relevant_nodes = list(dict.fromkeys([*(relevant_nodes or []), *shown]))
@@ -1739,15 +1771,17 @@ Each question MUST:
                         # Enrich graph_query and rag_query with the actual entity names on
                         # screen (e.g. mirna-21, resveratrol, neuroinflammation, alzheimer's disease),
                         # and collect displayed-edge PMIDs for dedicated graph-supplement slots
-                        # (WITHOUT crowding out the independent Top-K pure text ranking).
+                        # (or strict view-scoped abstract retrieval on view synthesis).
                         g_obj = self.graph_retriever.graph
-                        shown_names = []
-                        for nid in shown[:12]:
+                        all_shown_names: list[str] = []
+                        seen_lower_names: set[str] = set()
+                        for nid in shown:
                             nm = str(g_obj.nodes[nid].get("name", "") or "").strip()
-                            if nm and nm.lower() not in {x.lower() for x in shown_names}:
-                                shown_names.append(nm)
-                        if shown_names:
-                            entity_str = ", ".join(shown_names)
+                            if nm and nm.lower() not in seen_lower_names:
+                                seen_lower_names.add(nm.lower())
+                                all_shown_names.append(nm)
+                        if all_shown_names:
+                            entity_str = ", ".join(all_shown_names[:12])
                             graph_query = f"{search_query} ({entity_str})"
                             rag_query = f"{search_query} {entity_str}"
                         sub_shown = g_obj.subgraph(shown)
@@ -1775,6 +1809,16 @@ Each question MUST:
                                                 ctx_bits.append(str(sy_c))
                                     ctx_str = f" [{' / '.join(ctx_bits)}]" if ctx_bits else ""
                                     supplement_notes[sp] = f"edge {u_nm} —[{rel_lbl}]→ {v_nm}{ctx_str}"
+                        if is_view_synthesis:
+                            view_scope_header = (
+                                f"[CURATED VIEW SCOPE: {len(shown)} visible nodes, "
+                                f"{sub_shown.number_of_edges()} visible edges, "
+                                f"{len(displayed_edge_pmids)} supporting PMIDs]\n"
+                                f"Visible Nodes: {', '.join(all_shown_names)}\n"
+                                "Note: Any molecule or pathway mentioned from an abstract that is not listed in "
+                                "Visible Nodes above must be tagged once with '(from abstract; not in current subnetwork view)' "
+                                "(or '（見於摘要，未在目前子圖中）' in Traditional Chinese).\n"
+                            )
                 topic = str(getattr(self, "topic", "") or "").strip()
                 if not relevant_nodes and topic and topic != search_query:
                     # "請由此圖來討論一下結果" names no entity: the reply was written
@@ -1786,11 +1830,17 @@ Each question MUST:
                     if relevant_nodes:
                         logger.info("No entity in the question; using the graph topic for graph context")
                 if relevant_nodes:
-                    graph_context, twohop_paths = (
-                        self.graph_retriever.get_subgraph_context_with_paths(
-                            relevant_nodes, query=graph_query
-                        )
-                    )
+                    get_ctx_fn = self.graph_retriever.get_subgraph_context_with_paths
+                    ctx_kwargs: dict[str, Any] = {"query": graph_query}
+                    if strict_view_nodes is not None:
+                        try:
+                            if "allowed_nodes" in inspect.signature(get_ctx_fn).parameters:
+                                ctx_kwargs["allowed_nodes"] = strict_view_nodes
+                        except (TypeError, ValueError):
+                            pass
+                    graph_context, twohop_paths = get_ctx_fn(relevant_nodes, **ctx_kwargs)
+                    if view_scope_header:
+                        graph_context = f"{view_scope_header}\n{graph_context}"
                     logger.info(
                         f"Found {len(relevant_nodes)} relevant nodes in graph, {len(twohop_paths)} paths"
                     )
@@ -1836,7 +1886,14 @@ Each question MUST:
                 # returns all docs anyway, but in query-relevant order rather than a
                 # fixed weight-based order that would be identical every turn.
                 search_k = min(top_k, 5) if is_local else top_k
-                if total_docs <= search_k:
+                if is_view_synthesis and used_displayed_network and displayed_edge_pmids:
+                    text_context, pmids_used = self._strict_view_rag_context(
+                        rag_query,
+                        search_k,
+                        displayed_edge_pmids,
+                        supplement_notes,
+                    )
+                elif total_docs <= search_k:
                     # Small collection: use vector search relevance order (most relevant first)
                     # so the LLM receives documents ranked by their similarity to the user's query.
                     # Consistency across similar queries is achieved by temperature=0 and the
@@ -2008,6 +2065,42 @@ Each question MUST:
                     if str(pmid) not in pmids:
                         pmids.append(str(pmid))
         return pmids
+
+    def _strict_view_rag_context(
+        self,
+        query: str,
+        search_k: int,
+        displayed_edge_pmids: list[str],
+        supplement_notes: dict[str, str] | None = None,
+    ) -> tuple[str, list[str]]:
+        """Retrieve abstracts strictly from PMIDs supporting edges in the visible view."""
+        displayed_edge_set = {str(p) for p in displayed_edge_pmids if p}
+        docs = getattr(self.rag, "documents", {}) or {}
+        raw_results = list(
+            self.rag.search(query, top_k=max(search_k * 5, 50), preferred_pmids=None)
+        )
+        view_results = [
+            (str(pmid), score)
+            for pmid, score in raw_results
+            if str(pmid) in displayed_edge_set and str(pmid) in docs
+        ][:search_k]
+        if len(view_results) < search_k:
+            chosen = {p for p, _ in view_results}
+            remaining = [
+                str(p) for p in displayed_edge_pmids
+                if str(p) not in chosen and str(p) in docs
+            ]
+            remaining.sort(key=lambda p: float(getattr(docs[p], "weight", 0.0) or 0.0), reverse=True)
+            for p in remaining[: search_k - len(view_results)]:
+                view_results.append((p, None))
+        logger.info(
+            "Strict view synthesis RAG: selected %d/%d abstracts strictly from visible subnetwork edges",
+            len(view_results),
+            len(displayed_edge_set),
+        )
+        if supplement_notes:
+            return self.rag.format_context(view_results, supplement_notes=supplement_notes)
+        return self.rag.format_context(view_results)
 
     def _context_with_bridge_papers(
         self,
@@ -2383,6 +2476,7 @@ Each question MUST:
                     msg_id=d.get("msg_id"),
                     full_content=d.get("full_content"),
                     language=d.get("language"),
+                    view_snapshot=d.get("view_snapshot"),
                 )
                 for d in data.get("history", [])
             ]
@@ -2395,6 +2489,7 @@ Each question MUST:
                     msg_id=d.get("msg_id"),
                     full_content=d.get("full_content"),
                     language=d.get("language"),
+                    view_snapshot=d.get("view_snapshot"),
                 )
                 for d in data.get("full_history", [])
             ]

@@ -149,3 +149,121 @@ def test_standalone_added_nodes_attach_and_place_next_to_subnetwork():
     assert any(set(c) == {"METTL3", "DNMT"} for c in batch)
     assert any(set(c) == {"LET7B", "NKAP"} for c in batch)
     assert any(set(c) == {"LET7B", "HNRNP"} for c in batch)
+
+
+def test_biomedical_greek_and_cjk_entity_aliases_match_nodes():
+    from webapp.callbacks.chat_path_show import build_name_index, resolve_names
+
+    G = nx.Graph()
+    G.add_node("NFKB1", name="nf-kappab", type="Gene")
+    G.add_node("APP", name="abeta", type="Gene")
+    G.add_node("CUR", name="curcumin", type="Chemical")
+    G.add_node("ND", name="neurodegeneration", type="Phenotype")
+    G.add_node("DEM", name="dementia", type="Disease")
+    idx = build_name_index(G)
+    assert resolve_names(G, ["NF-κB", "Aβ", "薑黃素", "神經退化", "失智"], set(), idx) == [
+        "NFKB1",
+        "APP",
+        "CUR",
+        "ND",
+        "DEM",
+    ]
+
+
+def test_build_snapshot_elements_restores_nodes_positions_and_edges():
+    from webapp.callbacks.chat_path_show import build_snapshot_elements
+
+    G = nx.Graph(query="TFEB autophagy neurodegeneration")
+    G.add_node("A", name="TFEB", type="Gene", pmids={"1"})
+    G.add_node("B", name="Autophagy", type="BiologicalProcess", pmids={"1"})
+    G.add_node("C", name="Curcumin", type="Chemical", pmids={"2"})
+    G.add_edge(
+        "A",
+        "B",
+        type="semantic",
+        edge_type="semantic",
+        weight=2,
+        edge_width=2.0,
+        pmids={"1"},
+        relations={"1": ["activates"]},
+    )
+    G.add_edge(
+        "B",
+        "C",
+        type="node",
+        edge_type="co-occurrence",
+        weight=1,
+        edge_width=1.0,
+        pmids={"2"},
+        relations={"2": []},
+    )
+
+    state = {
+        "visible_raw_ids": ["A", "B"],
+        "visible_edge_pairs": [["A", "B"]],
+        "positions": {"A": {"x": 12.5, "y": -30.0}, "B": {"x": 85.0, "y": 40.0}},
+    }
+    elements, id_map = build_snapshot_elements(G, state)
+    nodes = [el for el in elements if "source" not in el.get("data", {})]
+    edges = [el for el in elements if "source" in el.get("data", {})]
+    assert {el["data"]["raw_node_id"] for el in nodes} == {"A", "B"}
+    assert len(edges) == 1
+    by_raw = {el["data"]["raw_node_id"]: el for el in nodes}
+    assert by_raw["A"]["position"] == {"x": 12.5, "y": -30.0}
+    assert by_raw["B"]["position"] == {"x": 85.0, "y": 40.0}
+    assert set(id_map.keys()) == {"A", "B"}
+
+
+def test_view_snapshot_persisted_and_rendered_on_user_bubble(tmp_path):
+    from netmedex.chat import ChatMessage, ChatSession
+    from webapp.components.chat import create_message_component
+
+    snap = {
+        "thumbnail": "data:image/jpeg;base64,/9j/4AAQ",
+        "state": {
+            "visible_raw_ids": ["A", "B"],
+            "visible_edge_pairs": [["A", "B"]],
+            "positions": {"A": {"x": 10, "y": 20}, "B": {"x": 30, "y": 40}},
+            "node_count": 2,
+            "edge_count": 1,
+        },
+    }
+    session = ChatSession.__new__(ChatSession)
+    session.session_language = "Traditional Chinese"
+    session.memory_buffer = []
+    msg = ChatMessage(role="user", content="請根據目前畫面上策展好的子網路", language="Traditional Chinese", view_snapshot=snap)
+    session.history = [msg]
+    session.full_history = [msg]
+
+    fpath = tmp_path / "chat_history.json"
+    session.save_to_file(str(fpath))
+
+    restored = ChatSession.__new__(ChatSession)
+    restored.session_language = "English"
+    restored.history = []
+    restored.full_history = []
+    restored.memory_buffer = []
+    assert restored.load_from_file(str(fpath)) is True
+    assert restored.history[0].view_snapshot == snap
+
+    comp = create_message_component(
+        "user",
+        msg.content,
+        msg_id=msg.msg_id,
+        language="Traditional Chinese",
+        view_snapshot=restored.history[0].view_snapshot,
+    )
+    rendered = str(comp)
+    assert "chat-view-snapshot-card" in rendered
+    assert "2 節點 · 1 邊 · ↺ 還原" in rendered
+
+
+def test_link_steps_does_not_loop_back_through_named_step():
+    from webapp.callbacks.chat_path_show import link_steps
+
+    G = nx.Graph()
+    G.add_edge("TFEB", "AUTOPHAGY")
+    G.add_edge("TFEB", "NEURODEG")
+    # No direct edge AUTOPHAGY <-> NEURODEG; shortest path goes backwards via TFEB
+    chains = link_steps(G, [["TFEB"], ["AUTOPHAGY"], ["NEURODEG"]])
+    assert chains == [["TFEB", "AUTOPHAGY"], ["AUTOPHAGY", "NEURODEG"]]

@@ -611,17 +611,56 @@ def callbacks(app):
                 queue = Queue()
                 threading.excepthook = custom_hook
 
+                effective_query_holder = [query]
+
                 def run_pubtator_and_save():
                     import json as _json
+                    from webapp.llm import relax_boolean_query
 
-                    result = PubTatorAPI(
-                        query=query,
-                        pmid_list=pmid_list,
-                        sort=sort_by,
-                        max_articles=max_articles,
-                        full_text=full_text,
-                        queue=queue,
-                    ).run()
+                    active_q = effective_query_holder[0]
+                    result = None
+                    first_err = None
+                    try:
+                        result = PubTatorAPI(
+                            query=active_q,
+                            pmid_list=pmid_list,
+                            sort=sort_by,
+                            max_articles=max_articles,
+                            full_text=full_text,
+                            queue=queue,
+                        ).run()
+                    except NoArticles as exc:
+                        first_err = exc
+
+                    cur_count = len(result.articles) if result and getattr(result, "articles", None) else 0
+                    if input_type == "query" and active_q and cur_count < 5:
+                        relaxed_q = relax_boolean_query(active_q)
+                        if relaxed_q and relaxed_q != active_q:
+                            logger.info(
+                                "Low recall (%d articles) for query; retrying with relaxed boolean query: %s",
+                                cur_count,
+                                relaxed_q,
+                            )
+                            try:
+                                relaxed_res = PubTatorAPI(
+                                    query=relaxed_q,
+                                    pmid_list=pmid_list,
+                                    sort=sort_by,
+                                    max_articles=max_articles,
+                                    full_text=full_text,
+                                    queue=queue,
+                                ).run()
+                                if len(relaxed_res.articles) > cur_count:
+                                    result = relaxed_res
+                                    active_q = relaxed_q
+                                    effective_query_holder[0] = relaxed_q
+                                    first_err = None
+                            except NoArticles:
+                                pass
+
+                    if result is None:
+                        raise first_err if first_err is not None else NoArticles("No articles found")
+
                     with open(savepath["pubtator"], "w") as f:
                         f.write(
                             result.to_pubtator_str(
@@ -629,7 +668,7 @@ def callbacks(app):
                                 # Recorded as ##QUERY / ##PUBTATOR-QUERY headers so a
                                 # network built from this file later knows its query.
                                 query=data_input if input_type in ("query", "gene_list") else None,
-                                pubtator_query=query,
+                                pubtator_query=active_q,
                             )
                         )
                     # Also save raw BioC-JSON (retains journal/date/authors for RIS export and download)
@@ -657,6 +696,7 @@ def callbacks(app):
                     progress_bar_msg = f"{n}/{total}"
                     set_progress((int(n), int(total), progress_bar_msg, status_msg))
 
+                query = effective_query_holder[0]
                 if _exception_type is not None:
                     known_exceptions = (
                         EmptyInput,

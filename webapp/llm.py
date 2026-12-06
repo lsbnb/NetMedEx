@@ -70,6 +70,93 @@ def strip_cjk_glosses(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+_META_BOOLEAN_TERMS = {
+    "regulatory network", "regulatory networks", "regulation network", "regulation networks",
+    "control network", "control networks", "molecular network", "molecular networks",
+    "signaling network", "signaling networks", "interaction network", "interaction networks",
+    "biological network", "biological networks", "gene network", "gene networks",
+    "network", "networks", "mechanism", "mechanisms", "molecular mechanism", "molecular mechanisms",
+    "pathway", "pathways", "signaling pathway", "signaling pathways", "signal transduction",
+    "effect", "effects", "therapeutic effect", "therapeutic effects", "efficacy", "role", "roles",
+    "regulation", "regulatory", "signaling",
+}
+
+
+def _split_top_level_and(query: str) -> list[str]:
+    """Split a boolean query on top-level ``AND`` operators, preserving parentheses."""
+    s = str(query or "").strip()
+    if not s:
+        return []
+    parts: list[str] = []
+    depth = 0
+    in_quote = False
+    buf: list[str] = []
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if ch == '"':
+            in_quote = not in_quote
+            buf.append(ch)
+            i += 1
+            continue
+        if not in_quote:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth = max(0, depth - 1)
+            elif depth == 0 and s[i : i + 3].upper() == "AND":
+                prev_ok = i == 0 or s[i - 1].isspace() or s[i - 1] == ")"
+                next_ok = i + 3 == n or s[i + 3].isspace() or s[i + 3] == "("
+                if prev_ok and next_ok:
+                    chunk = "".join(buf).strip()
+                    if chunk:
+                        parts.append(chunk)
+                    buf = []
+                    i += 3
+                    continue
+        buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _is_meta_boolean_clause(clause: str) -> bool:
+    """Return True if every term in an AND-clause is a generic analysis-goal meta phrase."""
+    c = clause.strip()
+    while c.startswith("(") and c.endswith(")"):
+        c = c[1:-1].strip()
+    if not c:
+        return True
+    atoms = [a.strip().strip('"').strip("'").lower() for a in re.split(r"\bOR\b", c, flags=re.IGNORECASE)]
+    atoms = [a for a in atoms if a]
+    return bool(atoms) and all(a in _META_BOOLEAN_TERMS for a in atoms)
+
+
+def strip_meta_boolean_clauses(query: str) -> str:
+    """Drop over-constraining meta-goal AND clauses (e.g. ``AND "regulatory networks"``)."""
+    clauses = _split_top_level_and(query)
+    if len(clauses) <= 1:
+        return str(query or "").strip()
+    kept = [c for c in clauses if not _is_meta_boolean_clause(c)]
+    if not kept:
+        return str(query or "").strip()
+    return " AND ".join(kept)
+
+
+def relax_boolean_query(query: str) -> str | None:
+    """Relax an over-constrained 3+ clause boolean query by dropping its narrowest trailing AND clause."""
+    cleaned = strip_meta_boolean_clauses(query)
+    if cleaned != str(query or "").strip():
+        return cleaned
+    clauses = _split_top_level_and(cleaned)
+    if len(clauses) >= 3:
+        return " AND ".join(clauses[:-1])
+    return None
+
+
 def keywordize_search_query(text: str) -> str:
     """Turn a translated English question into a plain keyword search.
 
@@ -965,7 +1052,7 @@ class LLMClient:
             "These tags often cause internal server errors (HTTP 500) in the PubTator3 API. "
             "Just use keywords, entity tags, and boolean operators. "
             "QUERY SIMPLICITY RULE: Extract at most 2-3 of the most specific biological entities (organism, gene, disease, chemical). "
-            "Do NOT include every concept from the sentence — generic terms like 'signaling', 'pathway', 'mechanism', 'modulate', 'regulation' should be omitted unless they are the sole focus. "
+            "Do NOT include every concept from the sentence — generic analysis-goal terms like 'regulatory network', 'regulatory networks', 'control network', 'signaling', 'pathway', 'mechanism', 'effects', 'modulate', 'regulation' MUST be omitted (NEVER add AND \"regulatory networks\" or AND \"mechanism\"!). "
             "A query with too many AND conditions returns zero results. Prefer a focused query over an exhaustive one. "
             "OR EXPANSION RULE: When adding a secondary concept, use OR to include common synonyms rather than a single exact phrase. "
             'For example, instead of AND "inflammatory regulation", write AND ("inflammation" OR "anti-inflammatory" OR "immune response"). '
@@ -991,10 +1078,12 @@ class LLMClient:
             "explicitly asks for BOTH the broad category AND the specific family) — broad tags match almost "
             "every biomedical paper and completely dilute the family filter. Do NOT replace the family term "
             "with @GENE or @CHEMICAL alone. "
-            "TRADITIONAL CHINESE MEDICINE RULE: For Chinese herbal medicine / traditional Chinese medicine (中草藥, 中藥, 中醫, 漢方) "
+            "TRADITIONAL CHINESE MEDICINE RULE: For Chinese herbal medicine / traditional Chinese medicine (中草藥, 中藥, 中醫) "
             'use Chinese-specific terms: ("traditional Chinese medicine" OR "Chinese herbal medicine" OR "Chinese herb" OR "Chinese herbs"). '
-            'Do NOT use generic herbal phrases such as "herbal compounds", "herbal medicine" or "herbal extract" for it: they also match '
-            "Ayurvedic and other non-Chinese herbal papers. "
+            'Do NOT use generic herbal phrases such as "herbal compounds", "herbal medicine" or "herbal extract" for Chinese-only queries. '
+            "KAMPO / JAPANESE HERBAL MEDICINE RULE: For Kampo / crude drugs (漢方, 漢方薬, 生薬, 生薬由来成分), "
+            'use ("Kampo" OR "Kampo medicine" OR "traditional Japanese medicine" OR "herbal medicine" OR "medicinal plants" OR "phytochemicals"). '
+            'NEVER invent literal unnatural phrases like "herbal-derived components". '
             "WORD FORM RULE: PubTator3 does not stem words, so a noun does not match its adjective form. For neurodegeneration "
             '(神經退化) always write (neurodegeneration OR "neurodegenerative disease" OR "neurodegenerative diseases"). '
             'For dementia symptoms (失智症狀, 認知退化) include "cognitive impairment" next to dementia. '
@@ -1015,6 +1104,7 @@ class LLMClient:
             "'알츠하이머병에서 레스베라트롤의 신경염증 조절 기능' -> '\"Resveratrol\" AND \"Alzheimer\\'s disease\" AND (\"neuroinflammation\" OR \"inflammation\")' "
             "'covid 19 treatment with aspirin' -> '\"COVID-19\" AND \"Aspirin\"' "
             '\'中草藥衍生物對神經退化或是失智等症狀的效果\' -> \'("traditional Chinese medicine" OR "Chinese herbal medicine" OR "Chinese herb" OR "Chinese herbs") AND ("Alzheimer\\\'s disease" OR dementia OR "cognitive impairment" OR neurodegeneration OR "neurodegenerative disease" OR "neurodegenerative diseases")\' '
+            '\'神経変性や認知症などの症状に対する漢方薬・生薬由来成分の効果と、それに関連する制御ネットワークとは？\' -> \'("Kampo" OR "Kampo medicine" OR "traditional Japanese medicine" OR "herbal medicine" OR "medicinal plants") AND ("Alzheimer\\\'s disease" OR dementia OR "cognitive impairment" OR neurodegeneration OR "neurodegenerative disease" OR "neurodegenerative diseases")\' '
             '\'人參皂苷對帕金森氏症的神經保護機制\' -> \'("ginsenoside" OR "ginsenosides") AND ("Parkinson\\\'s disease" OR "Parkinson disease")\' '
             "Return ONLY the English boolean query string. Do not include explanations, quotes around the result, or markdown blocks."
         )
@@ -1071,6 +1161,7 @@ class LLMClient:
                 boolean_query,
                 flags=re.IGNORECASE,
             )
+            boolean_query = strip_meta_boolean_clauses(boolean_query)
             return boolean_query.strip()
 
         def _is_valid_boolean_query(text: str) -> bool:

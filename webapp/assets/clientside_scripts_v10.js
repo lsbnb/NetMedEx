@@ -763,7 +763,7 @@ window.dash_clientside.clientside = {
       const selector = rule.selector || "";
       const style = rule.style || {};
       // Signature of our dynamic rules (search highlight, confidence filter, etc.)
-      if (selector.includes('[id="')) return true;
+      if (selector.includes('[id="') || selector.includes("is_inferred_gap")) return true;
       // Edge label toggling rules
       if (selector === "edge" && (style.label === "" || style.content === "" || style["text-background-opacity"] === 0)) return true;
       if (selector === "edge" && style.label === "data(relation_display)" && !style.width) return true;
@@ -1605,8 +1605,34 @@ window.dash_clientside.clientside = {
     const pathZoomKey = JSON.stringify(pathData.map((p) => (p && (p.path || p.names)) || p));
     const pathChanged = window._netmedexPathZoomKey !== pathZoomKey;
     window._netmedexPathZoomKey = pathZoomKey;
+    const syncInferredGapEdges = (specs) => {
+      const cy = netmedexChatGraph();
+      if (!cy) return;
+      try {
+        cy.batch(function () {
+          cy.edges("[?is_inferred_gap]").remove();
+          if (!Array.isArray(specs) || !specs.length) return;
+          for (const sp of specs) {
+            if (!cy.getElementById(sp.source).length || !cy.getElementById(sp.target).length) continue;
+            if (cy.getElementById(sp.id).length) continue;
+            cy.add({
+              group: "edges",
+              data: {
+                id: sp.id,
+                source: sp.source,
+                target: sp.target,
+                is_inferred_gap: true,
+                inferred_label: sp.label,
+              },
+            });
+          }
+        });
+      } catch (err) { }
+    };
+
     if (pathData.length === 0) {
       document.querySelectorAll(".path-focus-btn.active").forEach((b) => { b.classList.remove("active"); b.setAttribute("aria-pressed", "false"); });
+      syncInferredGapEdges([]);
     }
     if (pathData.length > 0) {
       // Build label / name / id → Cytoscape node ID map from ALL current elements
@@ -1632,6 +1658,7 @@ window.dash_clientside.clientside = {
       const bridgeAddEdgePairs = new Set();
       const explicitEdgeIds = new Set();
       const bridgeAddExplicitEdgeIds = new Set();
+      const chatOrderedPairs = [];
 
       for (const rawItem of pathData) {
         // Support both structured {path: [...], names: [...], edge_ids: [...]} and raw array ["A", "B", "C"]
@@ -1702,6 +1729,9 @@ window.dash_clientside.clientside = {
             const k2 = `${cyIds[i + 1]}|${cyIds[i]}`;
             pathEdgePairs.add(k1);
             pathEdgePairs.add(k2);
+            if (p.source === "chat_text") {
+              chatOrderedPairs.push({ source: cyIds[i], target: cyIds[i + 1] });
+            }
             if (isBridgeAdd) {
               bridgeAddEdgePairs.add(k1);
               bridgeAddEdgePairs.add(k2);
@@ -1802,12 +1832,22 @@ window.dash_clientside.clientside = {
         const twohopCooccurEdgeIds = [];
         const bridgeAddSemanticEdgeIds = [];
         const bridgeAddCooccurEdgeIds = [];
+        const matchedVisiblePairs = new Set();
+        const hiddenExistingPairs = new Set();
         for (const edge of edgeElements) {
           const data = edge.data || {};
           if (!data.id) continue;
           const pairKey = `${data.source}|${data.target}`;
+          const revPairKey = `${data.target}|${data.source}`;
           const isMatched = pathEdgePairs.has(pairKey) || explicitEdgeIds.has(data.id);
-          if (!isMatched || relationHiddenEdgeIds.has(data.id)) continue;
+          if (!isMatched) continue;
+          if (relationHiddenEdgeIds.has(data.id)) {
+            hiddenExistingPairs.add(pairKey);
+            hiddenExistingPairs.add(revPairKey);
+            continue;
+          }
+          matchedVisiblePairs.add(pairKey);
+          matchedVisiblePairs.add(revPairKey);
           const isBridgeAdd = bridgeAddEdgePairs.has(pairKey) || bridgeAddExplicitEdgeIds.has(data.id);
           if (isBridgeAdd) {
             if (data.edge_type === "semantic") {
@@ -1867,6 +1907,56 @@ window.dash_clientside.clientside = {
           addChunkedIdRules(bridgeAddCooccurEdgeIds, "edge", {
             ...bridgeAddEdgeBase, "line-style": "dashed", "line-dash-pattern": [10, 5],
           });
+        }
+        const inferredGapSpecs = [];
+        const seenGapIds = new Set();
+        const isCjkUi = /[\u4e00-\u9fff]/.test(((document.getElementById("data-input") || {}).value) || "");
+        for (const pair of chatOrderedPairs) {
+          const pk = `${pair.source}|${pair.target}`;
+          if (matchedVisiblePairs.has(pk)) continue;
+          const gid = `__inferred_gap_${pair.source}_${pair.target}`;
+          if (seenGapIds.has(gid)) continue;
+          seenGapIds.add(gid);
+          const isNonCausal = hiddenExistingPairs.has(pk);
+          inferredGapSpecs.push({
+            id: gid,
+            source: pair.source,
+            target: pair.target,
+            label: isNonCausal
+              ? (isCjkUi ? "關聯（非因果）" : "associated (non-causal)")
+              : (isCjkUi ? "推測（無直接支持）" : "inferred (no direct PMID)"),
+          });
+        }
+        if (inferredGapSpecs.length > 0) {
+          addRule("edge[?is_inferred_gap]", {
+            display: "element",
+            events: "no",
+            "curve-style": "bezier",
+            "line-style": "dashed",
+            "line-dash-pattern": [8, 6],
+            "line-color": "#d97706",
+            "target-arrow-shape": "triangle",
+            "target-arrow-color": "#d97706",
+            "arrow-scale": 1.8,
+            width: 4,
+            opacity: 0.92,
+            "z-index": 9997,
+            label: "data(inferred_label)",
+            "font-size": 12,
+            "font-weight": "bold",
+            color: "#b45309",
+            "text-background-opacity": 1,
+            "text-background-color": "#fffbeb",
+            "text-background-padding": 3,
+            "text-background-shape": "roundrectangle",
+            "text-border-width": 1,
+            "text-border-color": "#f59e0b",
+            "text-border-opacity": 0.75,
+          });
+        }
+        syncInferredGapEdges(inferredGapSpecs);
+        if (inferredGapSpecs.length > 0) {
+          setTimeout(function () { syncInferredGapEdges(inferredGapSpecs); }, 150);
         }
         focusedPathNodes = new Set(pathNodeIds);
         focusedPathEdges = new Set([
@@ -2520,17 +2610,42 @@ function netmedexFindByName(cy, entityName) {
   const q = String(entityName || "").toLowerCase().trim();
   if (!cy || !q) return cy ? cy.collection() : null;
   const SYNONYM_MAP = {
-    "阿茲海默症": "alzheimer", "阿茲海默": "alzheimer",
-    "神經炎症": "neuroinflammation", "神經發炎": "neuroinflammation",
-    "三甲胺氧化物": "tmao", "氧化三甲胺": "tmao", "膽鹼": "choline"
+    "阿茲海默症": ["alzheimer's disease", "alzheimer"],
+    "阿茲海默": ["alzheimer's disease", "alzheimer"],
+    "阿爾茨海默病": ["alzheimer's disease", "alzheimer"],
+    "神經炎症": ["neuroinflammation"],
+    "神經發炎": ["neuroinflammation"],
+    "發炎": ["inflammation"],
+    "炎症": ["inflammation"],
+    "神經退化": ["neurodegeneration", "neurodegenerative diseases"],
+    "神經退化性疾病": ["neurodegenerative diseases", "neurodegeneration"],
+    "神經退行性病變": ["neurodegeneration", "neurodegenerative diseases"],
+    "失智症": ["dementia", "alzheimer's disease"],
+    "失智": ["dementia"],
+    "自噬": ["autophagy"],
+    "自噬作用": ["autophagy"],
+    "氧化壓力": ["oxidative stress"],
+    "細胞凋亡": ["apoptosis"],
+    "認知功能障礙": ["cognitive impairment", "cognitive decline"],
+    "認知衰退": ["cognitive decline", "cognitive impairment"],
+    "神經保護": ["neuroprotection"],
+    "薑黃素": ["curcumin"],
+    "白藜蘆醇": ["resveratrol"],
+    "人參皂苷": ["ginsenosides"],
+    "石杉鹼甲": ["huperzine a"],
+    "類澱粉蛋白": ["amyloid", "abeta"],
+    "三甲胺氧化物": ["tmao"],
+    "氧化三甲胺": ["tmao"],
+    "膽鹼": ["choline"],
   };
-  const normQ = SYNONYM_MAP[q] || q;
+  const normChoices = SYNONYM_MAP[q] || [q];
   return cy.nodes().filter(node => {
     if (node.isParent()) return false;
     const d = node.data() || {};
     const vals = [node.id(), d.name, d.label, d.standardized_id].map(v => String(v || "").toLowerCase().trim());
     const aliases = (d.aliases || []).map(a => String(a).toLowerCase());
-    return vals.includes(q) || vals.includes(normQ) || aliases.includes(q) || aliases.includes(normQ);
+    if (vals.includes(q) || aliases.includes(q)) return true;
+    return normChoices.some((cand) => vals.includes(cand) || aliases.includes(cand));
   });
 }
 
@@ -4051,10 +4166,17 @@ document.addEventListener("click", function (e) {
     return clone.textContent || "";
   }
 
+  const PROSE_PREFIX_RE = /^(?:推測原因|意義|假說|核心結論|備註|說明|結論|rationale|note|summary)\s*$/i;
+  const PROSE_SEGMENT_RE = /(?:缺乏|沒有|無直接|邊緣是|文獻支持|表明|可能|透過|通過|因此|因為|但是|然而|lack of|without direct|suggests that)/i;
+
   function pathNames(text) {
     if (!ARROW.test(text)) return null;
     const parts = text.split(ARROW).map((s) => s.trim());
     if (parts.length < 2) return null;
+    const rawFirstColon = parts[0].split(/[:：]/);
+    if (rawFirstColon.length > 1 && PROSE_PREFIX_RE.test(rawFirstColon[0].trim())) {
+      return null;
+    }
     const names = parts.map(function (part, i) {
       let s = part;
       if (i === 0) s = s.split(/[:：]/).pop();               // "因果路徑：A"
@@ -4062,8 +4184,8 @@ document.addEventListener("click", function (e) {
       s = s.replace(/^[•\-\s]+/, "").replace(/[*`]/g, "").trim();
       return s;
       // A segment longer than ~40 characters is a sentence around an arrow, not a name.
-    }).filter((s) => s.length >= 2 && s.length <= 40 && !/^[A-Z]$/.test(s));
-    return names.length >= 2 ? names : null;
+    }).filter((s) => s.length >= 2 && s.length <= 40 && !/^[A-Z]$/.test(s) && !PROSE_SEGMENT_RE.test(s));
+    return names.length === parts.length && names.length >= 2 ? names : null;
   }
 
   function scan() {
@@ -4077,7 +4199,7 @@ document.addEventListener("click", function (e) {
         if (!names) return;
         el.classList.add("chat-path-line");
         el.dataset.pathNames = JSON.stringify(names);
-        el.title = "Show this path on the network / 在網絡中顯示此路徑";
+        el.title = "Show this path on the network / 在網路中顯示此路徑";
       });
     });
   }
@@ -4090,6 +4212,7 @@ document.addEventListener("click", function (e) {
 
   let toastTimer = null;
   function toast(text, anchor) {
+    if (!text) return;
     let el = document.querySelector(".chat-path-toast");
     if (!el) {
       el = document.createElement("div");
@@ -4105,8 +4228,85 @@ document.addEventListener("click", function (e) {
     toastTimer = setTimeout(function () { el.style.display = "none"; }, 4500);
   }
 
-  let pending = null;
+  const pendingByNonce = new Map();
+  let nonceSeq = 1;
+  function nextNonce() {
+    nonceSeq += 1;
+    return Date.now() * 1000 + (nonceSeq % 1000);
+  }
+
+  function snapshotPreChatFocus(cy) {
+    if (!cy || window._netmedexPreChatFocus) return;
+    const curPaths = Array.isArray(window._netmedexActivePaths) ? window._netmedexActivePaths : [];
+    const nonChatPaths = curPaths.filter((p) => p && p.source !== "chat_entity" && p.source !== "chat_text");
+    window._netmedexPreChatFocus = {
+      paths: nonChatPaths,
+      zoom: cy.zoom(),
+      pan: { x: cy.pan("x"), y: cy.pan("y") },
+    };
+  }
+
+  function tryInstantHighlightOnCanvas(cy, names) {
+    if (!cy || !Array.isArray(names) || names.length < 2) return null;
+    if (typeof netmedexFindByName !== "function") return null;
+    const matched = [];
+    for (const nm of names) {
+      const hits = netmedexFindByName(cy, nm);
+      if (!hits || !hits.length) return null;
+      matched.push(hits[0]);
+    }
+    // Check that every consecutive pair already has a direct visible edge on the canvas.
+    for (let i = 0; i < matched.length - 1; i++) {
+      const a = String(matched[i].id());
+      const b = String(matched[i + 1].id());
+      if (a === b) continue;
+      const direct = cy.edges().filter((ed) => {
+        if (ed.style("display") === "none") return false;
+        const s = String(ed.data("source"));
+        const t = String(ed.data("target"));
+        return (s === a && t === b) || (s === b && t === a);
+      });
+      if (!direct.length) return null;
+    }
+    const cyIds = [];
+    const resolvedNames = [];
+    for (const node of matched) {
+      const nid = String(node.id());
+      if (!cyIds.length || cyIds[cyIds.length - 1] !== nid) {
+        cyIds.push(nid);
+        resolvedNames.push(node.data("name") || node.data("label") || nid);
+      }
+    }
+    return cyIds.length ? { cyIds, resolvedNames } : null;
+  }
+
   document.addEventListener("click", function (e) {
+    const snapCard = e.target.closest && e.target.closest(".chat-view-snapshot-card");
+    if (snapCard) {
+      const dash = window.dash_clientside;
+      if (!dash || typeof dash.set_props !== "function") return;
+      let state;
+      try { state = JSON.parse(snapCard.getAttribute("data-snapshot-state") || "{}"); } catch (err) { return; }
+      if (!state || !Array.isArray(state.visible_raw_ids) || state.visible_raw_ids.length === 0) {
+        toast("Snapshot state unavailable.", snapCard);
+        return;
+      }
+      document.querySelectorAll(
+        ".chat-view-snapshot-card.active, .chat-path-line.active, .path-focus-btn.active, .entity-focus-btn.active, .chat-entity-chip.active"
+      ).forEach((el) => {
+        el.classList.remove("active");
+        if (el.hasAttribute("aria-pressed")) el.setAttribute("aria-pressed", "false");
+      });
+      window._netmedexPreChatFocus = null;
+      const nonce = nextNonce();
+      pendingByNonce.set(nonce, { line: snapCard, autoSync: false });
+      snapCard.classList.add("pending");
+      dash.set_props("restore-view-snapshot-request", {
+        data: { nonce: nonce, state: state },
+      });
+      return;
+    }
+
     const line = e.target.closest(".chat-path-line");
     if (!line) return;
     // Clicks in the evidence list under a path, or on links and buttons, are not path clicks.
@@ -4121,14 +4321,27 @@ document.addEventListener("click", function (e) {
     try { names = JSON.parse(line.dataset.pathNames || "[]"); } catch (err) { return; }
     if (names.length) {
       const cy = netmedexChatGraph();
-      if (cy && !window._netmedexPreChatFocus) {
-        const curPaths = Array.isArray(window._netmedexActivePaths) ? window._netmedexActivePaths : [];
-        const nonChatPaths = curPaths.filter((p) => p && p.source !== "chat_entity" && p.source !== "chat_text");
-        window._netmedexPreChatFocus = {
-          paths: nonChatPaths,
-          zoom: cy.zoom(),
-          pan: { x: cy.pan("x"), y: cy.pan("y") },
-        };
+      snapshotPreChatFocus(cy);
+      const instant = tryInstantHighlightOnCanvas(cy, names);
+      const dash = window.dash_clientside;
+      if (instant && dash && typeof dash.set_props === "function") {
+        document.querySelectorAll(
+          ".path-focus-btn.active, .entity-focus-btn.active, .chat-path-line.active, .chat-entity-chip.active, .chat-view-snapshot-card.active"
+        ).forEach((b) => {
+          b.classList.remove("active");
+          if (b.hasAttribute("aria-pressed")) b.setAttribute("aria-pressed", "false");
+        });
+        line.classList.add("active");
+        dash.set_props("twohop-highlight-paths", {
+          data: [{
+            path: instant.cyIds,
+            names: instant.resolvedNames,
+            keep_context: false,
+            source: "chat_text",
+          }],
+        });
+        toast(instant.resolvedNames.join(" → "), line);
+        return;
       }
       requestPath({ names: names }, line);
     }
@@ -4146,14 +4359,21 @@ document.addEventListener("click", function (e) {
       if (raw != null && !n.isParent()) positions[String(raw)] = n.position();
     });
     const ext = cy.extent();
-    pending = { nonce: Date.now(), line: anchor };
-    if (!payload || !payload.merge) {
-      document.querySelectorAll(".chat-path-line.active, .path-focus-btn.active").forEach((l) => l.classList.remove("active"));
+    const nonce = nextNonce();
+    const isAutoSync = Boolean(payload && payload.auto_sync);
+    pendingByNonce.set(nonce, { line: anchor || null, autoSync: isAutoSync });
+    if (!payload || (!payload.merge && !isAutoSync)) {
+      document.querySelectorAll(
+        ".chat-path-line.active, .path-focus-btn.active, .entity-focus-btn.active, .chat-entity-chip.active, .chat-view-snapshot-card.active"
+      ).forEach((l) => {
+        l.classList.remove("active");
+        if (l.hasAttribute("aria-pressed")) l.setAttribute("aria-pressed", "false");
+      });
     }
-    anchor.classList.add("pending");
+    if (anchor && !isAutoSync) anchor.classList.add("pending");
     dash.set_props("chat-path-request", {
       data: Object.assign({}, payload, {
-        nonce: pending.nonce,
+        nonce: nonce,
         positions: positions,
         center: { x: (ext.x1 + ext.x2) / 2, y: (ext.y1 + ext.y2) / 2 },
       }),
@@ -4166,21 +4386,38 @@ document.addEventListener("click", function (e) {
   window.dash_clientside = window.dash_clientside || {};
   window.dash_clientside.chat_path = {
     on_result: function (result) {
-      if (!result || !pending || result.nonce !== pending.nonce) {
+      if (!result || result.nonce == null) {
         return window.dash_clientside.no_update;
       }
-      const line = pending.line;
-      pending = null;
-      line.classList.remove("pending");
-      if (result.ok) line.classList.add("active");
+      const entry = pendingByNonce.get(result.nonce);
+      if (!entry) {
+        return window.dash_clientside.no_update;
+      }
+      pendingByNonce.delete(result.nonce);
+      const line = entry.line;
+      if (line) line.classList.remove("pending");
+      if (entry.autoSync) {
+        return window.dash_clientside.no_update;
+      }
+      if (result.ok && line) line.classList.add("active");
       toast(result.message || "", line);
-      if (result.ok && Array.isArray(result.ids) && !result.keep_context) {
+      if (result.ok && result.restore_camera && typeof result.restore_camera.zoom === "number") {
+        const cam = result.restore_camera;
+        setTimeout(function () {
+          const cy = netmedexChatGraph();
+          if (!cy) return;
+          try {
+            cy.stop();
+            cy.animate({ zoom: cam.zoom, pan: cam.pan, duration: 380, easing: "ease-in-out" });
+          } catch (err) { }
+        }, 260);
+      } else if (result.ok && Array.isArray(result.ids) && !result.keep_context) {
         setTimeout(function () {
           const cy = netmedexBindPathReset();
           if (!cy) return;
           const ids = new Set(result.ids.map(String));
           netmedexFocusCollection(cy, cy.nodes().filter((n) => ids.has(String(n.id()))), 80);
-        }, 400);
+        }, 320);
       }
       return window.dash_clientside.no_update;
     },
@@ -4206,17 +4443,95 @@ document.addEventListener("click", function (e) {
     let focused = visible.filter((n) => focusedIds.has(String(n.id())));
     if (selected.length) focused = focused.union(selected);
     if (focused.length >= visible.length) focused = cy.collection();
-    const data = { visible: visible.map(raw), focused: focused.map(raw) };
-    const key = data.visible.length + "|" + data.focused.join(",") + "|" + data.visible.slice(0, 50).join(",");
+    const data = { visible: visible.map(raw), selected: selected.map(raw), focused: focused.map(raw) };
+    const key =
+      data.visible.length +
+      "|" +
+      data.selected.join(",") +
+      "|" +
+      data.focused.join(",") +
+      "|" +
+      data.visible.slice(0, 50).join(",");
     if (key === last) return;
     last = key;
     window._netmedexVisibleSubnetwork = data;  // for debugging
     dash.set_props("chat-visible-subnetwork", { data: data });
   }
+  window.netmedexPublishVisibleSubnetworkNow = publish;
   window.netmedexPublishVisibleSubnetwork = function () {
     clearTimeout(timer);
     timer = setTimeout(publish, 400);
   };
+  function captureGraphViewSnapshot(cy) {
+    if (!cy) return null;
+    const visibleNodes = cy.nodes().filter((n) => !n.isParent() && n.style("display") !== "none" && n.data("raw_node_id") != null);
+    if (!visibleNodes.length) return null;
+    const positions = {};
+    const visibleRawIds = [];
+    visibleNodes.forEach(function (n) {
+      const raw = String(n.data("raw_node_id"));
+      visibleRawIds.push(raw);
+      positions[raw] = n.position();
+    });
+    const visibleEdgePairs = [];
+    const seenPairs = new Set();
+    cy.edges().forEach(function (e) {
+      if (e.data("is_inferred_gap")) return;
+      if (e.style("display") === "none") return;
+      const src = e.source().data("raw_node_id");
+      const dst = e.target().data("raw_node_id");
+      if (src == null || dst == null) return;
+      const s = String(src), t = String(dst);
+      const pk = s < t ? s + "|" + t : t + "|" + s;
+      if (!seenPairs.has(pk)) {
+        seenPairs.add(pk);
+        visibleEdgePairs.push([s, t]);
+      }
+    });
+    let thumbnail = null;
+    try {
+      thumbnail = cy.jpg({ full: true, maxWidth: 360, maxHeight: 240, bg: "#f8fafc", quality: 0.82, output: "base64uri" });
+    } catch (err) {
+      try {
+        thumbnail = cy.png({ full: true, maxWidth: 360, maxHeight: 240, bg: "#f8fafc", output: "base64uri" });
+      } catch (err2) {
+        thumbnail = null;
+      }
+    }
+    return {
+      thumbnail: thumbnail,
+      state: {
+        visible_raw_ids: visibleRawIds,
+        visible_edge_pairs: visibleEdgePairs,
+        positions: positions,
+        highlights: Array.isArray(window._netmedexActivePaths) ? window._netmedexActivePaths : [],
+        zoom: cy.zoom(),
+        pan: { x: cy.pan("x"), y: cy.pan("y") },
+        node_count: visibleRawIds.length,
+        edge_count: visibleEdgePairs.length,
+      },
+    };
+  }
+  document.addEventListener(
+    "click",
+    function (e) {
+      if (e.target && e.target.closest("#synthesize-from-view-btn")) {
+        publish();
+        const cy = netmedexChatGraph();
+        const dash = window.dash_clientside;
+        const snap = captureGraphViewSnapshot(cy);
+        if (snap && dash && typeof dash.set_props === "function") {
+          dash.set_props("pending-view-snapshot", { data: snap });
+        }
+      } else if (e.target && e.target.closest("#chat-send-btn, #modal-chat-send-btn")) {
+        const dash = window.dash_clientside;
+        if (dash && typeof dash.set_props === "function") {
+          dash.set_props("pending-view-snapshot", { data: null });
+        }
+      }
+    },
+    true
+  );
   // Events alone missed some rebuilds (the view switch replaced 27 nodes by
   // 443 without a later publish), so the view is also checked every 1.5 s;
   // publish() only sends when something changed.
@@ -4230,9 +4545,9 @@ document.addEventListener("click", function (e) {
 (function netmedexChatStartChoice() {
   const TEXT = {
     "Traditional Chinese": {
-      ask: (n, e, f) => `要用目前畫面上的網絡（${n} 個節點、${e} 條邊${f ? `，其中標示 ${f} 個` : ""}）及相關的 PubMed 摘要來回答嗎？`,
-      analyze: "分析目前的網絡", other: "我要問別的問題",
-      question: "請根據目前畫面上的網絡及相關的 PubMed 摘要，討論主要的發現與機制。",
+      ask: (n, e, f) => `要用目前畫面上的網路（${n} 個節點、${e} 條邊${f ? `，其中標示 ${f} 個` : ""}）及相關的 PubMed 摘要來回答嗎？`,
+      analyze: "分析目前的網路", other: "我要問別的問題",
+      question: "請根據目前畫面上的網路及相關的 PubMed 摘要，討論主要的發現與機制。",
     },
     Japanese: {
       ask: (n, e, f) => `現在表示中のネットワーク（ノード ${n}、エッジ ${e}${f ? `、うち強調 ${f}` : ""}）と関連する PubMed 抄録に基づいて回答しますか？`,
@@ -4323,6 +4638,17 @@ document.addEventListener("click", function (e) {
  */
 (function netmedexInitChatEntityPillDecorator() {
   let scheduled = false;
+  let initialSeeded = false;
+  const autoSyncedKeys = new Set();
+
+  function getRowMsgKey(row, pills) {
+    const copyBtn = row.closest(".chat-message-assistant, .message-card, .card, div")?.parentElement?.querySelector("[id^='copy-text-']")
+      || row.parentElement?.querySelector("[id^='copy-text-']");
+    if (copyBtn && copyBtn.id) {
+      return copyBtn.id.replace(/-modal$/, "");
+    }
+    return "row:" + Array.from(pills).map(function (b) { return (b.getAttribute("data-entity") || "").trim().toLowerCase(); }).join("|");
+  }
 
   function getActiveCy() {
     const el = document.getElementById("cytoscape-graph");
@@ -4330,10 +4656,11 @@ document.addEventListener("click", function (e) {
     return null;
   }
 
-  function decorateRow(row, cy) {
+  function decorateRow(row, cy, allowAutoSync) {
     const pills = row.querySelectorAll(".entity-focus-btn[data-entity]");
     if (!pills.length) return;
     const offCanvasNames = [];
+    const seenOff = new Set();
 
     pills.forEach(function (btn) {
       const ent = (btn.getAttribute("data-entity") || "").trim();
@@ -4364,7 +4691,11 @@ document.addEventListener("click", function (e) {
           btn.appendChild(tag);
         }
         btn.title = "Not yet in current Focus view — click to add '" + ent + "' from the full KG into this network";
-        offCanvasNames.push(ent);
+        const lowEnt = ent.toLowerCase();
+        if (!seenOff.has(lowEnt)) {
+          seenOff.add(lowEnt);
+          offCanvasNames.push(ent);
+        }
       } else {
         if (btn.classList.contains("is-off-canvas")) {
           btn.classList.remove("is-off-canvas");
@@ -4402,6 +4733,27 @@ document.addEventListener("click", function (e) {
     } else if (existingSyncBtn) {
       existingSyncBtn.remove();
     }
+
+    const msgKey = getRowMsgKey(row, pills);
+    if (!allowAutoSync) {
+      autoSyncedKeys.add(msgKey);
+      return;
+    }
+    if (
+      offCanvasNames.length > 0 &&
+      !autoSyncedKeys.has(msgKey) &&
+      typeof window.netmedexRequestPath === "function"
+    ) {
+      autoSyncedKeys.add(msgKey);
+      const batch = offCanvasNames.slice(0, 10);
+      setTimeout(function () {
+        const btnRef = row.querySelector(".js-sync-chat-entities-btn") || pills[0] || null;
+        window.netmedexRequestPath(
+          { names: batch, merge: true, no_spotlight: true, entity_sync: true, auto_sync: true },
+          btnRef
+        );
+      }, 120);
+    }
   }
 
   function decorateAll() {
@@ -4421,9 +4773,13 @@ document.addEventListener("click", function (e) {
       });
     });
 
+    const allowAutoSync = initialSeeded;
     seenRows.forEach(function (row) {
-      decorateRow(row, cy);
+      decorateRow(row, cy, allowAutoSync);
     });
+    if (!initialSeeded) {
+      initialSeeded = true;
+    }
   }
 
   function scheduleDecorate() {
@@ -4486,7 +4842,7 @@ document.addEventListener("click", function (e) {
     "pathway", "outcome", "outcomes", "review", "infection", "remission", "diet", "lipid", "protein", "gene",
     "genes", "mutation", "mutations", "cancer", "tumor", "tumour", "children", "adults", "women", "men",
   ]);
-  const SKIP = "a, code, pre, h1, h2, h3, h4, summary, .chat-entity-chip, .answer-summary-label, .answer-layer-title";
+  const SKIP = "a, code, pre, h1, h2, h3, h4, summary, .chat-entity-chip, .chat-path-line, .answer-summary-label, .answer-layer-title";
   let index = null;   // {sig, regex, byName}
 
   function graph() {
@@ -4584,10 +4940,10 @@ document.addEventListener("click", function (e) {
     const node = cy.getElementById(chip.getAttribute("data-node-id"));
     if (node && node.length) node.removeStyle("overlay-color overlay-opacity overlay-padding");
   });
-  // Capture phase: a chip inside a clickable path line focuses the entity, not the path.
+  // Capture phase: a chip inside a clickable path line focuses the path, not just one entity.
   document.addEventListener("click", function (e) {
     const chip = e.target.closest && e.target.closest(".chat-entity-chip");
-    if (!chip) return;
+    if (!chip || chip.closest(".chat-path-line")) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (typeof netmedexFocusEntity === "function") netmedexFocusEntity(chip);

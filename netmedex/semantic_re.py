@@ -17,6 +17,7 @@ import time
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from netmedex.herbal_ner import lookup_herbal_formula
 from netmedex.pubtator_data import PubTatorArticle
 from netmedex.pubtator_graph_data import PubTatorEdge, PubTatorNode
 from netmedex.relation_types import (
@@ -68,6 +69,66 @@ class SemanticEdge:
     cell_or_tissue: str = ""
     polarity: str = "unknown"  # positive | negative | no_effect | unknown
     intervention: str = ""
+
+
+_FORMULA_PROMOTE_CUE_RE = re.compile(
+    r"(?i)\b(?:decoction|formula|extract|kampo|tang|san|wan|pill|pills|granule|granules|"
+    r"capsule|capsules|powder|tincture|fraction|polysaccharide|polysaccharides|saponin|"
+    r"saponins|flavonoid|flavonoids|alkaloid|alkaloids)\b|-[a-z]{2,8}-to\b"
+)
+_FORMULA_PROMOTE_STOPWORDS = {
+    "herb", "herbs", "herbal", "herbal medicine", "herbal formula", "chinese medicine",
+    "traditional chinese medicine", "kampo", "kampo medicine", "extract", "plant extract",
+    "herbal extract", "treatment", "therapy", "drug", "drugs", "compound", "compounds",
+    "medicine", "patient", "patients", "mice", "mouse", "rat", "rats", "cell", "cells",
+    "disease", "pathway", "control", "placebo",
+}
+
+
+def _maybe_promote_formula_node(
+    raw_name: str,
+    article: PubTatorArticle,
+    nodes: dict[str, PubTatorNode],
+) -> str | None:
+    """Promote an unlisted, abstract-grounded herbal formula/extract to a Chemical node."""
+    clean = " ".join(str(raw_name or "").split()).strip(" .,:;[]()\"'")
+    if not (3 <= len(clean) <= 60):
+        return None
+    if "_" in clean and any(
+        clean.lower().endswith(suf)
+        for suf in ("_gene", "_disease", "_chemical", "_species", "_pathway", "_phenotype")
+    ):
+        return None
+    low = clean.lower()
+    if low in _FORMULA_PROMOTE_STOPWORDS:
+        return None
+    full_text = f"{article.title or ''}\n{article.abstract or ''}".lower()
+    if low not in full_text:
+        return None
+
+    known = lookup_herbal_formula(clean)
+    if known:
+        mesh_id, canonical = known
+    elif _FORMULA_PROMOTE_CUE_RE.search(clean):
+        slug = re.sub(r"[^A-Z0-9]+", "_", clean.upper()).strip("_")[:40]
+        if len(slug) < 3:
+            return None
+        mesh_id, canonical = f"HERBAL:{slug}", clean
+    else:
+        return None
+
+    node_id = f"{mesh_id}_Chemical"
+    if node_id not in nodes:
+        nodes[node_id] = PubTatorNode(
+            mesh=mesh_id,
+            type="Chemical",
+            name=canonical,
+            pmid=str(article.pmid),
+            aliases={canonical, clean},
+        )
+    else:
+        nodes[node_id].aliases.add(clean)
+    return node_id
 
 
 class SemanticRelationshipExtractor:
@@ -529,6 +590,20 @@ class SemanticRelationshipExtractor:
                 ]
                 if len(matches) >= 1:
                     node2 = matches[0]
+                    rel["entity2_id"] = node2
+
+            # Dynamic formula/extract node promotion (Plan C / Part B): if one endpoint
+            # is already valid and the other is an abstract-grounded herbal formula or
+            # extract missed by PubTator3 Chemical NER, promote it into `nodes`.
+            if node1 not in nodes and node2 in nodes:
+                promoted = _maybe_promote_formula_node(node1, article, nodes)
+                if promoted:
+                    node1 = promoted
+                    rel["entity1_id"] = node1
+            elif node2 not in nodes and node1 in nodes:
+                promoted = _maybe_promote_formula_node(node2, article, nodes)
+                if promoted:
+                    node2 = promoted
                     rel["entity2_id"] = node2
 
             # Only add if both nodes are valid

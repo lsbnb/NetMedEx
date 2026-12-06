@@ -14,14 +14,24 @@ import dash_bootstrap_components as dbc
 from dash import ALL, Input, Output, State, callback_context, html, no_update
 from dash.exceptions import PreventUpdate
 
+from netmedex.graph import save_graph
+from netmedex.graph_merge import merge_graphs, preview_join_stats, synthesize_joined_query
 from webapp.callbacks.graph_utils import load_graph_cached
 from webapp.search_history import (
     MAX_HISTORY,
     RERUN_FIELDS,
     delete_session,
     read_session_meta,
+    write_session_meta,
 )
-from webapp.utils import SessionPathError, cy_container_visibility, resolve_session_savepath
+from webapp.utils import (
+    SessionPathError,
+    cy_container_visibility,
+    generate_session_id,
+    get_data_savepath,
+    make_session_token,
+    resolve_session_savepath,
+)
 
 EDGE_LABELS = {"co-occurrence": "co-mention", "semantic": "semantic"}
 
@@ -107,23 +117,31 @@ def callbacks(app):
         Output("search-history-count", "children"),
         Input("search-history-store", "data"),
         Input("current-session-path", "data"),
+        Input("history-clear-selection-btn", "n_clicks"),
+        State("search-history-selected-tokens", "data"),
     )
-    def render_history(history, current):
+    def render_history(history, current, _clear_clicks=None, selected_tokens=None):
         entries = _entries(history)
         if not entries:
             return (
                 html.Div(
                     "Finished searches appear here. You can reopen their networks, "
-                    "run them again or delete them.",
+                    "join multiple searches, run them again or delete them.",
                     className="search-history-empty",
                 ),
                 "",
             )
+        triggered = [t["prop_id"] for t in callback_context.triggered] if callback_context else []
+        if "history-clear-selection-btn.n_clicks" in triggered:
+            selected_set = set()
+        else:
+            selected_set = {str(t) for t in (selected_tokens or []) if t}
         items = []
         for i, e in enumerate(entries):
             token = e.get("token")
             available = bool(token) and read_session_meta(token)[1]
             is_current = bool(token) and token == current
+            is_joined = e.get("kind") == "joined"
             title = e.get("query") or e.get("label") or "(untitled)"
             stats = e.get("stats") or {}
             bits = [_when(e.get("created"))]
@@ -135,17 +153,23 @@ def callbacks(app):
                 bits.append(e.get("label") or "file")
             if token and not available:
                 bits.append("results expired")
-            can_rerun = bool(e.get("rerun")) or (not token and e.get("query"))
+            meta_children: list = [" · ".join(b for b in bits if b)]
+            if is_joined:
+                meta_children.append(html.Span("joined", className="search-history-joined-badge"))
+            can_rerun = bool(e.get("rerun")) or (not token and e.get("query") and not is_joined)
             items.append(
                 html.Div(
                     [
+                        dbc.Checkbox(
+                            id={"type": "history-select", "index": i},
+                            value=bool(token) and available and str(token) in selected_set,
+                            disabled=not available,
+                            className="search-history-check",
+                        ),
                         html.Div(
                             [
                                 html.Div(title, className="search-history-query", title=title),
-                                html.Div(
-                                    " · ".join(b for b in bits if b),
-                                    className="search-history-meta",
-                                ),
+                                html.Div(meta_children, className="search-history-meta"),
                             ],
                             className="search-history-text",
                         ),
@@ -197,11 +221,22 @@ def callbacks(app):
         Output("expand-node-history", "data", allow_duplicate=True),
         Output("data-input", "value", allow_duplicate=True),
         Input({"type": "history-open", "index": ALL}, "n_clicks"),
+        Input("history-bulk-view-btn", "n_clicks"),
         State("search-history-store", "data"),
+        State("search-history-selected-tokens", "data"),
         prevent_initial_call=True,
     )
-    def open_history(clicks, history):
-        _, entry = _find(history, _clicked_index(clicks))
+    def open_history(clicks, bulk_clicks, history, selected_tokens):
+        trig = callback_context.triggered[0]["prop_id"].split(".")[0] if callback_context.triggered else ""
+        if trig == "history-bulk-view-btn":
+            if not bulk_clicks or not selected_tokens or len(selected_tokens) != 1:
+                raise PreventUpdate
+            tok = selected_tokens[0]
+            entry = next((e for e in _entries(history) if e.get("token") == tok), None)
+            if not entry:
+                raise PreventUpdate
+        else:
+            _, entry = _find(history, _clicked_index(clicks))
         token = entry.get("token")
         meta, available = read_session_meta(token) if token else (None, False)
         if not available:
@@ -240,12 +275,23 @@ def callbacks(app):
         *[Output(cid, "value", allow_duplicate=True) for cid in RERUN_FIELDS],
         Output("search-history-rerun", "data"),
         Input({"type": "history-rerun", "index": ALL}, "n_clicks"),
+        Input("history-bulk-rerun-btn", "n_clicks"),
         State("search-history-store", "data"),
         State("input-type-selection", "value"),
+        State("search-history-selected-tokens", "data"),
         prevent_initial_call=True,
     )
-    def rerun_history(clicks, history, current_input_type):
-        _, entry = _find(history, _clicked_index(clicks))
+    def rerun_history(clicks, bulk_clicks, history, current_input_type, selected_tokens):
+        trig = callback_context.triggered[0]["prop_id"].split(".")[0] if callback_context.triggered else ""
+        if trig == "history-bulk-rerun-btn":
+            if not bulk_clicks or not selected_tokens or len(selected_tokens) != 1:
+                raise PreventUpdate
+            tok = selected_tokens[0]
+            entry = next((e for e in _entries(history) if e.get("token") == tok), None)
+            if not entry or entry.get("kind") == "joined":
+                raise PreventUpdate
+        else:
+            _, entry = _find(history, _clicked_index(clicks))
         query = entry.get("query")
         if not query:
             raise PreventUpdate
@@ -277,16 +323,36 @@ def callbacks(app):
         prevent_initial_call=True,
     )
 
-    # 5) Delete: confirm, then remove the entry and its saved results.
+    # 5) Delete: confirm, then remove the entry (or bulk-selected entries) and saved results.
     @app.callback(
         Output("search-history-delete-confirm", "displayed"),
         Output("search-history-delete-confirm", "message"),
         Output("search-history-delete-pending", "data"),
         Input({"type": "history-delete", "index": ALL}, "n_clicks"),
+        Input("history-bulk-delete-btn", "n_clicks"),
         State("search-history-store", "data"),
+        State("search-history-selected-tokens", "data"),
+        State("current-session-path", "data"),
         prevent_initial_call=True,
     )
-    def ask_delete(clicks, history):
+    def ask_delete(clicks, bulk_clicks, history, selected_tokens, current):
+        trig = callback_context.triggered[0]["prop_id"].split(".")[0] if callback_context.triggered else ""
+        if trig == "history-bulk-delete-btn":
+            if not bulk_clicks or not selected_tokens:
+                raise PreventUpdate
+            deletable = [t for t in selected_tokens if t and t != current]
+            if not deletable:
+                raise PreventUpdate
+            skipped_note = (
+                " (the network currently on screen will be kept)"
+                if len(deletable) < len(selected_tokens)
+                else ""
+            )
+            return (
+                True,
+                f"Delete {len(deletable)} selected search(es) and their saved networks{skipped_note}?",
+                {"bulk_tokens": deletable},
+            )
         index = _clicked_index(clicks)
         _, entry = _find(history, index)
         title = entry.get("query") or entry.get("label") or "this search"
@@ -295,6 +361,7 @@ def callbacks(app):
 
     @app.callback(
         Output("search-history-store", "data", allow_duplicate=True),
+        Output("search-history-selected-tokens", "data", allow_duplicate=True),
         Input("search-history-delete-confirm", "submit_n_clicks"),
         State("search-history-delete-pending", "data"),
         State("search-history-store", "data"),
@@ -305,6 +372,13 @@ def callbacks(app):
         if not pending:
             raise PreventUpdate
         entries = _entries(history)
+        bulk_tokens = pending.get("bulk_tokens")
+        if isinstance(bulk_tokens, list) and bulk_tokens:
+            drop_set = {t for t in bulk_tokens if t and t != current}
+            for tok in drop_set:
+                delete_session(tok)
+            remaining = [e for e in entries if e.get("token") not in drop_set]
+            return remaining, []
         index, token = pending.get("index"), pending.get("token")
         if not isinstance(index, int) or not 0 <= index < len(entries):
             raise PreventUpdate
@@ -312,4 +386,339 @@ def callbacks(app):
             raise PreventUpdate  # the list changed in between
         if token and token != current:
             delete_session(token)
-        return entries[:index] + entries[index + 1 :]
+        return entries[:index] + entries[index + 1 :], no_update
+
+    # 6) Join & bulk actions for multiple saved networks from Search History.
+    @app.callback(
+        Output("search-history-selected-tokens", "data"),
+        Output("search-history-join-bar", "style"),
+        Output("history-open-join-modal-btn", "disabled"),
+        Output("history-join-btn-label", "children"),
+        Output("history-bulk-view-btn", "disabled"),
+        Output("history-bulk-rerun-btn", "disabled"),
+        Output("history-bulk-delete-btn", "disabled"),
+        Input({"type": "history-select", "index": ALL}, "value"),
+        Input("history-clear-selection-btn", "n_clicks"),
+        State("search-history-store", "data"),
+        State("current-session-path", "data"),
+        prevent_initial_call=True,
+    )
+    def sync_history_selection(values, _clear_clicks, history, current):
+        trig = [t["prop_id"] for t in callback_context.triggered]
+        if "history-clear-selection-btn.n_clicks" in trig:
+            return [], {"display": "none"}, True, "Join Selected", True, True, True
+
+        entries = _entries(history)
+        selected: list[str] = []
+        selected_entries: list[dict] = []
+        seen: set[str] = set()
+        for idx, checked in enumerate(values or []):
+            if checked and idx < len(entries):
+                tok = entries[idx].get("token")
+                if tok and tok not in seen:
+                    seen.add(tok)
+                    selected.append(tok)
+                    selected_entries.append(entries[idx])
+
+        if not selected:
+            return [], {"display": "none"}, True, "Join Selected", True, True, True
+        label = (
+            f"Join Selected ({len(selected)})"
+            if len(selected) >= 2
+            else "Select 2+ to join"
+        )
+        can_view = (
+            len(selected) == 1
+            and selected[0] != current
+            and bool(read_session_meta(selected[0])[1])
+        )
+        can_rerun = (
+            len(selected_entries) == 1
+            and selected_entries[0].get("kind") != "joined"
+            and bool(selected_entries[0].get("rerun") or selected_entries[0].get("query"))
+        )
+        can_delete = any(tok != current for tok in selected)
+        return (
+            selected,
+            {"display": "flex"},
+            len(selected) < 2,
+            label,
+            not can_view,
+            not can_rerun,
+            not can_delete,
+        )
+
+    @app.callback(
+        Output("join-history-modal", "is_open", allow_duplicate=True),
+        Output("join-history-preview-summary", "children"),
+        Output("join-history-query-input", "value"),
+        Output("join-history-llm-note", "children"),
+        Output("join-history-status", "children", allow_duplicate=True),
+        Input("history-open-join-modal-btn", "n_clicks"),
+        Input("join-history-suggest-btn", "n_clicks"),
+        Input("join-history-cancel-btn", "n_clicks"),
+        State("search-history-selected-tokens", "data"),
+        State("search-history-store", "data"),
+        State("llm-provider-selector", "value"),
+        State("openai-api-key-input", "value"),
+        State("openai-model-selector", "value"),
+        State("openai-custom-model-input", "value"),
+        State("google-api-key-input", "value"),
+        State("google-model-selector", "value"),
+        State("google-safety-setting", "value"),
+        State("llm-base-url-input", "value"),
+        State("llm-model-input", "value"),
+        State("openrouter-api-key-input", "value"),
+        State("openrouter-model-selector", "value"),
+        State("openrouter-custom-model-input", "value"),
+        State("nvidia-api-key-input", "value"),
+        State("nvidia-nim-base-url-input", "value"),
+        State("nvidia-model-selector", "value"),
+        State("groq-api-key-input", "value"),
+        State("groq-model-selector", "value"),
+        State("groq-custom-model-input", "value"),
+        State("anthropic-api-key-input", "value"),
+        State("anthropic-model-selector", "value"),
+        State("anthropic-custom-model-input", "value"),
+        prevent_initial_call=True,
+    )
+    def manage_join_modal(
+        open_clicks,
+        suggest_clicks,
+        cancel_clicks,
+        selected_tokens,
+        history,
+        llm_provider,
+        openai_api_key,
+        openai_model,
+        openai_custom_model,
+        google_api_key,
+        google_model,
+        google_safety_setting,
+        llm_base_url,
+        llm_model,
+        openrouter_api_key,
+        openrouter_model,
+        openrouter_custom_model,
+        nvidia_api_key,
+        nvidia_nim_base_url,
+        nvidia_model,
+        groq_api_key,
+        groq_model,
+        groq_custom_model,
+        anthropic_api_key,
+        anthropic_model,
+        anthropic_custom_model,
+    ):
+        trig = callback_context.triggered[0]["prop_id"].split(".")[0] if callback_context.triggered else ""
+        if trig == "join-history-cancel-btn" and cancel_clicks:
+            return False, no_update, no_update, no_update, ""
+        if trig == "history-open-join-modal-btn" and not open_clicks:
+            raise PreventUpdate
+        if trig == "join-history-suggest-btn" and not suggest_clicks:
+            raise PreventUpdate
+
+        tokens = [t for t in (selected_tokens or []) if t]
+        if len(tokens) < 2:
+            raise PreventUpdate
+
+        entry_by_tok = {e.get("token"): e for e in _entries(history) if e.get("token")}
+        graphs = []
+        queries = []
+        preferred_lang = None
+        for tok in tokens:
+            try:
+                sp = resolve_session_savepath(tok)
+                G = load_graph_cached(sp["graph"])
+            except (SessionPathError, OSError):
+                continue
+            graphs.append(G)
+            ent = entry_by_tok.get(tok) or {}
+            q = str(G.graph.get("question") or G.graph.get("query") or ent.get("query") or ent.get("label") or "").strip()
+            if q:
+                queries.append(q)
+            if not preferred_lang and G.graph.get("language"):
+                preferred_lang = G.graph.get("language")
+
+        if len(graphs) < 2:
+            return (
+                True,
+                html.Div("Need at least 2 saved networks on disk to join.", className="text-danger small"),
+                "",
+                "",
+                "",
+            )
+
+        stats = preview_join_stats(graphs)
+        llm_client = None
+        try:
+            from webapp.callbacks.chat_callbacks import _initialize_llm_from_callback_state
+
+            llm_client = _initialize_llm_from_callback_state(
+                llm_provider=llm_provider,
+                openai_api_key=openai_api_key,
+                openai_model=openai_model,
+                openai_custom_model=openai_custom_model,
+                google_api_key=google_api_key,
+                google_model=google_model,
+                google_safety_setting=google_safety_setting,
+                llm_base_url=llm_base_url,
+                llm_model=llm_model,
+                openrouter_api_key=openrouter_api_key,
+                openrouter_model=openrouter_model,
+                openrouter_custom_model=openrouter_custom_model,
+                nvidia_api_key=nvidia_api_key,
+                nvidia_nim_base_url=nvidia_nim_base_url,
+                nvidia_model=nvidia_model,
+                groq_api_key=groq_api_key,
+                groq_model=groq_model,
+                groq_custom_model=groq_custom_model,
+                anthropic_api_key=anthropic_api_key,
+                anthropic_model=anthropic_model,
+                anthropic_custom_model=anthropic_custom_model,
+            )
+        except Exception:
+            llm_client = None
+
+        suggested_query, used_llm = synthesize_joined_query(
+            queries,
+            llm_client=llm_client,
+            preferred_language=preferred_lang,
+        )
+
+        shared_text = ", ".join(stats["top_shared_names"]) if stats["top_shared_names"] else "none yet"
+        preview_ui = html.Div(
+            [
+                html.Div(
+                    [
+                        html.Strong(f"Merging {len(graphs)} saved networks"),
+                        html.Span(
+                            f" · {stats['articles']} unique articles (PMID-deduplicated)"
+                            f" · ~{stats['union_nodes']} union concepts"
+                            f" · {stats['shared_nodes']} shared across searches",
+                        ),
+                    ]
+                ),
+                html.Div(
+                    [html.Span("Top shared core entities: ", className="fw-semibold"), html.Span(shared_text)],
+                    className="mt-1 text-muted",
+                ),
+            ]
+        )
+        note = (
+            "Drafted by LLM from your selected queries — edit freely before creating."
+            if used_llm
+            else "Combined from selected queries (LLM unavailable) — edit to refine the research focus."
+        )
+        return True, preview_ui, suggested_query, note, ""
+
+    @app.callback(
+        Output("cy-graph-container", "style", allow_duplicate=True),
+        Output("is-new-graph", "data", allow_duplicate=True),
+        Output("pmid-title-dict", "data", allow_duplicate=True),
+        Output("pmid-citation-dict", "data", allow_duplicate=True),
+        Output("current-session-path", "data", allow_duplicate=True),
+        Output("total-stats", "data", allow_duplicate=True),
+        Output("session-language", "data", allow_duplicate=True),
+        Output("sidebar-panel-toggle", "active_tab", allow_duplicate=True),
+        Output("twohop-highlight-paths", "data", allow_duplicate=True),
+        Output("expand-node-history", "data", allow_duplicate=True),
+        Output("data-input", "value", allow_duplicate=True),
+        Output("join-history-modal", "is_open", allow_duplicate=True),
+        Output("search-history-selected-tokens", "data", allow_duplicate=True),
+        Output("join-history-status", "children", allow_duplicate=True),
+        Input("join-history-confirm-btn", "n_clicks"),
+        State("search-history-selected-tokens", "data"),
+        State("search-history-store", "data"),
+        State("join-history-query-input", "value"),
+        State("join-history-mode", "value"),
+        prevent_initial_call=True,
+    )
+    def confirm_join_networks(n_clicks, selected_tokens, history, custom_query, mode):
+        if not n_clicks:
+            raise PreventUpdate
+
+        tokens = [t for t in (selected_tokens or []) if t]
+        if len(tokens) < 2:
+            raise PreventUpdate
+
+        entry_by_tok = {e.get("token"): e for e in _entries(history) if e.get("token")}
+        graphs = []
+        labels = []
+        source_queries = []
+        preferred_lang = None
+        for tok in tokens:
+            try:
+                sp = resolve_session_savepath(tok)
+                G = load_graph_cached(sp["graph"])
+            except (SessionPathError, OSError):
+                continue
+            graphs.append(G)
+            ent = entry_by_tok.get(tok) or {}
+            q = str(G.graph.get("question") or G.graph.get("query") or ent.get("query") or ent.get("label") or "").strip()
+            labels.append(ent.get("label") or q)
+            if q:
+                source_queries.append(q)
+            if not preferred_lang and G.graph.get("language"):
+                preferred_lang = G.graph.get("language")
+
+        if len(graphs) < 2:
+            err = dbc.Alert("Could not load at least 2 saved networks.", color="danger", className="py-1 px-2 small mb-0")
+            return (*([no_update] * 13), err)
+
+        final_query = " ".join(str(custom_query or "").split()).strip()
+        if not final_query:
+            final_query, _ = synthesize_joined_query(source_queries, preferred_language=preferred_lang)
+
+        try:
+            from webapp.callbacks.graph_update import build_pmid_citation_dict
+            from webapp.chat_language import infer_display_language
+
+            lang = infer_display_language(final_query) if any(ord(c) > 127 for c in final_query) else (preferred_lang or "English")
+            G_merged, stats = merge_graphs(
+                graphs,
+                joined_query=final_query,
+                source_labels=labels,
+                language=lang,
+                mode=mode or "union",
+            )
+            sid = generate_session_id()
+            new_savepath = get_data_savepath(sid, create=True)
+            save_graph(G_merged, new_savepath["graph"], "pickle")
+            new_token = make_session_token(sid)
+            write_session_meta(
+                new_savepath,
+                query=final_query,
+                label=final_query[:60],
+                kind="joined",
+                language=lang,
+                edge_method=G_merged.graph.get("edge_method"),
+                weighting_method=G_merged.graph.get("weighting_method"),
+                stats=stats,
+                joined_from=source_queries,
+            )
+            citations = build_pmid_citation_dict(G_merged)
+        except Exception as exc:
+            err = dbc.Alert(f"Join failed: {exc}", color="danger", className="py-1 px-2 small mb-0")
+            return (*([no_update] * 13), err)
+
+        return (
+            cy_container_visibility.visible,
+            True,
+            G_merged.graph.get("pmid_title", {}),
+            citations,
+            new_token,
+            {
+                "articles": stats["articles"],
+                "nodes": stats["nodes"],
+                "edges": stats["edges"],
+            },
+            lang,
+            "graph",
+            [],
+            [],
+            final_query,
+            False,
+            [],
+            "",
+        )

@@ -1297,7 +1297,13 @@ def callbacks(app):
 
                     is_user = msg.role == "user"
                     if is_user:
-                        comp = create_message_component("user", msg.content, msg_id=msg.msg_id)
+                        comp = create_message_component(
+                            "user",
+                            msg.content,
+                            msg_id=msg.msg_id,
+                            language=getattr(msg, "language", None) or infer_display_language(msg.content),
+                            view_snapshot=getattr(msg, "view_snapshot", None),
+                        )
                     else:
                         display_text = getattr(msg, "full_content", None) or msg.content
                         message_language = getattr(msg, "language", None) or infer_display_language(display_text)
@@ -2523,14 +2529,14 @@ def callbacks(app):
         if lang == "Traditional Chinese" or (not lang and re.search(r"[\u4e00-\u9fff]", original_q)):
             if original_q:
                 prompt = (
-                    f"請根據目前畫面上策展好的子網路（所有可見節點、方向性路徑、橋接路徑與對應文獻），"
+                    f"請根據目前畫面上精選的子網路（所有可見節點、方向性路徑、橋接路徑與對應文獻），"
                     f"以不重複的精簡報告結構直接回答我的研究問題：「{original_q}」。"
                     "請先給出 2–3 句核心結論，接著用一張證據分級表清楚區分「多篇原始研究共識／單篇實驗研究／臨床研究／綜述文獻」，"
                     "並聚焦指出最關鍵的 1–2 個調控機制與最值得驗證的實驗假說（各段落切勿重複貼上相同內容）。"
                 )
             else:
                 prompt = (
-                    "請根據目前畫面上策展好的子網路（所有可見節點、方向性路徑、橋接路徑與對應文獻），"
+                    "請根據目前畫面上精選的子網路（所有可見節點、方向性路徑、橋接路徑與對應文獻），"
                     "以不重複的精簡報告結構先給出 2–3 句核心結論，再用證據分級表區分多篇原始研究共識與單篇／綜述證據，"
                     "並聚焦提出最關鍵的 1–2 個調控機制與最值得驗證的實驗假說。"
                 )
@@ -2620,6 +2626,7 @@ def callbacks(app):
             State("relation-verifier-model", "value"),
             State("relation-verifier-custom-model", "value"),
             State("relation-verifier-base-url", "value"),
+            State("pending-view-snapshot", "data"),
         ],
         running=[
             (Output("chat-reset-scope-btn", "disabled", allow_duplicate=True), True, False),
@@ -2677,6 +2684,7 @@ def callbacks(app):
         relation_verifier_model=None,
         relation_verifier_custom_model=None,
         relation_verifier_base_url=None,
+        pending_view_snapshot=None,
     ):
         """
         Process user message and get AI response.
@@ -2805,6 +2813,18 @@ def callbacks(app):
                 no_update,
             )
 
+        from netmedex.chat import _is_view_synthesis_request
+
+        active_view_snapshot = (
+            pending_view_snapshot
+            if (
+                trigger_id == "suggested-question-store"
+                and isinstance(pending_view_snapshot, dict)
+                and _is_view_synthesis_request(user_input)
+            )
+            else None
+        )
+
         session_data = _sessions[savepath["graph"]]
         session = session_data["session"]
 
@@ -2918,6 +2938,7 @@ def callbacks(app):
                 ),
                 auditor_llm=auditor_llm_client,
                 enable_audit=enable_auditor,
+                view_snapshot=active_view_snapshot,
             )
 
             if savepath and pre_send_sig is not None:
@@ -2944,7 +2965,11 @@ def callbacks(app):
                     assistant_msg_obj = session.history[-1]
 
                 user_msg = create_message_component(
-                    "user", user_msg_obj.content, msg_id=user_msg_obj.msg_id
+                    "user",
+                    user_msg_obj.content,
+                    msg_id=user_msg_obj.msg_id,
+                    language=effective_language,
+                    view_snapshot=getattr(user_msg_obj, "view_snapshot", None) or active_view_snapshot,
                 )
                 response_content = response.get("message") or (
                     assistant_msg_obj.content if assistant_msg_obj else ""

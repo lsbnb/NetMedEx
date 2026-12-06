@@ -559,16 +559,153 @@ network_section = collapsible_section(
 )
 
 # Earlier searches of this browser (webapp/callbacks/search_history.py).
+join_history_modal = dbc.Modal(
+    [
+        dbc.ModalHeader(
+            dbc.ModalTitle(
+                [html.I(className="bi bi-union me-2"), "Join Selected Networks"],
+                className="h6 mb-0",
+            ),
+            close_button=True,
+        ),
+        dbc.ModalBody(
+            [
+                html.Div(id="join-history-preview-summary", className="join-history-preview mb-3"),
+                html.Div(
+                    [
+                        dbc.Label(
+                            "Joined Network Name / Integrated Research Question",
+                            html_for="join-history-query-input",
+                            className="small fw-semibold mb-0",
+                        ),
+                        dbc.Button(
+                            [html.I(className="bi bi-stars me-1"), "Suggest with LLM"],
+                            id="join-history-suggest-btn",
+                            size="sm",
+                            color="link",
+                            className="p-0 ms-auto text-decoration-none",
+                        ),
+                    ],
+                    className="d-flex align-items-center mb-1",
+                ),
+                dcc.Loading(
+                    dbc.Textarea(
+                        id="join-history-query-input",
+                        rows=3,
+                        placeholder="Enter a name or integrated research question for the joined network...",
+                    ),
+                    type="dot",
+                ),
+                html.Div(id="join-history-llm-note", className="small text-muted mt-1 mb-3"),
+                dbc.Label(
+                    "Merge Mode",
+                    className="small fw-semibold mb-1",
+                ),
+                dbc.RadioItems(
+                    id="join-history-mode",
+                    value="union",
+                    options=[
+                        {
+                            "label": "Full Union (all deduplicated papers & entities; shared hubs prioritized in Question Focus)",
+                            "value": "union",
+                        },
+                        {
+                            "label": "Shared Core Focus (cross-search shared entities + connecting bridges)",
+                            "value": "shared",
+                        },
+                    ],
+                    className="small",
+                ),
+                html.Div(id="join-history-status", className="mt-2"),
+            ]
+        ),
+        dbc.ModalFooter(
+            [
+                dbc.Button(
+                    "Cancel",
+                    id="join-history-cancel-btn",
+                    color="secondary",
+                    outline=True,
+                    size="sm",
+                ),
+                dcc.Loading(
+                    dbc.Button(
+                        [html.I(className="bi bi-diagram-3 me-1"), "Create Joined Network"],
+                        id="join-history-confirm-btn",
+                        color="primary",
+                        size="sm",
+                    ),
+                    type="dot",
+                ),
+            ]
+        ),
+    ],
+    id="join-history-modal",
+    is_open=False,
+    centered=True,
+    size="md",
+)
+
 history_section = collapsible_section(
     "search-section-history",
     "bi-clock-history",
     "Search History",
-    [html.Span(id="search-history-count", className="me-1"), "view, re-run or delete"],
+    [html.Span(id="search-history-count", className="me-1"), "view, join, re-run or delete"],
     [
+        html.Div(
+            [
+                dbc.Button(
+                    [html.I(className="bi bi-union me-1"), html.Span("Join Selected", id="history-join-btn-label")],
+                    id="history-open-join-modal-btn",
+                    size="sm",
+                    color="primary",
+                    className="search-history-join-btn",
+                    disabled=True,
+                ),
+                html.Div(
+                    [
+                        dbc.Button(
+                            html.I(className="bi bi-eye"),
+                            id="history-bulk-view-btn",
+                            className="search-history-btn",
+                            title="View selected network (select 1 item)",
+                            disabled=True,
+                        ),
+                        dbc.Button(
+                            html.I(className="bi bi-arrow-repeat"),
+                            id="history-bulk-rerun-btn",
+                            className="search-history-btn",
+                            title="Re-run selected search (select 1 item)",
+                            disabled=True,
+                        ),
+                        dbc.Button(
+                            html.I(className="bi bi-trash"),
+                            id="history-bulk-delete-btn",
+                            className="search-history-btn search-history-delete",
+                            title="Delete selected searches and their saved networks",
+                            disabled=True,
+                        ),
+                    ],
+                    className="search-history-actions ms-auto me-1",
+                ),
+                dbc.Button(
+                    "Clear",
+                    id="history-clear-selection-btn",
+                    size="sm",
+                    color="link",
+                    className="search-history-clear-btn",
+                ),
+            ],
+            id="search-history-join-bar",
+            className="search-history-join-bar",
+            style={"display": "none"},
+        ),
         html.Div(id="search-history-panel"),
         dcc.ConfirmDialog(id="search-history-delete-confirm"),
         dcc.Store(id="search-history-delete-pending"),
         dcc.Store(id="search-history-rerun"),
+        dcc.Store(id="search-history-selected-tokens", data=[]),
+        join_history_modal,
     ],
 )
 

@@ -428,7 +428,11 @@ class GraphRetriever:
         return text
 
     def get_subgraph_context_with_paths(
-        self, relevant_nodes: list[str], query: str | None = None, max_hops: int = 2
+        self,
+        relevant_nodes: list[str],
+        query: str | None = None,
+        max_hops: int = 2,
+        allowed_nodes: set[str] | None = None,
     ) -> tuple[str, list[dict]]:
         """
         Extract textual context AND structured path data for 2-hop Graph RAG.
@@ -450,8 +454,13 @@ class GraphRetriever:
         if not relevant_nodes:
             return "No specific entities from the graph were found in the query.", []
 
-        # Filter nodes to ensure they exist in the current graph
-        valid_nodes = [n for n in relevant_nodes if self.graph.has_node(n)]
+        # Filter nodes to ensure they exist in the current graph (and stay inside
+        # allowed_nodes when strictly reasoning over the displayed subnetwork).
+        valid_nodes = [
+            n
+            for n in relevant_nodes
+            if self.graph.has_node(n) and (allowed_nodes is None or n in allowed_nodes)
+        ]
 
         if not valid_nodes:
             return "Identified entities are not present in the current subnetwork.", []
@@ -466,6 +475,7 @@ class GraphRetriever:
             max_hops=max_hops,
             top_k=60,
             include_anchor_details=True,
+            allowed_nodes=allowed_nodes,
         )
         if not candidate_records:
             context_lines.append("[DIRECTIONAL MECHANISTIC EDGES: NO]")
@@ -1628,6 +1638,7 @@ class GraphRetriever:
         max_hops: int,
         top_k: int,
         include_anchor_details: bool = False,
+        allowed_nodes: set[str] | None = None,
     ) -> list:
         """Traverse, evidence-score, anchor-rerank, and return the top graph paths.
 
@@ -1767,6 +1778,8 @@ class GraphRetriever:
             for neighbor in sorted(self.graph.neighbors(start_node)):
                 if neighbor == start_node:
                     continue
+                if allowed_nodes is not None and neighbor not in allowed_nodes:
+                    continue
                 if not self._is_valid_node(neighbor):
                     continue
 
@@ -1796,6 +1809,8 @@ class GraphRetriever:
                     # 2-hop — sorted() ensures deterministic traversal order
                     for n2 in sorted(self.graph.neighbors(neighbor)):
                         if n2 == start_node or n2 == neighbor:
+                            continue
+                        if allowed_nodes is not None and n2 not in allowed_nodes:
                             continue
                         if not self._is_valid_node(n2):
                             continue

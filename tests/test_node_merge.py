@@ -60,3 +60,17 @@ def test_rules_for_concepts_fragments_and_gene_aliases():
     assert "il6b" not in G and "interleukin 6" in G.nodes["il6"]["aliases"]
     assert {"smad2", "smad4", "m223", "m22"} <= set(G.nodes)
     assert stats == {"name_groups": 1, "gene_alias_pairs": 1, "nodes_removed": 3}
+
+
+def test_canonical_greek_and_spelling_variants_merge():
+    G = nx.Graph()
+    G.add_node("nf1", **_node("NF-κB", "Gene", "4790"))
+    G.add_node("nf2", **_node("NF-kappab", "Gene", "4791"))
+    G.add_node("ab1", **_node("Aβ", "Gene", "351"))
+    G.add_node("ab2", **_node("amyloid-beta", "Gene", "352"))
+    G.add_edge("nf1", "ab1", relations={"1": {"activates"}})
+    G.add_edge("nf2", "ab2", relations={"2": {"promotes"}})
+    stats = merge_duplicate_nodes(G)
+    assert len(G.nodes) == 2
+    assert stats["name_groups"] == 2
+    assert stats["nodes_removed"] == 2

@@ -112,3 +112,22 @@ def test_rebuild_keeps_user_additions_and_falls_back_without_anchors(tmp_path):
     path2.write_bytes(pickle.dumps(g))
     full = graph_utils.rebuild_graph(1, [0, 20], "html", graph_path=str(path2), view="focus")
     assert full.graph.get("focus_unavailable") and full.number_of_nodes() == g.number_of_nodes()
+
+
+def test_focus_preserves_high_support_pathways_and_mechanism_hubs():
+    g = nx.Graph()
+    g.graph["query"] = "herbal compounds in alzheimer's disease"
+    g.add_node("ad", **_node("alzheimer's disease", n_articles=20, type_="Disease"))
+    # Five strong default neighbors push nrf2 and mapk outside top_k=5 unless hub/pathway fill runs
+    for i in range(5):
+        nid = f"top{i}"
+        g.add_node(nid, **_node(f"topgene{i}", n_articles=3, type_="Gene"))
+        g.add_edge("ad", nid, edge_weight=10 - i, type="node", relations={"1": {"activates"}})
+    g.add_node("nrf2", **_node("nrf2", n_articles=10, type_="Gene"))
+    g.add_edge("ad", "nrf2", edge_weight=1, type="node", relations={"1": {"associated_with"}})
+    g.add_node("mapk", **_node("mapk signaling pathway", n_articles=2, type_="Pathway"))
+    g.add_edge("ad", "mapk", edge_weight=0.5, type="node", relations={"1": {"associated_with"}})
+
+    nodes = focus_node_set(g, {"ad"}, top_k=5)
+    assert "nrf2" in nodes
+    assert "mapk" in nodes

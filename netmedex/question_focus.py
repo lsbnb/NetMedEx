@@ -27,13 +27,20 @@ import networkx as nx
 TOP_NEIGHBOURS = 5
 BRIDGES_PER_PAIR = 2
 MAX_CATEGORY_ANCHORS = 10  # a generic "microRNA" may match dozens of miRNA nodes
+MAX_FOCUS_PATHWAYS = 4
+MAX_FOCUS_MECHANISM_HUBS = 6
 MIN_NAME_LENGTH = 3
 
 
 def question_texts(graph_attrs: dict) -> list[str]:
     """Question and query texts recorded for the graph (build provenance first)."""
     prov = graph_attrs.get("build_provenance") or {}
-    texts = [prov.get("user_query"), prov.get("pubtator_query"), prov.get("inferred_query")]
+    texts = [
+        prov.get("user_query"),
+        prov.get("pubtator_query"),
+        prov.get("inferred_query"),
+        *(prov.get("source_queries") or []),
+    ]
     texts.append(graph_attrs.get("query"))
     seen, out = set(), []
     for t in texts:
@@ -146,6 +153,36 @@ def focus_node_set(graph: nx.Graph, anchors: set, top_k: int = TOP_NEIGHBOURS) -
     for a in anchor_list:
         ranked = sorted(graph[a], key=lambda m: (-_strength(graph[a][m]), str(m)))
         nodes.update(m for m in ranked[:top_k] if not _is_community(m))
+    if top_k >= 2 and anchor_list:
+        one_hop = set()
+        for a in anchor_list:
+            one_hop.update(m for m in graph[a] if m not in nodes and not _is_community(m))
+        pathway_hits = sorted(
+            (n for n in one_hop if graph.nodes[n].get("type") == "Pathway"),
+            key=lambda n: (
+                -int(bool(graph.nodes[n].get("is_shared_core"))),
+                -_article_count(graph.nodes[n]),
+                -graph.degree(n),
+                str(n),
+            ),
+        )
+        nodes.update(pathway_hits[:MAX_FOCUS_PATHWAYS])
+        one_hop -= set(pathway_hits[:MAX_FOCUS_PATHWAYS])
+        hub_hits = sorted(
+            (
+                n
+                for n in one_hop
+                if graph.nodes[n].get("type") in {"Gene", "Chemical"}
+                and _article_count(graph.nodes[n]) >= 2
+            ),
+            key=lambda n: (
+                -int(bool(graph.nodes[n].get("is_shared_core"))),
+                -_article_count(graph.nodes[n]),
+                -graph.degree(n),
+                str(n),
+            ),
+        )
+        nodes.update(hub_hits[:MAX_FOCUS_MECHANISM_HUBS])
     return nodes
 
 

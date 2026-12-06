@@ -56,6 +56,21 @@ _SYNONYMS = {
     "肝細胞癌": "hepatocellular carcinoma", "肝癌": "hepatocellular carcinoma",
     "神經退化性疾病": "neurodegenerative diseases", "神経変性疾患": "neurodegenerative diseases",
     "發炎": "inflammation", "炎症": "inflammation",
+    "神經退化": "neurodegeneration", "神經退行性病變": "neurodegeneration",
+    "神經退化病變": "neurodegeneration",
+    "失智症": "dementia", "失智": "dementia", "癡呆": "dementia",
+    "認知衰退": "cognitive decline", "自噬作用": "autophagy",
+    "粒線體": "mitochondria", "粒線體功能障礙": "mitochondrial dysfunction",
+    "溶酶體": "lysosome", "溶小體": "lysosome",
+    "薑黃素": "curcumin", "姜黄素": "curcumin",
+    "人參皂苷": "ginsenosides", "人参皂苷": "ginsenosides",
+    "石杉鹼甲": "huperzine a",
+    "類澱粉蛋白": "amyloid", "类淀粉蛋白": "amyloid", "澱粉樣蛋白": "amyloid",
+    "nf-kb": "nf-kappab", "nfkb": "nf-kappab", "nf-kappa b": "nf-kappab",
+    "abeta": "amyloid-beta", "amyloid-beta": "abeta",
+    "gsk-3b": "gsk-3beta", "gsk3beta": "gsk-3beta",
+    "ho-1": "hmox1", "hmox1": "ho-1",
+    "nrf2": "nfe2l2", "nfe2l2": "nrf2",
 }
 # Longest first, so "阿茲海默症" wins over "阿茲海默" inside "阿茲海默症病理".
 _SYNONYM_KEYS = sorted(_SYNONYMS, key=len, reverse=True)
@@ -72,8 +87,8 @@ def _candidates(name: str) -> list[str]:
     m = re.match(r"^(.*?)\s*[(（]([^()（）]+)[)）]\s*$", base)  # "Sirtuin-1 (SIRT1)", "Resveratrol (白藜蘆醇)"
     if m:
         out += [m.group(1).strip(), m.group(2).strip()]
+    out += [c.replace("κ", "kappa").replace("β", "beta").replace("α", "alpha").replace("γ", "gamma").replace("δ", "delta") for c in list(out)]
     out += [_SYNONYMS[c] for c in list(out) if c in _SYNONYMS]
-    out += [c.replace("κ", "kappa").replace("β", "beta").replace("α", "alpha") for c in list(out)]
     out += [_singular(c) for c in list(out)]
     out += [c.replace("-", " ") for c in list(out)] + [c.replace(" ", "-") for c in list(out)]
     seen, result = set(), []
@@ -231,6 +246,7 @@ def link_steps(G, steps: list[list]) -> list[list]:
     steps = [s for s in steps if s]
     if len(steps) == 1:
         return [[n] for n in steps[0]]
+    step_nodes = {n for st in steps for n in st}
     chains = []
     for prev, nxt in zip(steps, steps[1:], strict=False):
         direct = [[a, b] for a in prev for b in nxt if a != b and G.has_edge(a, b)]
@@ -244,7 +260,12 @@ def link_steps(G, steps: list[list]) -> list[list]:
         bridged = None
         for a in prev:
             for b in nxt:
-                bridged = bridged or (_bridge(G, a, b) if a != b else None)
+                cand = _bridge(G, a, b) if a != b else None
+                if cand and not any(mid in step_nodes for mid in cand[1:-1]):
+                    bridged = cand
+                    break
+            if bridged:
+                break
         chains.append(bridged or [*prev[:1], *nxt[:1]])
         for b in nxt[1:]:
             chains.append([b])
@@ -409,6 +430,77 @@ def build_path_elements(G, new_nodes, shown_ids: dict, positions: dict, path_pai
     return elements
 
 
+def build_snapshot_elements(G, state: dict) -> tuple[list[dict], dict]:
+    """Reconstruct Cytoscape elements from a captured view snapshot state."""
+    from netmedex.question_focus import find_question_anchors, radial_layout
+
+    if not isinstance(state, dict):
+        return [], {}
+    raw_ids = state.get("visible_raw_ids") or []
+    by_str = {str(n): n for n in G.nodes}
+    target_nodes: list = []
+    seen = set()
+    for r in raw_ids:
+        n = r if r in G else by_str.get(str(r))
+        if n is not None and n not in seen:
+            seen.add(n)
+            target_nodes.append(n)
+    if not target_nodes:
+        return [], {}
+
+    H = G.subgraph(target_nodes).copy()
+    anchors = find_question_anchors(G)
+    saved_pos = state.get("positions") if isinstance(state.get("positions"), dict) else {}
+    fallback_pos = radial_layout(H, anchors & set(H.nodes)) if anchors & set(H.nodes) else {}
+
+    id_map: dict = {}
+    elements: list[dict] = []
+    for idx, n in enumerate(target_nodes):
+        data = H.nodes[n]
+        stable_id = generate_stable_id(f"node_{n}")
+        data["_id"] = stable_id
+        id_map[n] = stable_id
+        if isinstance(data.get("name"), str):
+            data["name"] = data["name"].lower()
+        data["is_anchor"] = n in anchors
+        data["focus_core"] = True
+
+        pos = saved_pos.get(str(n))
+        if isinstance(pos, dict) and "x" in pos and "y" in pos:
+            data["pos"] = (float(pos["x"]), float(pos["y"]))
+        elif n in fallback_pos:
+            data["pos"] = fallback_pos[n]
+        else:
+            angle = 2 * math.pi * idx / max(len(target_nodes), 1)
+            data["pos"] = (220.0 * math.cos(angle), 220.0 * math.sin(angle))
+
+        elements.append(create_cytoscape_node((n, data), size=30, degree=G.degree(n)))
+
+    raw_pairs = state.get("visible_edge_pairs")
+    allowed_pairs = None
+    if isinstance(raw_pairs, list) and raw_pairs:
+        allowed_pairs = {
+            frozenset((str(pair[0]), str(pair[1])))
+            for pair in raw_pairs
+            if isinstance(pair, list | tuple) and len(pair) == 2
+        }
+
+    for u, v, edata in H.edges(data=True):
+        if allowed_pairs is not None and frozenset((str(u), str(v))) not in allowed_pairs:
+            continue
+        ecopy = dict(edata)
+        ecopy.setdefault(
+            "type",
+            "semantic" if ecopy.get("edge_type") == "semantic" else "co-occurrence",
+        )
+        ecopy.setdefault("relations", {})
+        ecopy.setdefault("edge_width", ecopy.get("weight") or 1)
+        ecopy["_id"] = generate_stable_id(f"edge_{u}_{v}")
+        elements.append(create_cytoscape_edge((u, v, ecopy), H, with_id=True))
+
+    return elements, id_map
+
+
 def callbacks(app):
     app.clientside_callback(
         ClientsideFunction(namespace="chat_path", function_name="on_result"),
@@ -419,9 +511,74 @@ def callbacks(app):
 
     @app.callback(
         Output("cy", "elements", allow_duplicate=True),
+        Output("cy", "layout", allow_duplicate=True),
+        Output("twohop-highlight-paths", "data", allow_duplicate=True),
+        Output("graph-node-search", "value", allow_duplicate=True),
+        Output("chat-path-result", "data", allow_duplicate=True),
+        Input("restore-view-snapshot-request", "data"),
+        State("current-session-path", "data"),
+        prevent_initial_call=True,
+    )
+    def restore_view_snapshot(request, session_data):
+        if not isinstance(request, dict) or not isinstance(request.get("state"), dict):
+            return no_update, no_update, no_update, no_update, no_update
+        nonce = request.get("nonce")
+        state = request["state"]
+        try:
+            G = load_graph_cached(resolve_session_savepath(session_data)["graph"])
+        except (SessionPathError, OSError):
+            return (
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                {"nonce": nonce, "ok": False, "message": "Graph unavailable."},
+            )
+
+        elements, id_map = build_snapshot_elements(G, state)
+        if not elements:
+            return (
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                {
+                    "nonce": nonce,
+                    "ok": False,
+                    "message": "No snapshot nodes matched the current session graph.",
+                },
+            )
+
+        from webapp.callbacks.graph_update import run_layout
+
+        zoom = state.get("zoom")
+        pan = state.get("pan")
+        has_camera = (
+            isinstance(zoom, int | float)
+            and isinstance(pan, dict)
+            and isinstance(pan.get("x"), int | float)
+            and isinstance(pan.get("y"), int | float)
+        )
+        layout_cfg = run_layout(
+            {"name": "preset", "fit": not has_camera, "padding": 60, "animate": False}
+        )
+        highlights = state.get("highlights") if isinstance(state.get("highlights"), list) else []
+        n_nodes = sum(1 for el in elements if "source" not in (el.get("data") or {}))
+        n_edges = len(elements) - n_nodes
+        result = {
+            "nonce": nonce,
+            "ok": True,
+            "ids": list(id_map.values()),
+            "message": f"Restored curated view ({n_nodes} nodes, {n_edges} edges)",
+            "restore_camera": {"zoom": zoom, "pan": pan} if has_camera else None,
+        }
+        return elements, layout_cfg, highlights, "", result
+
+    @app.callback(
+        Output("cy", "elements", allow_duplicate=True),
         Output("twohop-highlight-paths", "data", allow_duplicate=True),
         Output("expand-node-history", "data", allow_duplicate=True),
-        Output("chat-path-result", "data"),
+        Output("chat-path-result", "data", allow_duplicate=True),
         Input("chat-path-request", "data"),
         State("cy", "elements"),
         State("current-session-path", "data"),
@@ -512,10 +669,9 @@ def callbacks(app):
                 id_of[d["raw_node_id"]] = d["id"]
         path = [id_of.get(n) for n in nodes if id_of.get(n)]
         name = lambda n: G.nodes[n].get("name", str(n))  # noqa: E731
-        # Additive merge whenever a pathway network is already active on screen
-        # (Find Bridges OR Chat path click): adds the new nodes/edges into the
-        # existing network in violet without wiping the user's current view.
-        merge_mode = bool(request.get("merge")) or len(existing) > 0
+        # Additive merge only when explicitly requested (Find Bridges / "+ Entity" sync);
+        # clicking a Chat path line cleanly spotlights that path like clicking a single node.
+        merge_mode = bool(request.get("merge"))
         if merge_mode and existing:
             keep_context = all(
                 isinstance(p, dict) and p.get("keep_context") for p in existing

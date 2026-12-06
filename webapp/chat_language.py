@@ -20,7 +20,7 @@ _LABELS = {
         'focus': 'Focus Network Path', 'copy': 'Copy Response',
         'network': 'Network Context', 'evidence': 'Citation Evidence',
         'query': 'Query Context',
-        'semantic': '此網絡尚無具方向性的連線，機制推論僅能以關聯為依據。若要檢視具方向性的證據，請使用語意分析重新建立網絡。',
+        'semantic': '此網路尚無具方向性的連線，機制推論僅能以關聯為依據。若要檢視具方向性的證據，請使用語意分析重新建立網路。',
         'translation': '問題翻譯服務暫時無法使用，已以原始提問檢索，結果可能較不完整。',
         'questions': ['哪些證據最能支持目前的核心結論', '哪些 PMID 提供直接機制證據', '下一步最值得驗證的研究假說是什麼'],
     },
@@ -61,7 +61,7 @@ _LABELS = {
 
 for _locale, _texts in {
     'English': ('Unable to complete this answer. Please retry.', 'The chat context could not be restored. Check the model settings or rebuild the network.', 'The scope is ready, but an initial summary could not be generated. You can still ask a question.'),
-    'Traditional Chinese': ('這次回答未能完成，請重試。', '無法恢復問答背景，請檢查模型設定或重新建立網絡。', '問答範圍已準備就緒，但初始摘要未能產生。你仍可直接提問。'),
+    'Traditional Chinese': ('這次回答未能完成，請重試。', '無法恢復問答背景，請檢查模型設定或重新建立網路。', '問答範圍已準備就緒，但初始摘要未能產生。你仍可直接提問。'),
     'Japanese': ('回答を完了できませんでした。もう一度お試しください。', '対話の背景を復元できませんでした。モデルの設定を確認するか、ネットワークを再構築してください。', '対話の範囲は準備できましたが、最初の要約を生成できませんでした。直接質問できます。'),
     'Korean': ('답변을 완료하지 못했습니다. 다시 시도해 주세요.', '대화 배경을 복원하지 못했습니다. 모델 설정을 확인하거나 네트워크를 다시 구축해 주세요.', '대화 범위는 준비되었지만 초기 요약을 생성하지 못했습니다. 직접 질문할 수 있습니다.'),
     'Spanish': ('No se pudo completar la respuesta. Inténtelo de nuevo.', 'No se pudo restaurar el contexto. Revise la configuración del modelo o reconstruya la red.', 'El contexto está preparado, pero no se pudo generar el resumen inicial. Puede formular una pregunta.'),

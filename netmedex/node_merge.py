@@ -42,8 +42,57 @@ _PER_PMID_FIELDS = ("relations", "confidences", "evidences", "mechanism_events")
 _MIRNA_NUMBER = re.compile(r"(?:mir|microrna|mirna)[-\s]?(\d+[a-z]?)")
 
 
+_CANONICAL_SPELLING_MAP = {
+    "nf-kb": "nf-kappab",
+    "nfkb": "nf-kappab",
+    "nf-kappa b": "nf-kappab",
+    "nf-kappab": "nf-kappab",
+    "abeta": "amyloid-beta",
+    "a-beta": "amyloid-beta",
+    "amyloid beta": "amyloid-beta",
+    "amyloid-beta": "amyloid-beta",
+    "gsk-3b": "gsk-3beta",
+    "gsk3b": "gsk-3beta",
+    "gsk3beta": "gsk-3beta",
+    "gsk-3beta": "gsk-3beta",
+    "il-1b": "il-1beta",
+    "il1b": "il-1beta",
+    "il1beta": "il-1beta",
+    "il-1beta": "il-1beta",
+    "tnf-a": "tnf-alpha",
+    "tnfa": "tnf-alpha",
+    "tnfalpha": "tnf-alpha",
+    "tnf-alpha": "tnf-alpha",
+    "tgf-b": "tgf-beta",
+    "tgfb": "tgf-beta",
+    "tgfbeta": "tgf-beta",
+    "tgf-beta": "tgf-beta",
+    "ho1": "ho-1",
+    "ho-1": "ho-1",
+    "hmox1": "ho-1",
+}
+
+
 def _name(G, n) -> str:
     return str(G.nodes[n].get("name", "")).strip().lower()
+
+
+def _canonical_key(raw: str) -> str:
+    s = (
+        str(raw or "")
+        .strip()
+        .lower()
+        .replace("‐", "-")
+        .replace("–", "-")
+        .replace("—", "-")
+        .replace("α", "alpha")
+        .replace("β", "beta")
+        .replace("γ", "gamma")
+        .replace("δ", "delta")
+        .replace("κ", "kappa")
+    )
+    s = re.sub(r"\s+", " ", s)
+    return _CANONICAL_SPELLING_MAP.get(s, s)
 
 
 def _is_adhoc(G, n) -> bool:
@@ -72,6 +121,12 @@ def merge_into(G: nx.Graph, keep: str, drop: str) -> None:
     kd["study_species_by_pmid"] = species
     kd["merged_ids"] = sorted(set(kd.get("merged_ids") or ()) | {drop}
                               | set(dd.get("merged_ids") or ()))
+    if kd.get("source_sessions") or dd.get("source_sessions"):
+        merged_sources = list(
+            dict.fromkeys(list(kd.get("source_sessions") or ()) + list(dd.get("source_sessions") or ()))
+        )
+        kd["source_sessions"] = merged_sources
+        kd["is_shared_core"] = len(merged_sources) >= 2
     for _, nb, ed in list(G.edges(drop, data=True)):
         if nb == keep:
             continue
@@ -82,6 +137,14 @@ def merge_into(G: nx.Graph, keep: str, drop: str) -> None:
             G.add_edge(keep, nb, **ed)
             continue
         target = G.edges[keep, nb]
+        if target.get("source_sessions") or ed.get("source_sessions"):
+            merged_edge_sources = list(
+                dict.fromkeys(
+                    list(target.get("source_sessions") or ()) + list(ed.get("source_sessions") or ())
+                )
+            )
+            target["source_sessions"] = merged_edge_sources
+            target["is_shared_core"] = len(merged_edge_sources) >= 2
         for field in _PER_PMID_FIELDS:
             incoming = ed.get(field) or {}
             if not incoming:
@@ -102,8 +165,9 @@ def _name_groups(G, protected, concepts_only: bool = False) -> list[list[str]]:
     rank = _keep_rank(G, protected)
     by_name = defaultdict(list)
     for n in G.nodes:
-        if _name(G, n):
-            by_name[_name(G, n)].append(n)
+        key = _canonical_key(_name(G, n))
+        if key:
+            by_name[key].append(n)
     groups = []
     for nodes in by_name.values():
         if len(nodes) < 2:

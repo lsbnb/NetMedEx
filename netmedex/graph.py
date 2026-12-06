@@ -36,6 +36,7 @@ from netmedex.layout import (
     positions_from_reference,
 )
 from netmedex.gene_ner import canonical_gene_symbol_for_entrez, find_gene_annotations
+from netmedex.herbal_ner import find_herbal_formula_annotations
 from netmedex.mechanism_event import build_mechanism_event
 from netmedex.mirna_ner import find_mirna_annotations
 from netmedex.npmi import normalized_pointwise_mutual_information
@@ -435,6 +436,19 @@ class PubTatorGraphBuilder:
         ):
             node_collection.add_node(annotation)
             article.annotations.append(annotation)
+
+        # Kampo & TCM herbal formulas missed by PubTator3 Chemical NER (e.g. Ninjin-yoei-to (NYT))
+        # -- see netmedex/herbal_ner.py.
+        herbal_anns, herbal_aliases = find_herbal_formula_annotations(
+            article.pmid, article.title, article.abstract, article.annotations
+        )
+        for annotation in herbal_anns:
+            node_collection.add_node(annotation)
+            article.annotations.append(annotation)
+        if herbal_aliases:
+            for pnode in node_collection.nodes.values():
+                if pnode.mesh in herbal_aliases:
+                    pnode.aliases.update(herbal_aliases[pnode.mesh])
 
         edges = []
 
