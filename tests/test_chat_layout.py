@@ -201,3 +201,93 @@ def test_circrna_seven_digit_id_not_converted_to_pmid():
     dumped = _dump(create_message_component("assistant", text, language="Traditional Chinese", suggestions=["q"]))
     assert "circ_0001944" in dumped
     assert "0001944" not in L.cited_pmids(text)
+
+
+def test_tc_sentence_splitting_and_char_cap():
+    long_tc = (
+        "## 直接文獻證據\n\n內容。\n\n"
+        "## 整合摘要\n\n"
+        "第一句總結研究結果。第二句補充機制證據。第三句指出動物模型限制。第四句不應出現。"
+    )
+    _, secs = L.split_layers(long_tc)
+    summary = L.summary_from_layers(secs)
+    assert "第一句總結研究結果。" in summary
+    assert "第三句指出動物模型限制。" in summary
+    assert "第四句不應出現。" not in summary
+
+    single_long = [{"layer": 4, "title": "整合摘要", "body": "甲" * 900}]
+    clipped = L.summary_from_layers(single_long, max_chars=200)
+    assert len(clipped) <= 200 and clipped.endswith("…")
+
+
+def test_bare_parenthesized_numbers_not_parsed_as_pmid():
+    text = "Study cohort from (20230512) and (1000000) vs (PMID:12345678) and [37248288]."
+    assert L.cited_pmids(text) == ["12345678", "37248288"]
+    out = L.number_citations(text, ["12345678", "37248288"])
+    assert "(20230512)" in out
+    assert "(1000000)" in out
+    assert "PMID:20230512" not in out
+    assert "[PMID:12345678]" in out
+    assert "[PMID:37248288]" in out
+
+
+def test_unlayered_trailing_bold_preserved_and_user_pmid_title():
+    comp = create_message_component(
+        "assistant", "[Direct Answer] Result is **statistically significant**",
+        language="English", suggestions=[],
+    )
+    dumped = _dump(comp)
+    assert "**statistically significant**" in dumped
+
+    user_comp = create_message_component("user", "Check [PMID:37779209] please", language="English")
+    user_dumped = _dump(user_comp)
+    assert r'\"PMID 37779209\"' in user_dumped
+
+
+def test_in_vitro_and_clinical_badges_and_tc_empty_layers():
+    text = (
+        "## 直接文獻證據\n\n"
+        "• **Resveratrol** —[inhibits]→ **IL-1β**\n"
+        "  - **文獻來源**：[PMID:12345678] **[In vitro]** and **[Clinical]**\n\n"
+        "## 關聯推論 / 推測假說\n\n"
+        "無相關關聯推論路徑。\n\n"
+        "## 因果生物機制假說\n\n"
+        "證據不足以形成因果機制假說。\n\n"
+        "## 整合摘要\n\n摘要一。摘要二。"
+    )
+    dumped = _dump(create_message_component("assistant", text, language="Traditional Chinese", suggestions=[]))
+    assert "#study-nonhuman" in dumped
+    assert "#study-human" in dumped
+    assert "answer-layer-2" not in dumped
+    assert "answer-layer-3" not in dumped
+
+
+def test_pull_quotes_ignores_unindented_evidence_and_finding_labels():
+    body = (
+        "• **SIRT1** —[activates]→ **PGC-1alpha**\n"
+        "- **Evidence Source**: [PMID:11111111] **[Animal/In vitro]**\n"
+        "- **Key Finding**: SIRT1 activates PGC-1alpha.\n"
+        "- **Direct Quote**: *\"SIRT1 increased PGC-1alpha activity.\"*"
+    )
+    kept, quotes = L.pull_quotes(body)
+    assert "Direct Quote" not in kept
+    assert quotes == [{
+        "finding": "SIRT1 —[activates]→ PGC-1alpha",
+        "quote": '*"SIRT1 increased PGC-1alpha activity."*',
+        "cites": "[PMID:11111111]",
+    }]
+
+
+def test_language_detection_cjk_threshold_and_biomed_fastpath():
+    from unittest.mock import Mock
+    from types import SimpleNamespace
+    from webapp.chat_language import infer_display_language, resolve_reply_language
+
+    assert infer_display_language("What does 「氣」 mean in this long English biomedical abstract summary?") == "English"
+    assert infer_display_language("請解釋 EGFR 的作用機制。") == "Traditional Chinese"
+
+    client = SimpleNamespace(chat_completion_text=Mock(return_value="English"))
+    assert resolve_reply_language("miR-134", "Traditional Chinese", client) == "Traditional Chinese"
+    assert resolve_reply_language("IL-1β", "Traditional Chinese", client) == "Traditional Chinese"
+    assert resolve_reply_language("resveratrol", "Japanese", client) == "Japanese"
+    assert client.chat_completion_text.call_count == 0

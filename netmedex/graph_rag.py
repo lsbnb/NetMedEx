@@ -542,13 +542,14 @@ class GraphRetriever:
             if not any(path["retrieval_safe"] for path in structured_paths):
                 context_lines.append("No query-aligned graph paths passed the retrieval gate.")
 
-        # Inject Macro-Level Functional Communities
-        macro_community_context = self.get_macro_community_context(
-            query=query, relevant_nodes=valid_nodes, top_k=2
-        )
-        if macro_community_context:
-            context_lines.append("")
-            context_lines.append(macro_community_context)
+        # Inject Macro-Level Functional Communities only when not strictly scoped to visible nodes
+        if allowed_nodes is None:
+            macro_community_context = self.get_macro_community_context(
+                query=query, relevant_nodes=valid_nodes, top_k=2
+            )
+            if macro_community_context:
+                context_lines.append("")
+                context_lines.append(macro_community_context)
 
         return "\n".join(context_lines), (structured_paths if candidate_records else [])
 
@@ -1863,7 +1864,11 @@ class GraphRetriever:
                         for path in islice(candidates, 5000):
                             if len(path) <= 3 or tuple(path) in visited_paths:
                                 continue
-                            if any(not self._is_valid_node(node_id) for node_id in path[1:-1]):
+                            if any(
+                                (allowed_nodes is not None and node_id not in allowed_nodes)
+                                or not self._is_valid_node(node_id)
+                                for node_id in path[1:-1]
+                            ):
                                 continue
                             edge_scores = [
                                 calculate_score(path[i], path[i + 1], self.graph[path[i]][path[i + 1]])
@@ -1998,7 +2003,11 @@ class GraphRetriever:
             )
             relations = f"{support['selected_relation']} {directionality}{pmid}"
             description = f"{u_name} --[{relations}]--> {v_name}"
-            evidence = self._format_edge_evidence(edge_data)
+            evidence = self._format_edge_evidence(
+                edge_data,
+                support=support,
+                claim_confidence_threshold=self.claim_confidence_threshold,
+            )
             if evidence:
                 description += f' {{EVIDENCE: "{evidence}"}}'
             if self._specificity_enabled():
@@ -2210,9 +2219,16 @@ class GraphRetriever:
         return selected
 
     @classmethod
-    def _format_edge_evidence(cls, edge_data: dict, max_chars: int = 320) -> str:
+    def _format_edge_evidence(
+        cls,
+        edge_data: dict,
+        max_chars: int = 320,
+        support: dict | None = None,
+        claim_confidence_threshold: float = DEFAULT_CLAIM_CONFIDENCE_THRESHOLD,
+    ) -> str:
         """Return the canonical PMID-linked quote for an edge prompt payload."""
-        support = cls._select_edge_support(edge_data)
+        if support is None:
+            support = cls._select_edge_support(edge_data, claim_confidence_threshold)
         if not support["selected_quote"]:
             return ""
         confidence = support["selected_confidence"]

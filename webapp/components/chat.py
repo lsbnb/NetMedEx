@@ -41,9 +41,10 @@ _WEAKEST_LINK_LINE_RE = re.compile(
 )
 _BIOMED_ENTITY_RE = re.compile(
     r"\b(?:hsa-|mmu-|rno-)?(?:microRNA|miRNA|miR|lncRNA)[-\s]?\d+[a-z]?(?:-[35]p)?\b"
-    r"|\b[A-Z][A-Za-z0-9]{1,}(?:[-][A-Za-z0-9]+)+\b"
-    r"|\b[A-Z][A-Z0-9]{2,}\b",
+    r"|\b(?:[A-Z0-9]+[A-Za-z\u0370-\u03ff]|[A-Z])[A-Za-z0-9\u0370-\u03ff]*(?:[-][A-Za-z0-9\u0370-\u03ff]+)+\b"
+    r"|\b[A-Z][A-Z0-9\u0370-\u03ff]{1,}\b",
 )
+_QUOTED_SPAN_RE = re.compile(r"\*\*([^*]{2,40})\*\*|`([^`]{2,40})`")
 _WEAKEST_STOP = {"PMID", "DNA", "RNA", "PCR", "ELISA", "CRISPR", "WHO", "FDA", "NIH", "USA", "AND", "NOT"}
 
 
@@ -51,24 +52,34 @@ def extract_weakest_link_query(text: str) -> str | None:
     """Extract a targeted PubTator3 follow-up query from Layer 3's Weakest Link."""
     if not text:
         return None
-    m = _WEAKEST_LINK_LINE_RE.search(text)
-    if not m:
-        return None
-    line = re.sub(r"\[?PMID[:\s]*\d+\]?", " ", m.group(1), flags=re.IGNORECASE)
-    entities: list[str] = []
-    seen: set[str] = set()
-    for match in _BIOMED_ENTITY_RE.finditer(line):
-        tok = match.group(0).strip(" .,:;()[]*")
-        low = tok.lower()
-        if len(tok) < 3 or tok.upper() in _WEAKEST_STOP or low in seen:
-            continue
-        seen.add(low)
-        entities.append(tok)
-        if len(entities) >= 3:
-            break
-    if len(entities) < 2:
-        return None
-    return " AND ".join(entities)
+    for m in _WEAKEST_LINK_LINE_RE.finditer(text):
+        line = re.sub(r"\[?PMID[:\s]*\d+\]?", " ", m.group(1), flags=re.IGNORECASE)
+        entities: list[str] = []
+        seen: set[str] = set()
+        for match in _BIOMED_ENTITY_RE.finditer(line):
+            tok = match.group(0).strip(" .,:;()[]*")
+            low = tok.lower()
+            has_num_or_greek = bool(re.search(r"[\d\u0370-\u03ff]", tok))
+            min_len = 2 if has_num_or_greek else 3
+            if len(tok) < min_len or tok.upper() in _WEAKEST_STOP or low in seen:
+                continue
+            seen.add(low)
+            entities.append(tok)
+            if len(entities) >= 3:
+                break
+        if len(entities) < 2:
+            for qm in _QUOTED_SPAN_RE.finditer(line):
+                cand = (qm.group(1) or qm.group(2) or "").strip(" .,:;()[]*：")
+                low = cand.lower()
+                if not cand or low in seen or cand.upper() in _WEAKEST_STOP or not layout.is_entity_label(cand):
+                    continue
+                seen.add(low)
+                entities.append(cand)
+                if len(entities) >= 3:
+                    break
+        if len(entities) >= 2:
+            return " AND ".join(entities)
+    return None
 
 
 def _count_label(text: str, n: int, language: str | None) -> str:
@@ -163,12 +174,13 @@ def create_message_component(
     """
     Create a chat message component.
 
-    Assistant replies: PMID citations are numbered [1], [2] ... (hover shows the title from
-    `pmid_titles`), a layered (Full mode) reply gets a summary card on top with Layer 1 open and
-    the other layers collapsed, and the references are listed in citation order. Only the
-    display changes; the copy button keeps the reply text as written.
+    Assistant replies: PMID citations render as direct clickable `[PMID:xxxxxxxx]` pills with
+    titles on hover from `pmid_titles`; a layered (Full mode) reply gets a summary card on top
+    with Layer 1 open and the other layers collapsed, and references are listed in citation order.
+    Only the display changes; the copy button keeps the reply text as written.
     """
-    language = language or infer_display_language(content)
+    raw_content = content or ""
+    language = language or infer_display_language(raw_content)
     is_user = role == "user"
     base_message_class = "chat-message-user" if is_user else "chat-message-assistant"
     wrapper_class = (
@@ -177,16 +189,12 @@ def create_message_component(
         else f"{base_message_class} mb-3"
     )
 
-    # Regex for PMID link conversion: matches PMID:12345678, [PMID:12345678], [12345678], (12345678)
-    # without mangling identifiers like circ_0001944 or GSE1234567.
-    pmid_pattern = r"(?i)(?<![A-Za-z0-9_])(?:\[?\(?(pmid[:\s]?\s*)|[\[(])([1-9]\d{6,9})\)?\]?(?:\s*\((https?://\S+)\))?"
-
     def replace_pmid(match):
         pmid = match.group(2)
         url = f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
         # Use native Markdown link syntax — raw HTML <a> tags are stripped by react-markdown's sanitizer.
         # Escaped brackets \[ \] in Markdown link text render as literal [ ] characters.
-        return f" [\\[{pmid}\\]]({url}) "
+        return f' [\\[{pmid}\\]]({url} "PMID {pmid}") '
 
     def normalize_mermaid_blocks(text: str) -> str:
         """Wrap plain Mermaid graph syntax into fenced ```mermaid blocks."""
@@ -205,40 +213,40 @@ def create_message_component(
 
         return re.sub(pattern, _wrap, text, count=1)
 
-    content = normalize_mermaid_blocks(content)
+    def pad_markdown_tables(text: str) -> str:
+        """Ensure markdown tables have a blank line before and after them so they parse correctly."""
+        lines = text.split("\n")
+        new_lines = []
+        for idx, line in enumerate(lines):
+            if line.strip().startswith("|"):
+                if idx > 0 and new_lines[-1].strip() and not new_lines[-1].strip().startswith("|"):
+                    new_lines.append("")
+            elif idx > 0 and new_lines[-1].strip().startswith("|") and line.strip():
+                new_lines.append("")
+            new_lines.append(line)
+        return "\n".join(new_lines)
 
     # Convert study-type labels in brackets to bold plain text so Markdown
-    # doesn't treat them as reference links.  Match any [Human...] or [Animal...]
-    # variant (including "unspecified", "In vitro", etc.) and CJK equivalents.
+    # doesn't treat them as reference links.  Match any [Human...], [Animal...],
+    # [In vitro...], [In vivo...], [Clinical...] variant and CJK equivalents.
     _STUDY_TYPE_LABELS = re.compile(
-        r"(?:\*\*)?\[((?:Human|Animal|人類|動物|ヒト|인간|동물)[^\]]{0,60})\](?:\*\*)?",
+        r"(?:\*\*)?\[((?:Human|Animal|In\s+vitro|In\s+vivo|Clinical|人類|動物|細胞|臨床|ヒト|인간|동물)[^\]]{0,60})\](?:\*\*)?",
         re.IGNORECASE,
-    )
-    content = _STUDY_TYPE_LABELS.sub(lambda m: f"**({m.group(1)})**", content)
-
-    # Ensure markdown tables have a blank line before and after them so they parse correctly
-    lines = content.split("\n")
-    new_lines = []
-    for idx, line in enumerate(lines):
-        if line.strip().startswith("|"):
-            if idx > 0 and new_lines[-1].strip() and not new_lines[-1].strip().startswith("|"):
-                new_lines.append("")
-        elif idx > 0 and new_lines[-1].strip().startswith("|") and line.strip():
-            new_lines.append("")
-        new_lines.append(line)
-    content = "\n".join(new_lines)
-
-    linked_content = re.sub(pmid_pattern, replace_pmid, content)
-    linked_content = escape_bare_brackets(linked_content)
-
-    markdown_component = dcc.Markdown(
-        linked_content,
-        className="message-text m-0",
-        dangerously_allow_html=False,
-        link_target="_blank",
     )
 
     if is_user:
+        user_display = pad_markdown_tables(
+            _STUDY_TYPE_LABELS.sub(lambda m: f"**({m.group(1)})**", normalize_mermaid_blocks(raw_content))
+        )
+        linked_content = layout.PMID_RE.sub(replace_pmid, user_display)
+        linked_content = escape_bare_brackets(linked_content)
+
+        markdown_component = dcc.Markdown(
+            linked_content,
+            className="message-text m-0",
+            dangerously_allow_html=False,
+            link_target="_blank",
+        )
         # User Layout: right-aligned bubble with avatar (plus optional graph snapshot card on the left)
         avatar = html.Div(
             html.I(className="bi bi-person-fill"), className="chat-avatar user-avatar"
@@ -255,16 +263,18 @@ def create_message_component(
             if language == "Traditional Chinese":
                 cap_text = f"{n_nodes} 節點 · {n_edges} 邊 · ↺ 還原"
                 tip_text = "點擊讓 Graph 回到當時精選的子網路狀態"
+                alt_text = "擷取的圖譜檢視"
             else:
                 cap_text = f"{n_nodes} nodes · {n_edges} edges · ↺ Restore"
                 tip_text = "Click to restore the Graph to this curated view state"
+                alt_text = "Captured graph view"
             card_children = []
             if isinstance(thumb, str) and thumb.startswith("data:image/"):
                 card_children.append(
                     html.Img(
                         src=thumb,
                         className="chat-view-snapshot-img",
-                        alt="Captured graph view",
+                        alt=alt_text,
                     )
                 )
             card_children.append(
@@ -297,24 +307,28 @@ def create_message_component(
             className="chat-avatar assistant-avatar",
         )
 
-        main_content = content
+        # Keep copy text free of plain_wording / study_badges / table / mermaid display mutations.
+        copy_content = _STUDY_TYPE_LABELS.sub(lambda m: f"**({m.group(1)})**", raw_content)
+
+        main_content = raw_content
         if suggestions is None:
             try:
                 from webapp.callbacks.chat_callbacks import parse_suggestions
-                suggestions, parsed_main = parse_suggestions(content, language=language)
+                suggestions, parsed_main = parse_suggestions(raw_content, language=language)
                 if parsed_main:
                     main_content = parsed_main
             except Exception:
                 suggestions = []
 
+        main_content = _STUDY_TYPE_LABELS.sub(lambda m: f"**({m.group(1)})**", main_content)
+        main_content = pad_markdown_tables(main_content)
         # Strip mermaid code blocks — we replace them with structured path cards
         main_content = re.sub(r"```mermaid[\s\S]*?```", "", main_content, flags=re.IGNORECASE)
-        main_content = normalize_mermaid_blocks(main_content)
-        main_content = re.sub(r"[\s\*_#\-]+$", "", main_content).strip()
+        main_content = re.sub(r"(?:\n\s*(?:-{3,}|#{1,6})\s*)+$", "", main_content).strip()
 
         # Plain wording for display (internal terms, confidence levels); copy text stays as written.
         main_content = layout.study_badges(layout.plain_wording(main_content, language), language)
-        # Numbered citations in order of first appearance; the reference list uses the same order.
+        # Citation order in order of first appearance; the reference list uses the same order.
         cite_order = layout.cited_pmids(main_content)
 
         def _md(text: str) -> dcc.Markdown:
@@ -334,9 +348,9 @@ def create_message_component(
             content_children = [_md(layout.strip_mode_tag(main_content))]
 
         copy_id_index = msg_id if msg_id else f"copy-{uuid.uuid4().hex[:8]}"
-        weakest_q = extract_weakest_link_query(main_content or content)
+        weakest_q = extract_weakest_link_query(main_content or raw_content)
         footer_items = [
-            html.Pre(content, id=f"copy-text-{copy_id_index}", style={"display": "none"}),
+            html.Pre(copy_content, id=f"copy-text-{copy_id_index}", style={"display": "none"}),
         ]
         if weakest_q:
             wl_label = (
@@ -344,12 +358,17 @@ def create_message_component(
                 if language == "Traditional Chinese"
                 else f"Supplement Weakest Link: {weakest_q}"
             )
+            wl_title = (
+                "將此最弱環節實體配對預填至搜尋面板，以補充檢索 PubTator3 文獻證據"
+                if language == "Traditional Chinese"
+                else "Pre-fill this weakest-link entity pair in the Search panel to fetch supplementary PubTator3 evidence"
+            )
             footer_items.append(
                 html.Button(
                     [html.I(className="bi bi-search me-1"), wl_label],
                     className="btn btn-outline-primary btn-sm rounded-pill py-0 px-2 me-auto js-weakest-link-btn",
                     style={"fontSize": "0.75rem"},
-                    title="Pre-fill this weakest-link entity pair in the Search panel to fetch supplementary PubTator3 evidence",
+                    title=wl_title,
                     **{"data-followup-query": weakest_q},
                 )
             )
@@ -461,7 +480,7 @@ def create_message_component(
                     seen_entities.add(name_clean.lower())
                     entity_names.append(name_clean)
 
-        for m in re.finditer(r"\*\*([A-Za-z0-9_\-/\s]{2,25})\*\*", main_content):
+        for m in re.finditer(r"\*\*([A-Za-z0-9_\-/\s\u0370-\u03ff\u4e00-\u9fff]{2,25})\*\*", main_content):
             cand = m.group(1).strip()
             if cand.lower() not in seen_entities and layout.is_entity_label(cand):
                 seen_entities.add(cand.lower())
@@ -474,6 +493,11 @@ def create_message_component(
                 "type": "entity-focus-btn",
                 "index": f"ent__{msg_tag}__{ent}",
             }
+            ent_title = (
+                f"在網路中定位並聚焦「{ent}」"
+                if language == "Traditional Chinese"
+                else f"Locate and focus on '{ent}' in the network view"
+            )
             entity_btns.append(
                 html.Button(
                     [
@@ -482,7 +506,7 @@ def create_message_component(
                     ],
                     id=btn_id,
                     className="btn btn-outline-secondary btn-sm me-1 mb-1 px-2 py-0 entity-focus-btn rounded-pill",
-                    title=f"Locate and focus on '{ent}' in the network view",
+                    title=ent_title,
                     **{"data-entity": ent},
                     style={"fontSize": "0.78rem"},
                 )
@@ -503,11 +527,12 @@ def create_message_component(
                     )
                 )
             if entity_btns:
+                highlight_label = chat_label("highlight_entity", language) or "Highlight Entity in Network:"
                 path_sections.append(
                     html.Div(
                         [
                             html.Small(
-                                [html.I(className="bi bi-search me-1 text-secondary"), "Highlight Entity in Network:"],
+                                [html.I(className="bi bi-search me-1 text-secondary"), highlight_label],
                                 className="text-muted fw-bold d-block mt-2",
                             ),
                             html.Div(entity_btns, className="d-flex flex-wrap gap-1 mt-1 align-items-center"),

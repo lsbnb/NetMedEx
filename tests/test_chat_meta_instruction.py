@@ -71,3 +71,9 @@ def test_send_message_never_skips_retrieval_without_prior_assistant_history():
     result = session.send_message("請把上面的回答翻譯成英文", session_language="Traditional Chinese")
     assert result["success"] is True
     assert session.rag.get_context.called is True
+
+
+def test_biomedical_question_with_it_in_is_not_meta():
+    session = _make_session()
+    assert session._is_meta_instruction("Show why metformin inhibits it in cells") is False
+    assert session._is_meta_instruction("Display how drug A regulates it in mice") is False

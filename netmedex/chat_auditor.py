@@ -116,9 +116,17 @@ class ScientificReportAuditor:
             f"- PMID:{p} ({study_map.get(str(p), 'Unspecified')})"
             for p in dict.fromkeys(str(x) for x in allowed_pmids)
         ]
-        # Include up to 18,000 chars so all ~11 abstracts (Top-8 + 3 graph supplements)
-        # remain visible to the auditor without false-positive truncation blind spots.
-        ctx_excerpt = (text_context or "")[:18000]
+        # Include up to 28,000 chars so all ~11 abstracts (Top-8 + 3 graph supplements)
+        # remain visible to the auditor without false-positive truncation blind spots;
+        # strip dense extracted-edge lists first if over budget.
+        raw_ctx = text_context or ""
+        if len(raw_ctx) > 28000:
+            raw_ctx = re.sub(
+                r"Structural Relationships \(Extracted\):(?:\n- [^\n]+)*",
+                "",
+                raw_ctx,
+            )
+        ctx_excerpt = raw_ctx[:28000]
         user_payload = (
             f"USER QUESTION:\n{user_question}\n\n"
             f"ALLOWED_PMIDS & PMID_STUDY_TYPES:\n" + ("\n".join(pmid_lines) or "(none)") + "\n\n"
@@ -131,11 +139,32 @@ class ScientificReportAuditor:
             {"role": "user", "content": user_payload},
         ]
 
-        model_name_low = str(getattr(self.llm, "model", "") or "").lower()
-        is_reasoning = bool(
-            re.match(r"(?:gpt-[5-9]|o[134](?:\b|-))", model_name_low)
-            or any(tok in model_name_low for tok in ("reason", "deepseek-r1", "gemini-2.5-pro"))
-        )
+        model_name_raw = str(getattr(self.llm, "model", "") or "")
+        model_name_low = model_name_raw.lower()
+        try:
+            from webapp.llm import is_reasoning_model_name
+
+            is_reasoning = is_reasoning_model_name(model_name_raw) or (
+                "gemini-2.5-pro" in model_name_low
+            )
+        except ImportError:
+            is_reasoning = bool(
+                re.match(r"(?:gpt-[5-9]|o[134](?:\b|-))", model_name_low)
+                or any(
+                    tok in model_name_low
+                    for tok in (
+                        "gpt-oss",
+                        "reason",
+                        "deepseek-r1",
+                        "-r1",
+                        "qwq",
+                        "qwen3",
+                        "thinking",
+                        "magistral",
+                        "gemini-2.5-pro",
+                    )
+                )
+            )
         audit_max_tokens = 12000 if is_reasoning else 5500
 
         raw = None
@@ -164,8 +193,35 @@ class ScientificReportAuditor:
         issues = [str(x).strip() for x in (parsed.get("issues") or []) if str(x).strip()]
         revised_text = str(parsed.get("revised_report") or "").strip()
 
-        # Guard against empty or truncated rewrites
-        if status == "REVISED" and revised_text and len(revised_text) >= 0.4 * len(draft_report):
+        # Guard against empty, truncated, or ungrounded-PMID rewrites
+        if status == "REVISED":
+            if not revised_text or len(revised_text) < 0.4 * len(draft_report):
+                logger.warning("ScientificReportAuditor REVISED output empty/truncated (fail-open without pass badge)")
+                return AuditResult(
+                    report=draft_report,
+                    passed=False,
+                    revised=False,
+                    issues=[],
+                    auditor_model=model_label,
+                )
+            if allowed_pmids:
+                allowed_set = {str(p) for p in allowed_pmids}
+                revised_pmids = set(
+                    re.findall(r"(?i)PMID[:\s]\s*(\d{7,10})", revised_text)
+                ) | set(re.findall(r"\[(\d{7,10})\]", revised_text))
+                ungrounded = sorted(revised_pmids - allowed_set)
+                if ungrounded:
+                    logger.warning(
+                        "ScientificReportAuditor REVISED output introduced ungrounded PMIDs %s (fail-open without pass badge)",
+                        ungrounded,
+                    )
+                    return AuditResult(
+                        report=draft_report,
+                        passed=False,
+                        revised=False,
+                        issues=[],
+                        auditor_model=model_label,
+                    )
             res = AuditResult(
                 report=revised_text,
                 passed=False,

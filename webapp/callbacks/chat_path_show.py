@@ -18,6 +18,7 @@ from dash import ClientsideFunction, Input, Output, State, no_update
 from netmedex.cytoscape_js import create_cytoscape_edge, create_cytoscape_node
 from netmedex.utils import generate_stable_id
 from webapp.callbacks.graph_utils import load_graph_cached
+from webapp.callbacks.node_connect import _snapshot_cy_positions
 from webapp.callbacks.node_expand import MAX_EXPAND_HISTORY
 from webapp.utils import SessionPathError, resolve_session_savepath
 
@@ -728,7 +729,14 @@ def callbacks(app):
             return no_update, highlight, no_update, result
         added_nodes = [el["data"]["id"] for el in new_elements if "source" not in el["data"]]
         added_edges = [el["data"]["id"] for el in new_elements if "source" in el["data"]]
+        hist_label = (
+            "bridge" if (merge_mode and request.get("raw_paths"))
+            else ("entity sync" if request.get("entity_sync") else "chat path")
+        )
         history = ((history or []) + [{
-            "label": "chat path", "nodes": added_nodes, "edges": added_edges,
+            "label": hist_label,
+            "nodes": added_nodes,
+            "edges": added_edges,
+            "pre_positions": _snapshot_cy_positions(elements),
         }])[-MAX_EXPAND_HISTORY:]
         return elements + new_elements, highlight, history, result

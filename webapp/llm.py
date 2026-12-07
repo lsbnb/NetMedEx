@@ -436,6 +436,7 @@ class LLMClient:
         self.anthropic_client = None
         self.last_completion_usage: dict[str, int] = {}
         self.last_completion_finish_reason = ""
+        self._last_length_retried = False
         self.completion_usage_totals: dict[str, int] = {}
         # Set by translate_to_english(): "ok" (LLM call completed, whether or not
         # it changed the text), "unavailable" (no client configured), or "error"
@@ -652,6 +653,10 @@ class LLMClient:
             logger.error(f"Connection test failed: {sanitize_error_message(str(e))}")
             return False, str(e)
 
+    def is_available(self) -> bool:
+        """Return True when an underlying OpenAI-compatible or Anthropic client is ready."""
+        return bool(self.client or self.anthropic_client)
+
     def update_api_key(self, api_key):
         self.initialize_client(api_key=api_key)
 
@@ -660,6 +665,7 @@ class LLMClient:
         messages: list[dict[str, str]],
         temperature: float,
         max_tokens: int,
+        timeout: float = 180.0,
     ) -> str:
         """Route a completion request to the Anthropic messages API."""
         system_parts = []
@@ -677,6 +683,7 @@ class LLMClient:
             "max_tokens": max_tokens,
             "messages": anthropic_messages,
             "temperature": min(max(float(temperature), 0.0), 1.0),
+            "timeout": timeout,
         }
         if system_parts:
             kwargs["system"] = "\n\n".join(system_parts)
@@ -741,7 +748,9 @@ class LLMClient:
         if self.provider == "anthropic":
             if not self.anthropic_client:
                 raise ValueError("Anthropic client not initialized")
-            return self._anthropic_chat_completion(messages, temperature, max_tokens)
+            return self._anthropic_chat_completion(
+                messages, temperature, max_tokens, timeout=timeout
+            )
 
         if not self.client:
             raise ValueError("LLM client not initialized")
@@ -754,16 +763,17 @@ class LLMClient:
         # Reasoning and GPT-5+ family models use max_completion_tokens and may
         # restrict sampling parameters to their defaults.
         # gpt-4o, gpt-4o-mini, and most others support standard temperature (0-2).
-        is_reasoning_model = bool(re.match(r"o[134](?:\b|-)", model_lower)) or any(
+        is_reasoning_model = is_reasoning_model_name(self.model)
+        is_o_series = bool(re.match(r"o[134](?:\b|-)", model_lower)) or any(
             m in model_lower for m in ["o1", "o3", "o4"]
         )
         is_gpt5_model = bool(re.match(r"gpt-[5-9]", model_lower))
         is_mini_nano = any(m in model_lower for m in ["nano", "mini"])
 
-        if is_reasoning_model or is_gpt5_model:
+        if (is_o_series or is_gpt5_model) and self.provider not in ["openrouter", "local"]:
             limit_param = "max_completion_tokens"
             actual_temp = 1.0
-        elif is_mini_nano or "gpt-4o" in model_lower:
+        elif is_mini_nano or "gpt-4o" in model_lower or (is_reasoning_model and self.provider == "openai"):
             # Note: Some OpenRouter/Local providers might not support max_completion_tokens
             # We prefer max_tokens for OpenRouter/Local for better compatibility.
             if self.provider in ["openrouter", "local"]:
@@ -792,6 +802,7 @@ class LLMClient:
         if reasoning_effort and is_gpt5_model and self.provider == "openai":
             kwargs["reasoning_effort"] = reasoning_effort
 
+        self._last_length_retried = False
         response = self.client.chat.completions.create(**kwargs)
         usage = getattr(response, "usage", None)
         self._record_completion_usage({
@@ -804,14 +815,13 @@ class LLMClient:
             getattr(choice, "finish_reason", "") or ""
         )
         content = choice.message.content
-        # Any model (incl. local gpt-oss / R1-style reasoners that are not detected
-        # above) that hits the limit before emitting visible text gets one retry
-        # with a larger budget instead of silently returning "".
+        # Any model (incl. local gpt-oss / R1-style reasoners) that hits the limit
+        # before emitting visible text gets one bounded retry instead of returning "".
         if (
             not str(content or "").strip()
             and self.last_completion_finish_reason == "length"
         ):
-            retry_tokens = max(max_tokens * 4, 2048)
+            retry_tokens = min(max(max_tokens * 2, 4096), 16384)
             logger.warning(
                 "Reasoning model %s exhausted %s=%d on reasoning tokens; retrying with %d",
                 self.model,
@@ -819,6 +829,7 @@ class LLMClient:
                 max_tokens,
                 retry_tokens,
             )
+            self._last_length_retried = True
             kwargs[limit_param] = retry_tokens
             response = self.client.chat.completions.create(**kwargs)
             usage = getattr(response, "usage", None)
@@ -1340,7 +1351,7 @@ class LLMClient:
         """
         Summarizes a list of abstracts based on a prompt.
         """
-        if not self.client:
+        if not self.is_available():
             return "Error: LLM Client is not configured. Please set your API Key in the settings."
 
         if not abstracts:

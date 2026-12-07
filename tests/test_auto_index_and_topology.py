@@ -89,7 +89,7 @@ def test_create_message_component_renders_path_focus_btn():
     comp = create_message_component("assistant", content, msg_id="test_msg_1")
     comp_str = str(comp)
     assert "path-focus-btn" in comp_str
-    assert "Focus Network Path" in comp_str or "聚焦網絡路徑" in comp_str
+    assert "Focus Network Path" in comp_str or "聚焦網絡路徑" in comp_str or "聚焦網路路徑" in comp_str
 
     # 2. Explicit paths provided
     explicit_paths = [

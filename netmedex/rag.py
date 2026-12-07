@@ -119,11 +119,15 @@ _MIRNA_SURFACE_RE = re.compile(
 
 
 def _tokenize_biomedical(text: str) -> list[str]:
-    """Lowercase word tokens, plus a canonical token per miRNA surface form."""
+    """Lowercase word tokens, plus canonical tokens per miRNA surface form."""
     lowered = (text or "").lower()
     tokens = _WORD_RE.findall(lowered)
     for match in _MIRNA_SURFACE_RE.finditer(lowered):
-        tokens.append("mir" + match.group(1).replace("-", ""))
+        raw = match.group(1)
+        tokens.append("mir" + raw.replace("-", ""))
+        base = re.sub(r"-[35]p$", "", raw)
+        if base != raw:
+            tokens.append("mir" + base.replace("-", ""))
     return tokens
 
 

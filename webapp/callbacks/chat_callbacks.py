@@ -603,6 +603,19 @@ def _mark_session_scope(graph_path: str, built_scope: str | None = None) -> None
     cached["scope_signature"] = scope_signature(scope)
 
 
+def _grounded_cited_pmids(text: str, sources=None, pmids_used=None) -> list[str]:
+    """Return PMIDs cited in `text`, filtered to retrieved/verified PMIDs when available."""
+    extracted = set(re.findall(r"(?i)PMID[:\s]\s*(\d{7,10})", text or "")) | set(
+        re.findall(r"\[(\d{7,10})\]", text or "")
+    )
+    src_set = {str(p) for p in (sources or []) if p}
+    used_set = {str(p) for p in (pmids_used or []) if p}
+    allowed = used_set | src_set
+    if allowed:
+        return sorted((extracted & allowed) | src_set)
+    return sorted(extracted)
+
+
 def _pmid_titles(session) -> dict[str, str]:
     """PMID -> "Title (year)" from the session's indexed abstracts, for citation hover text."""
     docs = getattr(getattr(session, "rag", None), "documents", None) or {}
@@ -785,7 +798,7 @@ def parse_suggestions(content, language=None):
 
     if not q1_match:
         # Check if there is an explicit list under a suggested-question header
-        header_pattern = r"(?:\n|^)[^\S\r\n]*(?:#+\s*)?(?:Layer\s*5|建議(?:的)?(?:後續)?問題|推薦問題|建议(?:的)?(?:后续)?问题|推荐问题|Suggested(?:\s+Follow-up)?\s+Questions?)[^\n]*\n"
+        header_pattern = r"(?:\n|^)[^\S\r\n]*(?:#+\s*)?(?:Layer\s*5|建議(?:的)?(?:後續)?問題|推薦問題|建议(?:的)?(?:后续)?问题|推荐问题|提案された質問|推奨フォローアップ質問|권장\s*후속\s*질문|Suggested(?:\s+Follow-up)?\s+Questions?)[^\n]*\n"
         h_match = re.search(header_pattern, normalized, re.IGNORECASE)
         if h_match:
             tail = normalized[h_match.end():]
@@ -1309,10 +1322,11 @@ def callbacks(app):
                         message_language = getattr(msg, "language", None) or infer_display_language(display_text)
                         suggestions, clean_content = parse_suggestions(display_text, language=message_language)
 
-                        cited_in_msg = sorted(
-                            set(re.findall(r"(?i)PMID[:\s]\s*(\d{7,10})", display_text))
-                            | set(re.findall(r"\[(\d{7,10})\]", display_text))
-                            | set(msg.sources or [])
+                        rag_docs = getattr(getattr(session, "rag", None), "documents", None) or {}
+                        cited_in_msg = _grounded_cited_pmids(
+                            display_text,
+                            sources=msg.sources,
+                            pmids_used=list(rag_docs.keys()) if rag_docs else None,
                         )
 
                         comp = create_message_component(
@@ -2369,9 +2383,10 @@ def callbacks(app):
                     summary_msg.content if summary_msg else ""
                 )
                 suggestions, clean_content = parse_suggestions(summary_content, language=effective_language)
-                cited_in_summary = sorted(
-                    set(re.findall(r"(?i)PMID[:\s]\s*(\d{7,10})", summary_content))
-                    | set(re.findall(r"\[(\d{7,10})\]", summary_content))
+                cited_in_summary = _grounded_cited_pmids(
+                    summary_content,
+                    sources=summary_result.get("sources") or (summary_msg.sources if summary_msg else None),
+                    pmids_used=summary_result.get("pmids_used"),
                 )
                 summary_component = create_message_component(
                     "assistant",
@@ -2516,7 +2531,12 @@ def callbacks(app):
             savepath = resolve_session_savepath(session_data)
             if savepath and os.path.exists(savepath.get("graph", "")):
                 G = load_graph_cached(savepath["graph"])
-                graph_q = str(G.graph.get("question") or "").strip()
+                graph_q = str(
+                    G.graph.get("query")
+                    or (G.graph.get("build_provenance") or {}).get("user_query")
+                    or G.graph.get("question")
+                    or ""
+                ).strip()
                 if graph_q:
                     original_q = graph_q
         except Exception:
@@ -2976,11 +2996,11 @@ def callbacks(app):
                 )
                 suggestions, clean_content = parse_suggestions(response_content, language=effective_language)
 
-                # Sources = only show PMIDs actually cited/mentioned in the text
-                cited_in_response = sorted(
-                    set(re.findall(r"(?i)PMID[:\s]\s*(\d{7,10})", response_content))
-                    | set(re.findall(r"\[(\d{7,10})\]", response_content))
-                    | set(response.get("sources") or [])
+                # Sources = only show retrieved/verified PMIDs cited/mentioned in the text
+                cited_in_response = _grounded_cited_pmids(
+                    response_content,
+                    sources=response.get("sources"),
+                    pmids_used=response.get("pmids_used"),
                 )
 
                 # Update 2-hop / topology paths from the latest response
@@ -3048,7 +3068,7 @@ def callbacks(app):
                 )
             else:
                 # Handle error case
-                assistant_msg_obj = session.history[-1]
+                assistant_msg_obj = session.history[-1] if session.history else None
                 user_msg = create_message_component("user", user_input)
                 ai_msg = create_message_component(
                     "assistant",

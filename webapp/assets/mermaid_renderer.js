@@ -7,7 +7,7 @@
       if (!initialized) {
         window.mermaid.initialize({
           startOnLoad: false,
-          securityLevel: "loose",
+          securityLevel: "strict",
           theme: "default",
         });
         initialized = true;
@@ -64,26 +64,47 @@
     if (!changed) return;
 
     ensureMermaidReady(() => {
-      if (window.mermaid && typeof window.mermaid.run === "function") {
-        window.mermaid.run({ querySelector: ".mermaid" });
-      } else if (window.mermaid && typeof window.mermaid.init === "function") {
-        window.mermaid.init(undefined, document.querySelectorAll(".mermaid"));
+      const unprocessed = Array.from(
+        root.querySelectorAll('.mermaid:not([data-processed="true"])')
+      );
+      if (!unprocessed.length || !window.mermaid) return;
+      try {
+        if (typeof window.mermaid.run === "function") {
+          const res = window.mermaid.run({ nodes: unprocessed });
+          if (res && typeof res.catch === "function") {
+            res.catch((err) => {
+              // eslint-disable-next-line no-console
+              console.warn("Mermaid render failed:", err);
+            });
+          }
+        } else if (typeof window.mermaid.init === "function") {
+          window.mermaid.init(undefined, unprocessed);
+        }
+      } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn("Mermaid render failed:", err);
       }
     });
   }
 
   document.addEventListener("DOMContentLoaded", function () {
-    const target = document.getElementById("chat-messages") || document.body;
-    renderMermaidIn(document);
+    const containers = [
+      document.getElementById("chat-messages"),
+      document.getElementById("modal-chat-content"),
+    ].filter(Boolean);
+    const targets = containers.length ? containers : [document.body];
 
-    const observer = new MutationObserver((mutations) => {
-      for (const m of mutations) {
-        if (m.addedNodes && m.addedNodes.length > 0) {
-          renderMermaidIn(document);
-          break;
+    targets.forEach((target) => {
+      renderMermaidIn(target);
+      const observer = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+          if (m.addedNodes && m.addedNodes.length > 0) {
+            renderMermaidIn(target);
+            break;
+          }
         }
-      }
+      });
+      observer.observe(target, { childList: true, subtree: true });
     });
-    observer.observe(target, { childList: true, subtree: true });
   });
 })();

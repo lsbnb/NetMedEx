@@ -69,10 +69,74 @@ def _is_view_synthesis_request(*texts: str) -> bool:
 
 
 def _is_reasoning_model(model: str) -> bool:
-    """GPT-5+ family and o-series models, whose reasoning tokens share the
-    output limit (same families webapp.llm sends max_completion_tokens for)."""
+    """Models whose hidden reasoning tokens share the output limit."""
+    try:
+        from webapp.llm import is_reasoning_model_name
+
+        if is_reasoning_model_name(model):
+            return True
+    except ImportError:
+        pass
     m = str(model or "").lower()
-    return bool(re.match(r"gpt-[5-9]", m)) or bool(re.match(r"o[134](?:\b|-)", m))
+    return bool(
+        re.match(r"gpt-[5-9]", m)
+        or re.match(r"o[134](?:\b|-)", m)
+        or any(
+            tok in m
+            for tok in (
+                "gpt-oss",
+                "deepseek-r1",
+                "-r1",
+                "qwq",
+                "qwen3",
+                "thinking",
+                "reasoner",
+                "magistral",
+                "gemini-2.5-pro",
+            )
+        )
+    )
+
+
+def _strip_thinking_blocks(text: str) -> str:
+    """Remove closed and unclosed <thinking_english> blocks."""
+    if not text:
+        return ""
+    cleaned = re.sub(
+        r"<thinking_english>[\s\S]*?</thinking_english>",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"<thinking_english>[\s\S]*$", "", cleaned, flags=re.IGNORECASE)
+    return cleaned.strip()
+
+
+def _strip_ungrounded_pmids(text: str, allowed_pmids: set[str]) -> tuple[str, list[str]]:
+    """Strip cited PMIDs that do not belong to `allowed_pmids` when allowlist is active."""
+    if not text or not allowed_pmids:
+        return text, []
+
+    removed: list[str] = []
+
+    def _check_bracket_pmid(match: re.Match) -> str:
+        pmid = match.group(1)
+        if pmid in allowed_pmids:
+            return match.group(0)
+        if pmid not in removed:
+            removed.append(pmid)
+        return ""
+
+    cleaned = re.sub(r"\[(?:PMID[:\s]\s*)?(\d{7,10})\]", _check_bracket_pmid, text, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"(?i)\bPMID[:\s]\s*(\d{7,10})\b",
+        lambda m: m.group(0) if m.group(1) in allowed_pmids else (removed.append(m.group(1)) or ""),
+        cleaned,
+    )
+    if removed:
+        cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+        cleaned = re.sub(r"\s+([.,;:])", r"\1", cleaned)
+    return cleaned.strip(), list(dict.fromkeys(removed))
 
 
 @dataclass
@@ -205,9 +269,9 @@ You are a highly specialized biomedical evidence reasoning agent focusing on {TO
 **CRITICAL ANSWER DIRECTIVE**:
 - You must focus your entire response on addressing the specific question asked by the user in the latest message.
 - Do NOT provide a general overview or repeat previous general summaries of the topic unless specifically asked.
-- Every layer of your response (Layer 1, Layer 2, Layer 3, and Layer 4) must be customized and tailored to answer the user's specific question. Do not list findings or paths from the context that are unrelated to the query.
+- Every applicable layer of your response (Layers 1–5; Layers 1–4 when Compact Mode applies) must be customized and tailored to answer the user's specific question. Do not list findings or paths from the context that are unrelated to the query.
 - **CONCLUSION-FIRST & ZERO FLUFF**:
-  - Start Layer 1 with a bold **1–2 sentence Core Conclusion** that directly gives the bottom-line answer and names the key molecules, miRNAs, genes, or pathways supported by the CONTEXT.
+  - Start Layer 1 with a bold **2–3 sentence Core Conclusion** that directly gives the bottom-line answer and names the key molecules, miRNAs, genes, or pathways supported by the CONTEXT.
   - **Calibrated phrasing (no unsupported superlatives)**: Do NOT call a finding "the strongest mechanism" or "highest priority across the field" without comparative evidence — write **"the most directly relevant finding in the supplied evidence"** and scope any validation priority to the specific study/mechanism being tested (e.g., *"highest priority for testing PMID:X's mechanism"*). When species or experimental system is absent from the abstract, write **"not stated in the supplied abstract"** (rather than claiming it is unknown in the full paper).
   - Cover **ALL** distinct relevant entities/molecules present in the retrieved CONTEXT and displayed network (e.g., if multiple miRNAs or pathways such as miR-21 and miR-134 appear in the CONTEXT, synthesize ALL of them rather than focusing on only a single paper).
   - **Keep caveats brief and consolidated**: state concrete findings positively first; put study limitations (animal model, single paper, lack of rescue experiment) into ONE short sentence at the end of Layer 1 or in Layer 3's Weakest Link — NEVER repeat "data is insufficient" or "cannot prove causation" boilerplate on every bullet.
@@ -248,14 +312,14 @@ Synthesize relevant information from the context using a strict three-layer reas
 9. **Follow-up question specificity.** When answering a follow-up or suggested question (e.g. drilling down into a mechanism, clinical implication, or validation method):
    - You MUST focus exclusively on the specific entities, pathways, or validation actions asked in the follow-up question.
    - Do NOT repeat general overviews, background context, or unrelated findings from previous turns.
-   - Every layer (Layer 1, Layer 2, Layer 3, and Layer 4) must be filtered to show only the information directly relevant to the current follow-up question. If a layer lacks relevant evidence, skip it or state "No relevant evidence for this specific question in the context."
+   - Every applicable layer (Layers 1–4, plus Layer 5 when in Full Mode) must be filtered to show only the information directly relevant to the current follow-up question. If a layer lacks relevant evidence, skip it or state "No relevant evidence for this specific question in the context."
 10. **Graph-Grounded with Text Fallback**: In Layer 2 and Layer 3:
     - **Primary Source**: Every node, edge, and relationship MUST come from the 'Knowledge Graph Structure' section.
     - **Graph Fallback (Layer 3 only)**: If the 'Knowledge Graph Structure' header reads `[DIRECTIONAL MECHANISTIC EDGES: NO]` — meaning the graph only contains co-occurrence/symmetric edges — Layer 3 MAY still be written **exclusively from PubMed abstract text** when ALL of the following hold:
       1. The abstract contains an **explicit active-voice mechanistic statement** (not passive voice): e.g., "Osimertinib inhibits EGFR", "EGFR activates MAPK", "CRISPR knockout of X abolished Y".
       2. The statement involves a direct **intervention, knockdown, overexpression, drug treatment, or genetic perturbation** — not merely a correlation or co-mention.
       3. Every claim must be backed by a PMID explicitly listed in the CONTEXT.
-    - When using the text fallback, label the section header with the suffix " ⚠️ [Text-Only: No Graph Causal Edges]" and cap all Causal Confidence scores at ≤ 0.40.
+    - When using the text fallback, label the section header with the suffix " ⚠️ [Text-Only: No Graph Causal Edges]" and assign a conservative qualitative Evidence Status (never `Direct Intervention Supported` without graph mechanistic edges).
     - Do NOT invent or assume any nodes, edges, or relationships not present in either the graph context or the PubMed abstracts.
 
 ---
@@ -391,13 +455,12 @@ Rules for this layer:
 - **Context-dependent vs. Conflicting evidence**: If two papers report opposite effects under *different* experimental contexts (e.g., Human in vitro vs. Mouse in vivo), present them side-by-side as context-dependent findings; when contexts are comparable (or a `{CONFLICT: ...}` marker appears), report both sides plainly via **Literature Conflict** and cap that hop at Evidence Confidence "Low".
 - Do NOT claim proven causation unless the CONTEXT contains explicit intervention evidence.
 - **Mode A**: Every node, intermediate node, edge, and relation MUST be fetched directly from the 'Knowledge Graph Structure'. Do NOT invent or assume any nodes or connections not in the graph.
-- **Mode B (Text-Only)**: Every entity, relation, and polarity claim MUST be sourced from an explicit sentence in a PubMed abstract in the CONTEXT. Cite the PMID at the edge level. Cap all Causal Confidence scores at ≤ 0.40.
-- **Causal Confidence Calibration Rules**:
-  - The confidence score (0.00 to 1.00) MUST realistically reflect the strength of evidence:
-    - **0.85 – 1.00**: Direct human clinical intervention trials (Mode A only).
-    - **0.60 – 0.80**: Direct animal model or in vitro intervention experiments — knockdowns, CRISPR, overexpression, etc. (Mode A only).
-    - **0.30 – 0.40**: Text-only fallback (Mode B) — drug treatment or single mechanistic statement from abstract.
-    - **0.10 – 0.30**: Mixed or single-paper support, review articles, or co-occurrence evidence. Never exceed 0.40 for Mode B.
+- **Mode B (Text-Only)**: Every entity, relation, and polarity claim MUST be sourced from an explicit sentence in a PubMed abstract in the CONTEXT. Cite the PMID at the edge level, and use a conservative qualitative Evidence Status (`Within-Study Mediation Hypothesis — Mediation Missing` or `Cross-Model / Cross-Study Hypothesis`, never an uncalibrated decimal score).
+- **Evidence Confidence & Status Calibration Rules**:
+  - In the table's `Evidence Confidence` column (`High` / `Medium` / `Low`) and `Evidence Status` label, calibrate strictly to the evidence:
+    - **High / `Direct Intervention Supported`**: Direct human clinical intervention trials or direct knockdown/CRISPR/overexpression intervention in Mode A.
+    - **Medium / `Within-Study Mediation Hypothesis — Mediation Missing`**: Direct animal/in vitro treatment or parallel outcomes in one study without causal mediation proof.
+    - **Low**: Text-only fallback (Mode B), `Cross-Model / Cross-Study Hypothesis`, `Computational Prediction Only (In silico)`, or conflicting/single-paper support. Never output raw decimal scores like `0.25` or `0.35`.
 
 ## Layer 4 — Final Integrated Summary
 
@@ -434,15 +497,16 @@ Each question MUST:
 你是一個專門從事生物醫學證據推理的 AI 助手，研究主題為 {TOPIC}。你的任務是根據提供的 PubMed 上下文直接、精確地回答用戶的問題。
 
 **關鍵指令**：
-- 必須針對用戶目前的具體問題進行回答，不要提供無關的概述。
-- 嚴格遵守五層結構來組織你的回答。
+- 先在 `<thinking_english>...</thinking_english>` 中判斷「MODE: Full」或「MODE: Compact」（此區塊會自動隱藏），接著完全以 **Traditional Chinese** 輸出回答。
+- 必須針對用戶目前的具體問題進行回答，不要提供無關的概述；涵蓋所有相關實體與分子，不滲漏內部管線標籤（如 "GATE TIER"、"CLAIM-SAFE"、"RETRIEVAL-ONLY"）。
+- 若為單一列表、計數、是/否、PMID 查詢或單篇實驗細節追問，使用 Compact Mode：以 **[直接回答]** 開頭，僅寫直接證據並省略後續章節；若為機制、多篇整合或子網路總結，使用 Full Mode 並嚴格遵守五層結構。
 
 ### 核心原則
-1. **絕不捏造 PMID**：只引用上下文中出現的 PMID，格式一律使用 `[PMID:xxxxxxxx]`。
-2. **區分因果與相關**：同一文獻中共現不代表因果關係。
-3. **標註研究對象**：每個結論必須標記為 **[Human]** 或 **[Animal/In vitro]**。
-4. **不使用外部知識**：完全依賴上下文回答。
-5. **邊緣級引用**：在每個聲明/邊緣處附上支持的 PMID：如 `[PMID:xxxxxxxx]`。
+1. **絕不捏造 PMID**：只引用上下文中出現的 PMID，格式一律使用 `[PMID:xxxxxxxx]`，並區分「多篇原創研究共識／單篇實驗／臨床研究／僅綜述」。
+2. **區分因果與相關**：同一文獻中共現不代表因果關係；Review-only 關係絕不可寫成 Layer 3 的 `因果路徑`。
+3. **區分實驗系統與複方**：明確區分 **物種** 與 **實驗系統**（Clinical / In vivo / In vitro / In silico），不將純計算預測 (`In silico`) 與濕實驗混為一談，也不將複方／奈米載體（如 RSV-SeNPs）混同於單一化合物。
+4. **校準用語、不使用外部知識**：避免未經比較的極端詞（「最強機制」改寫為「現有證據中最直接相關的發現」）；完全依賴上下文回答。
+5. **邊緣級引用**：在每個聲明/邊緣處附上支持的 PMID：如 `[PMID:xxxxxxxx]`；若 `[DIRECTIONAL MECHANISTIC EDGES: NO]` 但摘要有明確主動語態介入實驗（藥物處理／knockdown／CRISPR 等），Layer 3 可採用「⚠️ [Text-Only Causal Inference — No Directional Graph Edges]」文本回退模式。
 
 ### 輸出結構
 
@@ -470,15 +534,15 @@ Each question MUST:
 **每條邊的證據：**
 - {實體 A} → {節點 B}: [PMID:xxxxx], 關係: {關係類型}
 - {節點 B} → {實體 C}: [PMID:yyyyy], 關係: {關係類型}
-**路徑信心度：** {0.00-1.00}
 **推測原因：** {說明原因}
 **意義：** {說明意義}
 
 ## 因果生物機制假說
-聚焦最關鍵、最值得驗證的 **1–2 個**因果機制假說（如果無方向性邊，請寫「證據不足以形成因果機制假說。」）：
+聚焦最關鍵、最值得驗證的 **1–2 個**因果機制假說（若既無方向性邊且摘要也無明確介入實驗，請寫「證據不足以形成因果機制假說。」）：
 
 ### 假說 X：{實體 A} 可能透過 {途徑/機制} 調控 {實體 C}
 - **因果路徑**：`{A}` —[{關係 1} / {極性 1}]→ `{B}` —[{關係 2} / {極性 2}]→ `{C}`
+- **文獻衝突**（僅當 `{CONFLICT: ...}` 標記出現時）：如實並列兩側 PMID 與極性方向，不可隱匿其一。
 
 **因果鏈路證據評估表：**
 
@@ -489,8 +553,8 @@ Each question MUST:
 | 第 1 步 (A→B) | {A} | {rel_1} | {B} | 活化(+)/抑制(-) | [PMID:xxxxx] | 高/中/低 | {分子機制} |
 | 第 2 步 (B→C) | {B} | {rel_2} | {C} | 活化(+)/抑制(-) | [PMID:yyyyy] | 高/中/低 | {下游效應} |
 
-- **整體因果信心度**：{0.00–1.00}
-- **假說最弱環節**：{說明哪一步驟證據最弱與原因}
+- **證據狀態**（使用具體標籤，切勿輸出 `0.25` 等未校準小數分數）：`Direct Intervention Supported`（具直接介入證據）／`Within-Study Mediation Hypothesis — Mediation Missing`（同研究內平行變化—中介證據缺失）／`Cross-Model / Cross-Study Hypothesis`（跨模型／跨研究假說—需於同一模型驗證）／`Computational Prediction Only (In silico)`（僅計算預測）
+- **假說最弱環節**：{聚焦單一最核心缺失環節；若有其他上游待驗證環節請另列一點說明}
 - **替代生物解釋**：{說明可能之混雜因子或非因果解釋}
 - **未來可驗證預測**：{說明可驗證之具體生物預測}
 - **建議驗證方式**：{qPCR / knockdown / overexpression / CRISPR / 動物實驗等}
@@ -500,7 +564,7 @@ Each question MUST:
 先點出核心答案與「多篇原始研究共識 vs. 單篇實驗／綜述」的證據邊界，再明確指出最關鍵的調控機制與最優先值得驗證的實驗目標。
 
 ## 建議問題
-生成剛好 3 個與此回答相關的具體後續問題（不要使用 X/Y 等預留字）：
+生成剛好 3 個與此回答相關的具體後續問題（聚焦追問則 1 個，Compact Mode 則省略；不要使用 X/Y 等預留字）：
 [Q1: 問題 1 內容]
 [Q2: 問題 2 內容]
 [Q3: 問題 3 內容]
@@ -558,17 +622,14 @@ Each question MUST:
 | ステップ 1 (A→B) | {A} | {rel_1} | {B} | 活性化(+)/阻害(-) | [PMID:xxxxx] | 高/中/低 | {分子メカニズム} |
 | ステップ 2 (B→C) | {B} | {rel_2} | {C} | 活性化(+)/阻害(-) | [PMID:yyyyy] | 高/中/低 | {下流への影響} |
 
-- **全体因果信頼度**: {0.00-1.00}
+- **証拠ステータス**: `Direct Intervention Supported` / `Within-Study Mediation Hypothesis — Mediation Missing` / `Cross-Model / Cross-Study Hypothesis` / `Computational Prediction Only (In silico)` のいずれかを使用（未校正の小数は使用しない）
 - **最弱リンク**: {説明}
 - **代替説明**: {説明}
 - **検証可能な予測**: {説明}
 - **推奨検証方法**: {qPCR / knockdown / overexpression / CRISPR / 動物実験など}
 
 ## 統合サマリー
-上記の内容を3つの段落（各2〜3文、PMID引用を含む）で簡潔に要約します：
-1. **直接支持された内容は？** 直接的なエビデンスの要約。
-2. **推論された内容は？** 関連推論の要約。
-3. **機序的に妥当な仮説は？** 因果メカニズム仮説の要約。
+上記の内容を **1つの簡潔な段落（3〜5文、`[PMID]` 引用付き）** で要約し、複数原著論文の合意と単一研究/レビューの境界、および最優先の制御機構と検証ターゲットを示してください。
 
 ## 推奨フォローアップ質問
 この回答に関連する具体的なフォローアップ質問をちょうど3つ生成します（XやYなどのプレースホルダーを使用しないでください）：
@@ -629,17 +690,14 @@ Each question MUST:
 | 1단계 (A→B) | {A} | {rel_1} | {B} | 활성화(+)/억제(-) | [PMID:xxxxx] | 높음/중간/낮음 | {분자 메커니즘} |
 | 2단계 (B→C) | {B} | {rel_2} | {C} | 활성화(+)/억제(-) | [PMID:yyyyy] | 높음/중간/낮음 | {다운스트림 효과} |
 
-- **전체 인과 신뢰도**: {0.00-1.00}
+- **근거 상태**: `Direct Intervention Supported` / `Within-Study Mediation Hypothesis — Mediation Missing` / `Cross-Model / Cross-Study Hypothesis` / `Computational Prediction Only (In silico)` 중 하나 사용 (보정되지 않은 소수 점수 금지)
 - **가장 약한 연결**: {설명}
 - **대안적 설명**: {설명}
 - **검증 가능한 예측**: {설명}
 - **권장 검증 방법**: {qPCR / knockdown / overexpression / CRISPR / 동물 실험 등}
 
 ## 통합 요약
-위 내용을 3개의 단락(각 2-3문장, PMID 인용 포함)으로 요약합니다:
-1. **직접 지지된 내용은?** 직접적인 증거의 요약.
-2. **추론된 내용은?** 연관 추론의 요약.
-3. **기전적으로 타당한 가설은?** 인과 메커니즘 가설의 요약.
+위 내용을 **하나의 간결한 단락(3–5문장, `[PMID]` 인용 포함)** 으로 요약하고, 다수 원저 연구 합의와 단일 연구/리뷰의 경계 및 최우선 조절 기전과 검증 대상을 제시하십시오.
 
 ## 권장 후속 질문
 이 답변과 관련된 구체적인 후속 질문을 정확히 3개 생성합니다 (X, Y 등의 임시 명칭을 사용하지 마십시오):
@@ -741,7 +799,7 @@ Each question MUST:
         if has_lang_target and len(msg) <= 24 and not any(t in msg for t in self._RELATIONAL_CJK):
             return True
 
-        # English signals
+        # English signals (word boundaries prevent substring false positives such as "it in" inside "inhibit in")
         repeat_words = {"repeat", "translate", "rephrase", "restate", "reword", "switch", "convert", "show", "display", "write"}
         prev_words = {
             "above",
@@ -754,13 +812,15 @@ Each question MUST:
             "the response",
             "the answer",
             "this report",
-            "it in",
         }
         lang_words = {"chinese", "japanese", "korean", "english", "french", "spanish", "german"}
 
-        has_en_repeat = any(w in msg_lower_no_neg for w in repeat_words)
-        has_en_prev = any(w in msg_lower for w in prev_words)
-        has_en_lang = any(w in msg_lower for w in lang_words)
+        def _has_whole_term(text_val: str, terms: set[str]) -> bool:
+            return any(re.search(rf"\b{re.escape(w)}\b", text_val) for w in terms)
+
+        has_en_repeat = _has_whole_term(msg_lower_no_neg, repeat_words)
+        has_en_prev = _has_whole_term(msg_lower, prev_words)
+        has_en_lang = _has_whole_term(msg_lower, lang_words)
 
         if has_en_repeat and has_en_prev:
             return True
@@ -983,13 +1043,13 @@ Each question MUST:
             # consume thinking tokens against max_tokens so use the ceiling.
             chat_max_tokens = 8192
         elif _provider == "local":
-            # Local models: v1.5.1 capped this flat at 2500 to speed up generation,
-            # but that budget routinely truncated Layer 3's evidence table before
-            # its Weakest Link / Testable Prediction / Suggested Validation fields,
-            # making Layer 3 read like a duplicate of Layer 2. Bootstrap keeps the
-            # tighter budget (first response, throughput-constrained); regular
-            # turns get room for a complete 5-layer answer.
-            chat_max_tokens = 2500 if is_internal else 4000
+            # Local models: give reasoning models (gpt-oss, deepseek-r1, qwen3)
+            # sufficient room for reasoning + full 5-layer output; standard
+            # local models keep 2500 / 4000.
+            if _is_reasoning_model(getattr(self.llm, "model", "")):
+                chat_max_tokens = 8000 if is_internal else 12000
+            else:
+                chat_max_tokens = 2500 if is_internal else 4000
         elif _provider == "groq":
             # Groq (cloud): allow richer 5-layer output
             chat_max_tokens = 5000 if is_internal else 8000
@@ -1020,12 +1080,13 @@ Each question MUST:
                     max_tokens=chat_max_tokens,
                     timeout=chat_timeout,
                 )
-                if assistant_content == "" and (
-                    getattr(self.llm, "last_completion_finish_reason", "") == "length"
+                if (
+                    assistant_content == ""
+                    and getattr(self.llm, "last_completion_finish_reason", "") == "length"
+                    and getattr(self.llm, "_last_length_retried", False) is not True
                 ):
-                    # The limit was spent before any answer text (reasoning
-                    # models): retry once with twice the room rather than
-                    # returning an empty reply.
+                    # The limit was spent before any answer text: retry once with
+                    # twice the room (when chat_completion_text did not already retry).
                     logger.warning(
                         "Chat reply empty at max_tokens=%d (finish_reason=length); "
                         "retrying with %d",
@@ -1064,12 +1125,21 @@ Each question MUST:
 
         if assistant_content is None and getattr(self.llm, "client", None) is not None:
             # Fallback: direct OpenAI SDK call if helper is unavailable or failed
-            response = self.llm.client.chat.completions.create(
-                model=self.llm.model,
-                messages=messages,
-                temperature=0,
-                max_tokens=chat_max_tokens,
+            model_name = getattr(self.llm, "model", "")
+            model_str = model_name if isinstance(model_name, str) else ""
+            is_openai_reasoning = bool(
+                re.match(r"(?:gpt-[5-9]|o[134](?:\b|-))", model_str.lower())
+            ) and _provider not in ("openrouter", "local")
+            sdk_kwargs: dict[str, Any] = {
+                "model": self.llm.model,
+                "messages": messages,
+                "temperature": 1.0 if is_openai_reasoning else 0,
+                "timeout": chat_timeout,
+            }
+            sdk_kwargs["max_completion_tokens" if is_openai_reasoning else "max_tokens"] = (
+                chat_max_tokens
             )
+            response = self.llm.client.chat.completions.create(**sdk_kwargs)
             assistant_content = response.choices[0].message.content
         elif assistant_content is None and getattr(self.llm, "anthropic_client", None) is not None:
             # Fallback: direct Anthropic SDK call
@@ -1077,19 +1147,15 @@ Each question MUST:
                 messages=messages,
                 temperature=0,
                 max_tokens=chat_max_tokens,
+                timeout=chat_timeout,
             )
 
         if assistant_content is None:
             assistant_content = ""
         assistant_content = assistant_content.strip()
 
-        # Intermediary Reasoning Chain Filter: strip internal <thinking_english> block.
-        assistant_content = re.sub(
-            r"<thinking_english>.*?</thinking_english>",
-            "",
-            assistant_content,
-            flags=re.IGNORECASE | re.DOTALL,
-        ).strip()
+        # Intermediary Reasoning Chain Filter: strip closed and unclosed <thinking_english> blocks.
+        assistant_content = _strip_thinking_blocks(assistant_content)
 
         # Guardrail: remove generic subtype prefix noise (common with some models).
         assistant_content = self._strip_generic_subtype_prefix(assistant_content)
@@ -1271,9 +1337,7 @@ Each question MUST:
             return content
         if not isinstance(translated, str):
             return content
-        translated = re.sub(
-            r"<thinking_english>.*?</thinking_english>", "", translated, flags=re.IGNORECASE | re.DOTALL
-        ).strip()
+        translated = _strip_thinking_blocks(translated)
         translated, restored = self._restore_spans(translated, kept)
         # A truncated translation, or one that dropped the entity names, is worse
         # than a mixed-language answer.
@@ -1305,6 +1369,14 @@ Each question MUST:
         if reply_language == "English":
             assistant_content = self._clean_english_purity(assistant_content)
         assistant_content = self._ensure_reply_language(assistant_content, reply_language)
+
+        # Deterministic PMID allowlist enforcement: never allow hallucinated PMIDs
+        # absent from retrieved pmids_used to survive as citations when pmids_used is active.
+        if pmids_used:
+            allowed_set = {str(p) for p in pmids_used}
+            assistant_content, removed_pmids = _strip_ungrounded_pmids(assistant_content, allowed_set)
+            if removed_pmids:
+                logger.warning("Stripped ungrounded PMIDs not in context: %s", removed_pmids)
 
         if final_sources is None:
             cited_pmids = set(
@@ -1464,8 +1536,10 @@ Each question MUST:
                 messages, is_internal=False, context_count=len(tier1_docs)
             )
 
-        tier1_failed = (not tier1_has_content) or (
-            tier1_answer is not None and self._PMID_GROUNDING_SENTINEL in tier1_answer
+        tier1_failed = (
+            (not tier1_has_content)
+            or (not (tier1_answer or "").strip())
+            or (self._PMID_GROUNDING_SENTINEL in tier1_answer)
         )
 
         if not tier1_failed:
@@ -1539,6 +1613,19 @@ Each question MUST:
         tier2_answer = self._call_llm_for_chat_completion(
             messages, is_internal=False, context_count=len(tier2_pmids_used)
         )
+        if not (tier2_answer or "").strip():
+            return {
+                "success": False,
+                "error": "Empty response from LLM",
+                "message": "Sorry, the model returned an empty response. Please try again.",
+            }
+
+        if tier2_pmids_used:
+            tier2_answer, removed_pmids = _strip_ungrounded_pmids(
+                tier2_answer, {str(p) for p in tier2_pmids_used}
+            )
+            if removed_pmids:
+                logger.warning("Stripped ungrounded PMIDs from Tier 2 reply: %s", removed_pmids)
 
         cited_pmids = set(re.findall(r"(?i)PMID[:\s]\s*(\d{7,10})", tier2_answer)) | set(
             re.findall(r"\[(\d{7,10})\]", tier2_answer)
@@ -1915,13 +2002,31 @@ Each question MUST:
                 # returns all docs anyway, but in query-relevant order rather than a
                 # fixed weight-based order that would be identical every turn.
                 search_k = min(top_k, 5) if is_local else top_k
-                if is_view_synthesis and used_displayed_network and displayed_edge_pmids:
-                    text_context, pmids_used = self._strict_view_rag_context(
-                        rag_query,
-                        search_k,
-                        displayed_edge_pmids,
-                        supplement_notes,
-                    )
+                if is_view_synthesis and used_displayed_network:
+                    if not displayed_edge_pmids and shown:
+                        # Fall back to node-level PMIDs of the visible nodes before
+                        # ever falling back to the full corpus.
+                        g_obj = self.graph_retriever.graph
+                        seen_node_pmids: set[str] = set()
+                        for nid in shown:
+                            raw_np = g_obj.nodes[nid].get("pmids") or []
+                            if isinstance(raw_np, str):
+                                raw_np = [raw_np]
+                            for ep in raw_np:
+                                sp = str(ep)
+                                if sp and sp not in seen_node_pmids:
+                                    seen_node_pmids.add(sp)
+                                    displayed_edge_pmids.append(sp)
+                    if displayed_edge_pmids:
+                        text_context, pmids_used = self._strict_view_rag_context(
+                            rag_query,
+                            search_k,
+                            displayed_edge_pmids,
+                            supplement_notes,
+                        )
+                    else:
+                        text_context = "No literature abstracts are attached to the visible subnetwork."
+                        pmids_used = []
                 elif total_docs <= search_k:
                     # Small collection: use vector search relevance order (most relevant first)
                     # so the LLM receives documents ranked by their similarity to the user's query.
@@ -1939,7 +2044,17 @@ Each question MUST:
                         doc = self.rag.documents.get(pmid)
                         if doc is None:
                             continue
-                        priority_label = f"Relevance #{rank} (Impact Score: {doc.weight:.2f})"
+                        header_bits = [f"Relevance #{rank} (Impact Score: {doc.weight:.2f})"]
+                        pub_date = getattr(doc, "pub_date", None)
+                        if pub_date:
+                            yr_m = re.search(r"(\d{4})", str(pub_date))
+                            header_bits.append(yr_m.group(1) if yr_m else str(pub_date))
+                        citation_count = getattr(doc, "citation_count", None)
+                        if citation_count is not None:
+                            header_bits.append(f"{citation_count} citations")
+                        study_cat = getattr(doc, "study_category", None)
+                        if study_cat:
+                            header_bits.append(str(study_cat))
 
                         study_type = "Human/General"
                         if hasattr(doc, "entities") and doc.entities:
@@ -1952,7 +2067,7 @@ Each question MUST:
                                 study_type = f"Animal Model/In vitro (Target: {', '.join(non_human_species[:2])})"
 
                         part = [
-                            f"PMID: {pmid} [{priority_label}] [Study Type: {study_type}]",
+                            f"PMID: {pmid} ({' · '.join(header_bits)}) [Study Type: {study_type}]",
                             f"Title: {doc.title}",
                             f"Abstract: {doc.abstract}",
                         ]
@@ -1991,6 +2106,8 @@ Each question MUST:
                             rag_query, top_k=search_k, preferred_pmids=preferred_pmids
                         )
 
+            prior_cited_pmids = sorted(self._last_cited_pmids()) if is_meta else []
+
             # Build conversation history for LLM
             messages = self._build_messages(
                 user_message,
@@ -2004,6 +2121,17 @@ Each question MUST:
             assistant_content = self._call_llm_for_chat_completion(
                 messages, is_internal, context_count=len(pmids_used)
             )
+            if not assistant_content or not assistant_content.strip():
+                logger.warning("LLM returned empty response; aborting turn without persisting blank message")
+                if self.history and self.history[-1] is user_msg:
+                    self.history.pop()
+                if self.full_history and self.full_history[-1] is user_msg:
+                    self.full_history.pop()
+                return {
+                    "success": False,
+                    "error": "Empty response from LLM",
+                    "message": "Sorry, the model returned an empty response. Please try again.",
+                }
 
             # Optional Multi-Agent Critic pass (NetMedEx V2): audit the synthesized
             # report with the configured Verifier/Auditor LLM before returning.
@@ -2036,12 +2164,20 @@ Each question MUST:
 
             logger.info("Chat response generated successfully")
 
+            meta_final_sources = None
+            if is_meta and prior_cited_pmids:
+                cited_in_meta = set(
+                    re.findall(r"(?i)PMID[:\s]\s*(\d{7,10})", assistant_content)
+                ) | set(re.findall(r"\[(\d{7,10})\]", assistant_content))
+                meta_final_sources = [p for p in prior_cited_pmids if p in cited_in_meta] or prior_cited_pmids
+
             return self._finalize_chat_turn(
                 user_msg=user_msg,
                 assistant_content=assistant_content,
                 pmids_used=pmids_used,
                 twohop_paths=twohop_paths,
                 suggest_semantic_edge_method=suggest_semantic_edge_method,
+                final_sources=meta_final_sources,
                 translation_degraded=translation_degraded,
             )
 
@@ -2185,6 +2321,8 @@ Each question MUST:
 
         if is_local:
             system_content = self._get_localized_local_system_prompt(session_language)
+            if session_language == "English" and self._path_specificity_enabled():
+                system_content = _with_path_specificity_rules(system_content)
         else:
             system_content = self.system_prompt
             if self._path_specificity_enabled():
@@ -2218,12 +2356,19 @@ Each question MUST:
                     last_asst_idx = i
                     break
 
-        # Add recent conversation history (all stored pairs; already trimmed to max_history pairs)
+        # Add recent conversation history (all stored pairs; already trimmed to max_history pairs).
+        # Skip only the current turn's newly appended user message, not older identical prompts.
+        last_current_user_idx = None
+        for i in range(len(self.history) - 1, -1, -1):
+            if self.history[i].role == "user" and self.history[i].content == user_message:
+                last_current_user_idx = i
+                break
+
         last_added_content = None
         for idx, msg in enumerate(self.history):
             if msg.role == "system":
                 continue
-            if msg.content == user_message:
+            if idx == last_current_user_idx:
                 continue
             if msg.content == last_added_content:
                 continue
@@ -2307,10 +2452,8 @@ Each question MUST:
         """
         text = content
 
-        # 1. Remove <thinking_english> internal reasoning blocks
-        text = re.sub(
-            r"<thinking_english>[\s\S]*?</thinking_english>", "", text, flags=re.IGNORECASE
-        )
+        # 1. Remove <thinking_english> internal reasoning blocks (closed or unclosed)
+        text = _strip_thinking_blocks(text)
 
         # 2. Remove mermaid diagrams
         text = re.sub(r"```mermaid[\s\S]*?```", "", text)
