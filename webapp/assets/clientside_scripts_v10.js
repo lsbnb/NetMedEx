@@ -1600,9 +1600,10 @@ window.dash_clientside.clientside = {
           "border-width": 6,
           "border-color": "#06b6d4",
           "border-opacity": 1,
-          "overlay-color": "#06b6d4",
-          "overlay-opacity": 0.35,
-          "overlay-padding": 8,
+          "overlay-opacity": 0,
+          "underlay-color": "#06b6d4",
+          "underlay-opacity": 0.45,
+          "underlay-padding": 8,
         });
         // Intermediate bridge nodes: glowing amber border + halo so A→B→C stands out immediately
         const intermediates = Array.from(allPathNodes).filter((n) => !anchorNodeIds.has(n));
@@ -1611,9 +1612,10 @@ window.dash_clientside.clientside = {
             "border-width": 6,
             "border-color": "#f59e0b",
             "border-opacity": 1,
-            "overlay-color": "#f59e0b",
-            "overlay-opacity": 0.4,
-            "overlay-padding": 10,
+            "overlay-opacity": 0,
+            "underlay-color": "#f59e0b",
+            "underlay-opacity": 0.5,
+            "underlay-padding": 10,
           });
         }
         // Path edges: keep each edge's Relationship Type color while emphasizing with
@@ -1911,10 +1913,10 @@ window.dash_clientside.clientside = {
             "border-color": "#f59e0b",
             "border-opacity": 1,
             "background-opacity": 1,
-            "underlay-opacity": 0,
-            "overlay-color": "#f59e0b",
-            "overlay-opacity": 0.22,
-            "overlay-padding": 8,
+            "overlay-opacity": 0,
+            "underlay-color": "#f59e0b",
+            "underlay-opacity": 0.4,
+            "underlay-padding": 8,
             "z-index": 9999,
           });
         }
@@ -1931,10 +1933,10 @@ window.dash_clientside.clientside = {
             "border-color": "#06b6d4",
             "border-opacity": 1,
             "background-opacity": 1,
-            "underlay-opacity": 0,
-            "overlay-color": "#06b6d4",
-            "overlay-opacity": 0.25,
-            "overlay-padding": 8,
+            "overlay-opacity": 0,
+            "underlay-color": "#06b6d4",
+            "underlay-opacity": 0.4,
+            "underlay-padding": 8,
             "z-index": 9999,
           });
         }
@@ -1949,10 +1951,10 @@ window.dash_clientside.clientside = {
             "border-color": "#7c3aed",
             "border-opacity": 1,
             "background-opacity": 1,
-            "underlay-opacity": 0,
-            "overlay-color": "#7c3aed",
-            "overlay-opacity": 0.28,
-            "overlay-padding": 9,
+            "overlay-opacity": 0,
+            "underlay-color": "#7c3aed",
+            "underlay-opacity": 0.42,
+            "underlay-padding": 9,
             "z-index": 9999,
           });
         }
