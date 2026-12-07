@@ -1,3 +1,13 @@
+// Legend "Newly added" mark on the canvas: green dashed ring outside the node (index.css
+// .legend-new-swatch draws the same ring).
+const NETMEDEX_NEW_NODE_RING = {
+  "outline-width": 4,
+  "outline-style": "dashed",
+  "outline-color": "#059669",
+  "outline-opacity": 1,
+  "outline-offset": 11,
+};
+
 // Purge any stale sessionStorage from previous versions
 try {
   sessionStorage.removeItem("current-session-path");
@@ -1708,12 +1718,9 @@ window.dash_clientside.clientside = {
       const newNodes = last ? (last.nodes || []).filter((id) => present.has(id)) : [];
       const newEdges = last ? (last.edges || []).filter((id) => present.has(id)) : [];
       if (newNodes.length) {
-        addChunkedIdRules(newNodes, "node", {
-          "border-width": 5, "border-style": "dashed", "border-color": "#059669", "border-opacity": 1,
-          // Background glow so a fresh addition stands out on the full network.
-          "underlay-color": "#34d399", "underlay-opacity": 0.45, "underlay-padding": 10,
-          "underlay-shape": "ellipse",
-        });
+        // Same mark as the legend's "Newly added": a green dashed ring around the node
+        // (Cytoscape outline, drawn outside the border), so the node keeps its own border.
+        addChunkedIdRules(newNodes, "node", NETMEDEX_NEW_NODE_RING);
       }
       if (newEdges.length) {
         addChunkedIdRules(newEdges, "edge", {
@@ -1960,19 +1967,14 @@ window.dash_clientside.clientside = {
         }
 
         // Nodes just added by Find Paths / Find Bridges / Expand (the last history batch, pinned
-        // or not) keep the green dashed "newly added" border on the path view too; the path
-        // role still shows as the halo.
+        // or not) keep the legend's "newly added" ring on the path view too; the path role
+        // still shows as the border color and halo.
         {
           const lastBatch = Array.isArray(expandHistory) && expandHistory.length
             ? expandHistory[expandHistory.length - 1] : null;
           const newOnPath = lastBatch ? (lastBatch.nodes || []).filter((id) => pathNodeIds.has(id)) : [];
           if (newOnPath.length > 0) {
-            addChunkedIdRules(newOnPath, "node", {
-              "border-width": 5,
-              "border-style": "dashed",
-              "border-color": "#059669",
-              "border-opacity": 1,
-            });
+            addChunkedIdRules(newOnPath, "node", NETMEDEX_NEW_NODE_RING);
           }
         }
 
