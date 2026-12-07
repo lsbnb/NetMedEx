@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base { html, body { margin: 0; padding: 0; } body { overscroll-behavior: none; } main > :first-child { margin-top: 0 !important; } main > :last-child { margin-bottom: 0 !important; } } ::-webkit-scrollbar { display: none; }</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { "colors": { "primary": "#004541", "background": "#f7f9fb", "outline": "#6f7977", "surface-container-low": "#f2f4f6", "surface-tint": "#206963", "primary-fixed": "#aaefe8", "on-primary-fixed-variant": "#00504b", "on-surface-variant": "#3f4947", "on-tertiary-fixed": "#25005a", "primary-fixed-dim": "#8fd3cc", "on-secondary-fixed": "#001d31", "on-surface": "#191c1e", "tertiary-fixed": "#eaddff", "on-tertiary-fixed-variant": "#5a00c6", "on-background": "#191c1e", "tertiary-fixed-dim": "#d2bbff", "inverse-primary": "#8fd3cc", "on-primary-fixed": "#00201e", "surface-container-lowest": "#ffffff", "on-primary-container": "#90d5ce", "on-secondary-fixed-variant": "#004b73", "secondary-container": "#5bb8fe", "error-container": "#ffdad6", "surface-container-high": "#e6e8ea", "on-secondary": "#ffffff", "on-error": "#ffffff", "inverse-on-surface": "#eff1f3", "on-tertiary": "#ffffff", "secondary": "#006398", "surface-variant": "#e0e3e5", "on-secondary-container": "#00476e", "primary-container": "#0f5e59", "surface-dim": "#d8dadc", "tertiary-container": "#691cda", "outline-variant": "#bec9c7", "surface-container": "#eceef0", "secondary-fixed": "#cce5ff", "on-error-container": "#93000a", "on-tertiary-container": "#d4beff", "inverse-surface": "#2d3133", "secondary-fixed-dim": "#93ccff", "surface-container-highest": "#e0e3e5", "surface-bright": "#f7f9fb", "surface": "#f7f9fb", "error": "#ba1a1a", "tertiary": "#4e00ad", "on-primary": "#ffffff" }, "borderRadius": { "DEFAULT": "0.25rem", "lg": "0.5rem", "xl": "0.75rem", "full": "9999px" }, "spacing": {}, "fontFamily": { "headline": [ "Space Grotesk" ], "display": [ "Space Grotesk" ], "body": [ "IBM Plex Sans" ], "label": [ "IBM Plex Sans" ] }, "fontSize": {} } } }</script></head><body class="bg-surface font-body text-on-surface min-h-screen"><header class="fixed top-0 left-0 right-0 h-[52px] bg-surface-container-lowest z-50 shadow-[0_1px_8px_rgba(0,0,0,0.04)] px-4 flex items-center justify-between gap-4"><div class="flex items-center gap-3 shrink-0"><button class="w-8 h-8 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface-variant flex items-center justify-center transition-colors" title="Collapse sidebar" type="button"><span class="material-symbols-outlined text-[18px]">panel_left_close</span></button><div class="flex items-center gap-2"><div class="w-7 h-7 rounded-lg bg-primary-container text-on-primary flex items-center justify-center relative"><span class="material-symbols-outlined text-[18px]">hub</span><span class="material-symbols-outlined text-[10px] text-error absolute" style="font-variation-settings: 'FILL' 1;">favorite</span></div><span class="font-headline font-bold text-base tracking-tight text-on-surface">Net<span class="bg-[#0A315A] text-white px-1.5 py-0.5 rounded ml-0.5 font-bold">Med</span><span class="text-[#F01D09] italic font-extrabold ml-0.5">Ex</span></span><span class="text-[10px] font-headline font-bold px-1.5 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed-variant leading-none">V2</span></div><div class="h-4 w-[1px] bg-outline-variant"></div><div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-container text-on-surface-variant text-xs"><span class="material-symbols-outlined text-[14px] text-primary-container">science</span><span class="font-medium text-on-surface truncate max-w-[280px]">Metformin + Osimertinib resistance in NSCLC</span><span class="font-mono text-[11px] text-outline px-1.5 py-0.2 rounded-full bg-surface-container-lowest">50 papers</span></div></div><div class="flex items-center justify-center shrink-0"><div class="flex items-center p-0.5 bg-surface-container rounded-lg"><button class="px-3 py-1 rounded-md text-xs font-medium bg-surface-container-lowest text-primary-container shadow-[0_1px_4px_rgba(0,0,0,0.04)] flex items-center gap-1.5" type="button"><span class="w-1.5 h-1.5 rounded-full bg-primary-container"></span>Focus View <span class="font-mono text-[11px] text-outline">(26/207)</span></button><button class="px-3 py-1 rounded-md text-xs font-medium text-on-surface-variant hover:text-on-surface transition-colors flex items-center gap-1" type="button">Full Graph</button></div></div><div class="flex items-center gap-2 shrink-0"><button class="h-8 px-3 rounded-lg bg-primary-container hover:bg-primary text-on-primary text-xs font-medium flex items-center gap-1.5 transition-colors" type="button"><span class="material-symbols-outlined text-[16px]">auto_awesome</span><span>Synthesize Answer from View</span></button><div class="h-4 w-[1px] bg-outline-variant"></div><button class="w-8 h-8 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface flex items-center justify-center transition-colors" title="Export Analysis" type="button"><span class="material-symbols-outlined text-[18px]">download</span></button><button class="w-8 h-8 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface flex items-center justify-center transition-colors" title="Workspace Settings" type="button"><span class="material-symbols-outlined text-[18px]">settings</span></button><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></header><div class=""><main class="w-full pt-[52px] min-h-screen bg-surface"><div class="flex flex-col w-full h-[calc(100vh-52px)] overflow-hidden font-body text-on-surface select-none">
+<!-- Top Analytical Sub-Header / Breadcrumb & Status Ribbon -->
+<div class="h-10 bg-surface-container-lowest px-4 flex items-center justify-between shadow-sm z-30 shrink-0">
+<div class="flex items-center gap-3 text-xs">
+<div class="flex items-center gap-1.5 font-medium text-on-surface">
+<span class="material-symbols-outlined text-primary-container text-[16px]">account_tree</span>
+<span>Causal Synthesis Canvas</span>
+</div>
+<span class="text-outline-variant">/</span>
+<span class="font-mono text-outline text-[11px]">QUERY_ID: #NSCLC-MET-OSI-8842</span>
+<span class="text-outline-variant">/</span>
+<div class="flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant font-mono text-[10px]">
+<span class="w-1.5 h-1.5 rounded-full bg-primary-container animate-pulse"></span>
+<span>Graph Engine Synced: 26 active nodes, 34 edges</span>
+</div>
+</div>
+<div class="flex items-center gap-3">
+<div class="flex items-center gap-1 text-[11px] font-mono text-outline">
+<span>Confidence Score:</span>
+<span class="font-semibold text-primary-container">0.91 (High Consensus)</span>
+</div>
+<button class="px-2.5 py-1 text-xs rounded-md bg-surface-container hover:bg-surface-container-high text-on-surface-variant transition-colors flex items-center gap-1 font-medium" type="button">
+<span class="material-symbols-outlined text-[14px]">tune</span>
+        Graph Parameters
+      </button>
+</div>
+</div>
+<!-- Main 3-Pane Workbench Body -->
+<div class="flex-1 flex overflow-hidden w-full relative">
+<!-- PANE 1: Left Exploration Sidebar (300px) -->
+<aside class="w-[280px] shrink-0 bg-surface-container-lowest flex flex-col h-full overflow-hidden shadow-sm z-20 relative">
+<!-- Segmented Navigation Tabs -->
+<div class="p-2.5 pb-2">
+<div class="flex items-center gap-1"><div class="grid grid-cols-3 p-0.5 bg-surface-container rounded-lg text-xs font-medium text-center flex-1"><button class="py-1 rounded-md text-on-surface-variant hover:text-on-surface transition-colors" type="button">Search</button><button class="py-1 rounded-md bg-primary-container text-on-primary font-semibold shadow-sm flex items-center justify-center gap-1" type="button"><span class="material-symbols-outlined text-[14px]">schema</span>Graph</button><button class="py-1 rounded-md text-on-surface-variant hover:text-on-surface transition-colors" type="button">Chat</button></div><button class="w-7 h-7 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface-variant flex items-center justify-center transition-colors text-xs font-mono" title="Collapse Sidebar">«</button></div>
+</div>
+<!-- Scrollable Query & Controls Stack -->
+<div class="flex-1 overflow-y-auto px-3 space-y-3.5 pb-4">
+<!-- Node Search Input with Clear & Icon -->
+<div class="space-y-1.5 pt-1">
+<label class="block text-[11px] font-mono uppercase tracking-wider text-outline">Search Graph Nodes</label>
+<div class="relative flex items-center">
+<span class="material-symbols-outlined absolute left-2.5 text-[17px] text-outline pointer-events-none">search</span>
+<input class="w-full bg-surface-container-low pl-8 pr-7 py-1.5 rounded-lg text-xs text-on-surface font-mono placeholder:text-outline focus:outline-none focus:bg-surface-container-lowest shadow-inner" placeholder="Search gene, compound..." type="text" value="METTL3"/>
+<button class="absolute right-2 text-outline hover:text-on-surface" type="button">
+<span class="material-symbols-outlined text-[14px]">close</span>
+</button>
+</div>
+<!-- Compact Amber Inline Suggestion Strip -->
+<div class="p-2 rounded-lg bg-surface-container text-xs flex flex-col gap-1.5">
+<div class="flex items-center gap-1 text-[11px] text-on-surface-variant font-medium">
+<span class="material-symbols-outlined text-[13px] text-error">info</span>
+<span>'METTL3' is in full graph:</span>
+</div>
+<button class="w-full py-1 px-2 rounded-md bg-surface-container-lowest hover:bg-surface-container-high text-on-surface text-[11px] font-mono font-medium flex items-center justify-center gap-1.5 shadow-sm transition-colors" type="button">
+<span class="material-symbols-outlined text-[13px] text-primary-container">add_circle</span>
+<span>+ Add METTL3 (3 links)</span>
+</button>
+</div>
+</div>
+<!-- Directional Path Search (A -> B) Card -->
+<div class="p-3 rounded-xl bg-surface-container-low space-y-2.5">
+<div class="flex items-center justify-between">
+<span class="text-[11px] font-headline font-bold uppercase tracking-wider text-on-surface flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px] text-primary-container">alt_route</span>
+              Directional Path Search
+            </span>
+<span class="text-[10px] font-mono text-outline font-semibold">A → B</span>
+</div>
+<!-- Source Input -->
+<div class="space-y-1">
+<div class="text-[10px] text-outline font-medium">Source (A)</div>
+<div class="flex items-center gap-2 bg-surface-container-lowest px-2.5 py-1.5 rounded-lg shadow-sm">
+<span class="w-2.5 h-2.5 rounded-full bg-secondary shrink-0"></span>
+<span class="text-xs font-mono text-on-surface truncate flex-1">metformin</span>
+<span class="text-[10px] font-mono text-secondary bg-secondary-fixed/50 px-1.5 py-0.2 rounded-full">Chemical</span>
+</div>
+</div>
+<!-- Target Input -->
+<div class="space-y-1">
+<div class="text-[10px] text-outline font-medium">Target (B)</div>
+<div class="flex items-center gap-2 bg-surface-container-lowest px-2.5 py-1.5 rounded-lg shadow-sm">
+<span class="w-2.5 h-2.5 rounded-full bg-secondary shrink-0"></span>
+<span class="text-xs font-mono text-on-surface truncate flex-1">osimertinib</span>
+<span class="text-[10px] font-mono text-secondary bg-secondary-fixed/50 px-1.5 py-0.2 rounded-full">Chemical</span>
+</div>
+</div>
+<!-- Filter tag & Hop count controls -->
+<div class="grid grid-cols-2 gap-2 pt-0.5">
+<div>
+<div class="text-[10px] text-outline font-medium mb-1">Via Entity Filter</div>
+<div class="flex items-center justify-between px-2 py-1 rounded-md bg-surface-container-lowest text-xs font-mono text-primary-container font-medium shadow-sm">
+<span>@gene</span>
+<span class="material-symbols-outlined text-[13px] text-outline">expand_more</span>
+</div>
+</div>
+<div>
+<div class="text-[10px] text-outline font-medium mb-1">Max Hops</div>
+<div class="flex items-center justify-between px-2 py-1 rounded-md bg-surface-container-lowest text-xs font-mono text-on-surface font-medium shadow-sm">
+<span>4 hops</span>
+<span class="material-symbols-outlined text-[13px] text-outline">unfold_more</span>
+</div>
+</div>
+</div>
+<!-- Follow Arrows Toggle -->
+<div class="flex items-center justify-between pt-1">
+<span class="text-[11px] text-on-surface-variant font-medium">Strict Directed Arrows</span>
+<label class="relative inline-flex items-center cursor-pointer">
+<input checked="" class="sr-only peer" type="checkbox"/>
+<div class="w-8 h-4 bg-surface-variant peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-surface-container-lowest after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-primary-container"></div>
+</label>
+</div>
+<!-- Find Paths CTA Button -->
+<button class="w-full py-1.5 rounded-lg bg-primary-container hover:bg-primary text-on-primary text-xs font-medium flex items-center justify-center gap-1.5 transition-all shadow-sm" type="button">
+<span>Find Paths</span>
+<span class="material-symbols-outlined text-[14px]">arrow_forward</span>
+</button>
+</div>
+<!-- Path Results List -->
+<div class="space-y-2">
+<div class="flex items-center justify-between text-[11px] font-mono text-outline">
+<span>TOP CAUSAL CHAINS (3)</span>
+<span class="text-primary-container cursor-pointer hover:underline">Re-rank</span>
+</div>
+<!-- Path 1 (Selected active spotlight) -->
+<div class="p-2.5 rounded-xl bg-error-container/40 shadow-sm cursor-pointer space-y-1.5 transition-all">
+<div class="flex items-center justify-between">
+<span class="text-[10px] font-mono font-bold text-error bg-error-container px-1.5 py-0.5 rounded-full flex items-center gap-1">
+<span class="w-1.5 h-1.5 rounded-full bg-error animate-ping"></span>
+                Active Pathway
+              </span>
+<div class="flex items-center gap-1">
+<span class="text-[10px] font-mono text-outline bg-surface-container-lowest px-1.5 py-0.5 rounded">4 hops</span>
+<span class="text-[10px] font-mono font-semibold text-primary bg-primary-fixed px-1.5 py-0.5 rounded">14 papers</span>
+</div>
+</div>
+<p class="text-xs font-mono font-medium text-on-surface leading-relaxed">
+              metformin <span class="text-error">→</span> dnmt3a/b <span class="text-error">→</span> METTL3 <span class="text-error">→</span> let-7b <span class="text-error">→</span> osimertinib
+            </p>
+</div>
+<!-- Path 2 -->
+<div class="p-2.5 rounded-xl bg-surface-container-lowest hover:bg-surface-container-low shadow-sm cursor-pointer space-y-1.5 transition-colors">
+<div class="flex items-center justify-between">
+<span class="text-[10px] font-mono text-outline font-medium">Chain #2 (AMPK Axis)</span>
+<div class="flex items-center gap-1">
+<span class="text-[10px] font-mono text-outline bg-surface-container px-1.5 py-0.5 rounded">4 hops</span>
+<span class="text-[10px] font-mono text-outline-variant bg-surface-container px-1.5 py-0.5 rounded">8 papers</span>
+</div>
+</div>
+<p class="text-xs font-mono text-on-surface-variant leading-relaxed">
+              metformin → AMPK → METTL3 → miR-34a → osimertinib
+            </p>
+</div>
+<!-- Path 3 -->
+<div class="p-2.5 rounded-xl bg-surface-container-lowest hover:bg-surface-container-low shadow-sm cursor-pointer space-y-1.5 transition-colors">
+<div class="flex items-center justify-between">
+<span class="text-[10px] font-mono text-outline font-medium">Chain #3 (IGF1R/AKT)</span>
+<div class="flex items-center gap-1">
+<span class="text-[10px] font-mono text-outline bg-surface-container px-1.5 py-0.5 rounded">3 hops</span>
+<span class="text-[10px] font-mono text-outline-variant bg-surface-container px-1.5 py-0.5 rounded">5 papers</span>
+</div>
+</div>
+<p class="text-xs font-mono text-on-surface-variant leading-relaxed">
+              metformin → IGF1R → AKT1 → osimertinib
+            </p>
+</div>
+</div>
+<!-- Collapsible Entity & Relation Filters -->
+<div class="pt-1">
+<details class="group bg-surface-container-lowest rounded-xl p-2.5 shadow-sm" open="">
+<summary class="flex items-center justify-between cursor-pointer list-none text-xs font-semibold text-on-surface">
+<span class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[15px] text-outline">filter_list</span>
+                Entity &amp; Relation Filters
+              </span>
+<span class="material-symbols-outlined text-[16px] text-outline group-open:rotate-180 transition-transform">expand_more</span>
+</summary>
+<div class="mt-2.5 space-y-2 pt-2">
+<label class="flex items-center justify-between text-xs text-on-surface-variant cursor-pointer">
+<span class="flex items-center gap-2">
+<input checked="" class="rounded text-primary focus:ring-0" type="checkbox"/>
+<span class="w-2 h-2 rounded-full bg-secondary"></span>
+<span>Chemical / Drug</span>
+</span>
+<span class="font-mono text-[10px] text-outline">18</span>
+</label>
+<label class="flex items-center justify-between text-xs text-on-surface-variant cursor-pointer">
+<span class="flex items-center gap-2">
+<input checked="" class="rounded text-primary focus:ring-0" type="checkbox"/>
+<span class="w-2 h-2 bg-primary"></span>
+<span>Gene / Protein</span>
+</span>
+<span class="font-mono text-[10px] text-outline">42</span>
+</label>
+<label class="flex items-center justify-between text-xs text-on-surface-variant cursor-pointer">
+<span class="flex items-center gap-2">
+<input checked="" class="rounded text-primary focus:ring-0" type="checkbox"/>
+<span class="w-2 h-2 rounded-sm bg-error"></span>
+<span>Disease / Phenotype</span>
+</span>
+<span class="font-mono text-[10px] text-outline">6</span>
+</label>
+<label class="flex items-center justify-between text-xs text-on-surface-variant cursor-pointer">
+<span class="flex items-center gap-2">
+<input checked="" class="rounded text-primary focus:ring-0" type="checkbox"/>
+<span class="w-2 h-2 rounded-full bg-tertiary"></span>
+<span>miRNA / Non-coding</span>
+</span>
+<span class="font-mono text-[10px] text-outline">8</span>
+</label>
+</div>
+</details>
+</div>
+</div>
+<div class="absolute right-0 top-0 bottom-0 w-1 bg-outline-variant/30 hover:bg-primary cursor-ew-resize transition-colors"></div></aside>
+<!-- PANE 2: Center Interactive Knowledge Graph Canvas (flex-1) -->
+<main class="flex-1 relative h-full bg-surface-bright overflow-hidden flex flex-col">
+<!-- Dot-grid Background Layer using CSS inline style with SVG pattern -->
+<div class="absolute inset-0 pointer-events-none opacity-40" style="background-image: radial-gradient(#bec9c7 1.2px, transparent 1.2px); background-size: 24px 24px;"></div>
+<!-- Network SVG Graph Canvas -->
+<div class="relative w-full h-full cursor-grab active:cursor-grabbing flex items-center justify-center">
+<svg class="w-full h-full max-w-[980px] max-h-[700px] overflow-visible" fill="none" viewbox="0 0 920 620" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<!-- Glow Filters -->
+<filter height="140%" id="primaryPathGlow" width="140%" x="-20%" y="-20%">
+<fegaussianblur result="blur" stddeviation="3.5"></fegaussianblur>
+<fecomposite in="SourceGraphic" in2="blur" operator="over"></fecomposite>
+</filter>
+<filter height="180%" id="nodeHalo" width="180%" x="-40%" y="-40%">
+<fegaussianblur result="blur" stddeviation="4"></fegaussianblur>
+<fecomposite in="SourceGraphic" in2="blur" operator="over"></fecomposite>
+</filter>
+<!-- Marker Defs for Causal Edges -->
+<marker id="arrow-rose" markerheight="6" markerwidth="6" orient="auto-start-reverse" refx="8" refy="5" viewbox="0 0 10 10">
+<path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#ba1a1a"></path>
+</marker>
+<marker id="arrow-violet" markerheight="6" markerwidth="6" orient="auto-start-reverse" refx="8" refy="5" viewbox="0 0 10 10">
+<path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#4e00ad"></path>
+</marker>
+<marker id="arrow-slate" markerheight="5" markerwidth="5" orient="auto-start-reverse" refx="8" refy="5" viewbox="0 0 10 10">
+<path d="M 0 2 L 7 5 L 0 8 z" fill="#6f7977"></path>
+</marker>
+</defs>
+<!-- Background Secondary Edges (Faint Graph Context) -->
+<g class="secondary-edges opacity-30" stroke="#bec9c7" stroke-width="1.5">
+<line stroke-dasharray="3 3" x1="110" x2="250" y1="290" y2="440"></line>
+<line x1="250" x2="440" y1="440" y2="440"></line>
+<line stroke-dasharray="3 3" x1="440" x2="600" y1="440" y2="290"></line>
+<line x1="260" x2="440" y1="160" y2="150"></line>
+<line x1="440" x2="600" y1="150" y2="290"></line>
+</g>
+<!-- Dashed Violet Candidate Expansion Overlay Edges (NKAP & HNRNPA2B1) -->
+<g class="candidate-edges">
+<!-- METTL3 to HNRNPA2B1 -->
+<path d="M 440 290 Q 420 200 440 150" marker-end="url(#arrow-violet)" stroke="#4e00ad" stroke-dasharray="5 4" stroke-width="2"></path>
+<!-- HNRNPA2B1 to let-7b -->
+<path d="M 440 150 Q 520 180 600 290" marker-end="url(#arrow-violet)" stroke="#4e00ad" stroke-dasharray="5 4" stroke-width="2"></path>
+<!-- NKAP to METTL3 -->
+<path d="M 330 380 Q 380 340 440 290" marker-end="url(#arrow-violet)" stroke="#4e00ad" stroke-dasharray="5 4" stroke-width="2"></path>
+</g>
+<!-- Candidate Overlay Edge Labels -->
+<g class="candidate-edge-labels font-mono text-[9px] font-semibold text-tertiary">
+<rect fill="#ffffff" height="16" rx="4" stroke="#eaddff" stroke-width="1" width="68" x="445" y="195"></rect>
+<text fill="#4e00ad" text-anchor="middle" x="479" y="206">m6A_reader</text>
+<rect fill="#ffffff" height="16" rx="4" stroke="#eaddff" stroke-width="1" width="76" x="345" y="340"></rect>
+<text fill="#4e00ad" text-anchor="middle" x="383" y="351">complex_with</text>
+</g>
+<!-- PRIMARY ACTIVE CAUSAL CHAIN (Glow + Solid Red Line) -->
+<!-- Segments: metformin (110,290) -> dnmt3a/b (260,290) -> METTL3 (440,290) -> let-7b (600,290) -> osimertinib (740,290) -> NSCLC (860,290) -->
+<g class="primary-causal-path" filter="url(#primaryPathGlow)">
+<path d="M 110 290 L 260 290" marker-end="url(#arrow-rose)" stroke="#ba1a1a" stroke-width="3"></path>
+<path d="M 260 290 L 440 290" marker-end="url(#arrow-rose)" stroke="#ba1a1a" stroke-width="3"></path>
+<path d="M 440 290 L 600 290" marker-end="url(#arrow-rose)" stroke="#ba1a1a" stroke-width="3"></path>
+<path d="M 600 290 L 740 290" marker-end="url(#arrow-rose)" stroke="#ba1a1a" stroke-width="3"></path>
+<path d="M 740 290 L 860 290" marker-end="url(#arrow-rose)" stroke="#ba1a1a" stroke-width="3"></path>
+</g>
+<!-- Primary Path Causal Edge Badges (Inline Labels) -->
+<g class="causal-labels font-mono text-[10px] font-bold">
+<!-- metformin -> dnmt3a/b : enhances -->
+<g transform="translate(185, 290)">
+<rect class="shadow-sm" fill="#ffffff" height="20" rx="10" stroke="#ffdad6" stroke-width="1.5" width="64" x="-32" y="-10"></rect>
+<text fill="#004541" text-anchor="middle" x="0" y="4">enhances</text>
+</g>
+<!-- dnmt3a/b -> METTL3 : binds_to -->
+<g transform="translate(350, 290)">
+<rect class="shadow-sm" fill="#ffffff" height="20" rx="10" stroke="#ffdad6" stroke-width="1.5" width="60" x="-30" y="-10"></rect>
+<text fill="#ba1a1a" text-anchor="middle" x="0" y="4">binds_to</text>
+</g>
+<!-- METTL3 -> let-7b : decreases -->
+<g transform="translate(520, 290)">
+<rect class="shadow-sm" fill="#ffffff" height="20" rx="10" stroke="#ffdad6" stroke-width="1.5" width="64" x="-32" y="-10"></rect>
+<text fill="#ba1a1a" text-anchor="middle" x="0" y="4">decreases</text>
+</g>
+<!-- let-7b -> osimertinib : resensitizes/enhances -->
+<g transform="translate(670, 290)">
+<rect class="shadow-sm" fill="#ffffff" height="20" rx="10" stroke="#ffdad6" stroke-width="1.5" width="64" x="-32" y="-10"></rect>
+<text fill="#004541" text-anchor="middle" x="0" y="4">enhances</text>
+</g>
+<!-- osimertinib -> NSCLC : treats -->
+<g transform="translate(800, 290)">
+<rect class="shadow-sm" fill="#ffffff" height="20" rx="10" stroke="#ffdad6" stroke-width="1.5" width="52" x="-26" y="-10"></rect>
+<text fill="#ba1a1a" text-anchor="middle" x="0" y="4">treats</text>
+</g>
+</g>
+<!-- Context Nodes (De-emphasized background graph) -->
+<g class="context-nodes opacity-70">
+<!-- AMPK (250, 440) -->
+<circle cx="250" cy="440" fill="#f7f9fb" r="16" stroke="#6f7977" stroke-width="1.5"></circle>
+<text fill="#3f4947" font-family="Space Grotesk" font-size="10" font-weight="600" text-anchor="middle" x="250" y="444">AMPK</text>
+<!-- miR-34a (440, 440) -->
+<polygon fill="#f7f9fb" points="440,422 456,452 424,452" stroke="#6f7977" stroke-width="1.5"></polygon>
+<text fill="#3f4947" font-family="Space Grotesk" font-size="10" font-weight="600" text-anchor="middle" x="440" y="465">miR-34a</text>
+<!-- IGF1R (260, 160) -->
+<polygon fill="#f7f9fb" points="260,144 275,172 245,172" stroke="#6f7977" stroke-width="1.5"></polygon>
+<text fill="#3f4947" font-family="Space Grotesk" font-size="10" font-weight="600" text-anchor="middle" x="260" y="185">IGF1R</text>
+</g>
+<!-- CANDIDATE EXPANSION OVERLAY NODES (Violet theme: NKAP, HNRNPA2B1) -->
+<!-- NKAP Node (Gene/Protein - Triangle) -->
+<g class="candidate-node" transform="translate(330, 380)">
+<circle cx="0" cy="0" fill="#eaddff" fill-opacity="0.3" r="24"></circle>
+<polygon fill="#ffffff" points="0,-18 18,14 -18,14" stroke="#4e00ad" stroke-dasharray="4 3" stroke-width="2"></polygon>
+<text fill="#4e00ad" font-family="Space Grotesk" font-size="11" font-weight="700" text-anchor="middle" x="0" y="27">NKAP</text>
+<rect fill="#4e00ad" height="12" rx="3" width="36" x="-18" y="-28"></rect>
+<text fill="#ffffff" font-family="JetBrains Mono" font-size="8" font-weight="700" text-anchor="middle" x="0" y="-19">+KG</text>
+</g>
+<!-- HNRNPA2B1 Node (Gene/Protein - Triangle) -->
+<g class="candidate-node" transform="translate(440, 150)">
+<circle cx="0" cy="0" fill="#eaddff" fill-opacity="0.3" r="26"></circle>
+<polygon fill="#ffffff" points="0,-20 20,15 -20,15" stroke="#4e00ad" stroke-dasharray="4 3" stroke-width="2"></polygon>
+<text fill="#4e00ad" font-family="Space Grotesk" font-size="11" font-weight="700" text-anchor="middle" x="0" y="29">HNRNPA2B1</text>
+<rect fill="#4e00ad" height="12" rx="3" width="48" x="-24" y="-30"></rect>
+<text fill="#ffffff" font-family="JetBrains Mono" font-size="8" font-weight="700" text-anchor="middle" x="0" y="-21">+Candidate</text>
+</g>
+<!-- PRIMARY ACTIVE NODES -->
+<!-- 1. metformin (Chemical - Blue Circle) -->
+<g class="node-metformin cursor-pointer" transform="translate(110, 290)">
+<circle cx="0" cy="0" fill="#5bb8fe" fill-opacity="0.2" filter="url(#nodeHalo)" r="28"></circle>
+<circle cx="0" cy="0" fill="#006398" r="22" stroke="#ffffff" stroke-width="2.5"></circle>
+</g></svg><span class="material-symbols-outlined" style="display:none">medication</span>
+<circle cx="0" cy="0" fill="#ffffff" fill-opacity="0.25" r="9"></circle>
+<text fill="#006398" font-family="Space Grotesk" font-size="12" font-weight="700" text-anchor="middle" x="0" y="38">metformin</text>
+<text fill="#6f7977" font-family="JetBrains Mono" font-size="9" text-anchor="middle" x="0" y="49">DRUG:0019</text>
+<!-- 2. dnmt3a/b (Gene/Protein - Green Triangle) -->
+<g class="node-dnmt3a cursor-pointer" transform="translate(260, 290)">
+<polygon fill="#004541" filter="url(#nodeHalo)" points="0,-24 24,18 -24,18" stroke="#ffffff" stroke-width="2.5"></polygon>
+<text fill="#004541" font-family="Space Grotesk" font-size="12" font-weight="700" text-anchor="middle" x="0" y="34">dnmt3a/b</text>
+<text fill="#6f7977" font-family="JetBrains Mono" font-size="9" text-anchor="middle" x="0" y="45">HGNC:2978</text>
+</g>
+<!-- 3. METTL3 (Key Target - Green Triangle Spotlighted) -->
+<g class="node-mettl3 cursor-pointer" transform="translate(440, 290)">
+<circle cx="0" cy="0" fill="#ffdad6" fill-opacity="0.5" r="32"></circle>
+<polygon fill="#004541" filter="url(#nodeHalo)" points="0,-27 27,20 -27,20" stroke="#ba1a1a" stroke-width="3"></polygon>
+<text fill="#ba1a1a" font-family="Space Grotesk" font-size="13" font-weight="800" text-anchor="middle" x="0" y="36">METTL3</text>
+<text fill="#3f4947" font-family="JetBrains Mono" font-size="9" font-weight="600" text-anchor="middle" x="0" y="48">m6A Methyltransferase</text>
+<!-- Badge Pin -->
+<rect fill="#ba1a1a" height="15" rx="4" width="38" x="12" y="-30"></rect>
+<text fill="#ffffff" font-family="Space Grotesk" font-size="8" font-weight="700" text-anchor="middle" x="31" y="-19">TARGET</text>
+</g>
+<!-- 4. let-7b (miRNA - Violet/Emerald Triangle) -->
+<g class="node-let7b cursor-pointer" transform="translate(600, 290)">
+<polygon fill="#4e00ad" filter="url(#nodeHalo)" points="0,-24 24,18 -24,18" stroke="#ffffff" stroke-width="2.5"></polygon>
+<text fill="#4e00ad" font-family="Space Grotesk" font-size="12" font-weight="700" text-anchor="middle" x="0" y="34">let-7b</text>
+<text fill="#6f7977" font-family="JetBrains Mono" font-size="9" text-anchor="middle" x="0" y="45">MIMAT0000063</text>
+</g>
+<!-- 5. osimertinib (Chemical - Blue Circle) -->
+<g class="node-osimertinib cursor-pointer" transform="translate(740, 290)">
+<circle cx="0" cy="0" fill="#5bb8fe" fill-opacity="0.2" filter="url(#nodeHalo)" r="28"></circle>
+<circle cx="0" cy="0" fill="#006398" r="22" stroke="#ffffff" stroke-width="2.5"></circle>
+<circle cx="0" cy="0" fill="#ffffff" fill-opacity="0.25" r="9"></circle>
+<text fill="#006398" font-family="Space Grotesk" font-size="12" font-weight="700" text-anchor="middle" x="0" y="38">osimertinib</text>
+<text fill="#6f7977" font-family="JetBrains Mono" font-size="9" text-anchor="middle" x="0" y="49">EGFR-TKI 3rd Gen</text>
+</g>
+<!-- 6. NSCLC (Disease/Phenotype - Burnt Orange Rounded Square) -->
+<g class="node-nsclc cursor-pointer" transform="translate(860, 290)">
+<rect fill="#ba1a1a" filter="url(#nodeHalo)" height="48" rx="8" stroke="#ffffff" stroke-width="2.5" width="48" x="-24" y="-24"></rect>
+<text fill="#ffffff" font-family="Space Grotesk" font-size="11" font-weight="800" text-anchor="middle" x="0" y="5">NSCLC</text>
+<text fill="#ba1a1a" font-family="Space Grotesk" font-size="12" font-weight="700" text-anchor="middle" x="0" y="40">Resistant State</text>
+<text fill="#6f7977" font-family="JetBrains Mono" font-size="9" text-anchor="middle" x="0" y="51">DOID:3908</text>
+</g>
+</div>
+<!-- Bottom-Left Floating Frosted Legend Card -->
+<div class="absolute bottom-5 left-5 z-20 backdrop-blur-md bg-surface-container-lowest/90 rounded-xl p-3.5 shadow-md max-w-[260px] text-xs space-y-2">
+<div class="flex items-center justify-between font-headline font-bold text-[11px] text-on-surface">
+<span>GRAPH ONTOLOGY</span>
+<span class="text-[10px] font-mono text-outline">V2-SCHEMA</span>
+</div>
+<div class="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px] text-on-surface-variant font-medium">
+<div class="flex items-center gap-1.5">
+<span class="w-3 h-3 rounded-full bg-secondary shrink-0"></span>
+<span>Chemical / Drug</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-b-[9px] border-b-primary shrink-0"></span>
+<span>Gene / Protein</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-2.5 h-2.5 rounded-sm bg-error shrink-0"></span>
+<span>Disease State</span>
+</div>
+<div class="flex items-center gap-1.5">
+<span class="w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-b-[9px] border-b-tertiary shrink-0"></span>
+<span>miRNA / RNA</span>
+</div>
+</div>
+<div class="pt-1.5 space-y-1 text-[10px] font-mono">
+<div class="flex items-center gap-2">
+<span class="w-5 h-[2.5px] bg-error rounded-full shrink-0"></span>
+<span class="text-on-surface">Primary Causal Chain</span>
+</div>
+<div class="flex items-center gap-2">
+<span class="w-5 border-b-2 border-dashed border-tertiary shrink-0"></span>
+<span class="text-tertiary font-semibold">Candidate Expansion</span>
+</div>
+</div>
+</div>
+<!-- Bottom-Center Floating Frosted Canvas Toolbar Pill -->
+<div class="absolute bottom-5 left-1/2 -translate-x-1/2 z-20 backdrop-blur-md bg-surface-container-lowest/95 rounded-full px-3 py-1.5 shadow-lg flex items-center gap-1 text-xs text-on-surface-variant">
+<button class="px-2.5 py-1 rounded-full hover:bg-surface-container hover:text-on-surface transition-colors flex items-center gap-1 font-medium" type="button">
+<span class="material-symbols-outlined text-[15px]">filter_center_focus</span>
+<span>Fit</span>
+</button>
+<button class="px-2.5 py-1 rounded-full hover:bg-surface-container hover:text-on-surface transition-colors flex items-center gap-1 font-medium" type="button">
+<span class="material-symbols-outlined text-[15px]">scatter_plot</span>
+<span>Arrange</span>
+</button>
+<div class="h-3.5 w-[1px] bg-outline-variant mx-0.5"></div>
+<button class="px-2.5 py-1 rounded-full bg-primary-container text-on-primary font-medium flex items-center gap-1 shadow-sm" type="button">
+<span class="material-symbols-outlined text-[15px]">alt_route</span>
+<span>Causal Only</span>
+</button>
+<button class="px-2.5 py-1 rounded-full hover:bg-surface-container hover:text-on-surface transition-colors flex items-center gap-1 font-medium" type="button">
+<span class="material-symbols-outlined text-[15px]">visibility</span>
+<span>Isolate</span>
+</button>
+<button class="p-1 rounded-full hover:bg-surface-container hover:text-on-surface transition-colors" title="Undo Layout" type="button">
+<span class="material-symbols-outlined text-[16px]">undo</span>
+</button>
+<div class="h-3.5 w-[1px] bg-outline-variant mx-0.5"></div>
+<!-- Zoom Controls -->
+<div class="flex items-center gap-0.5">
+<button class="w-6 h-6 rounded-full hover:bg-surface-container flex items-center justify-center text-on-surface" title="Zoom Out" type="button">
+<span class="material-symbols-outlined text-[16px]">remove</span>
+</button>
+<span class="font-mono text-[10px] px-1 text-outline">100%</span>
+<button class="w-6 h-6 rounded-full hover:bg-surface-container flex items-center justify-center text-on-surface" title="Zoom In" type="button">
+<span class="material-symbols-outlined text-[16px]">add</span>
+</button>
+</div>
+</div>
+</main>
+<!-- PANE 3: Right Docked AI Assistant Evidence Panel (420px) -->
+<aside class="w-[400px] shrink-0 bg-surface-container-lowest flex flex-col h-full shadow-md z-20 overflow-hidden relative">
+<!-- Panel Header -->
+<div class="p-3 px-4 flex items-center justify-between shadow-sm shrink-0 bg-surface-container-lowest">
+<div class="flex items-center gap-2">
+<div class="w-6 h-6 rounded-md bg-primary-fixed flex items-center justify-center text-on-primary-fixed-variant">
+<span class="material-symbols-outlined text-[16px]">auto_awesome</span>
+</div>
+<span class="font-headline font-bold text-sm text-on-surface">AI Assistant</span>
+<span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-surface-container text-outline font-medium">
+            Scope: 16 visible nodes
+          </span>
+</div>
+<div class="flex items-center gap-1 text-outline"><button class="p-1 rounded hover:bg-surface-container hover:text-on-surface transition-colors" title="Clear Chat" type="button"><span class="material-symbols-outlined text-[16px]">delete</span></button><button class="p-1 rounded hover:bg-surface-container hover:text-on-surface transition-colors" title="Save Synthesis" type="button"><span class="material-symbols-outlined text-[16px]">download</span></button><button class="p-1 rounded hover:bg-surface-container hover:text-on-surface transition-colors" title="Pop-out / Resize" type="button"><span class="material-symbols-outlined text-[16px]">open_in_new</span></button><button class="p-1 rounded hover:bg-surface-container hover:text-on-surface transition-colors" title="Minimize Chat" type="button"><span class="material-symbols-outlined text-[16px]">minimize</span></button><button class="p-1 rounded hover:bg-surface-container hover:text-on-surface transition-colors" title="Collapse Panel" type="button"><span class="material-symbols-outlined text-[16px]">chevron_right</span></button></div>
+</div>
+<!-- Scrollable Report Body -->
+<div class="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+<!-- Highlighted Key Takeaway Card -->
+<div class="p-3.5 rounded-xl bg-primary-fixed/20 shadow-sm space-y-2">
+<div class="flex items-center justify-between">
+<span class="text-[10px] font-headline font-bold uppercase tracking-wider text-primary flex items-center gap-1">
+<span class="material-symbols-outlined text-[14px]">psychology</span>
+              KEY TAKEAWAY • SYNTHESIS
+            </span>
+<span class="text-[10px] font-mono text-outline font-semibold">LLM-VERIFIED</span>
+</div>
+<p class="text-xs text-on-surface leading-relaxed">
+            Metformin stimulates <span class="font-semibold text-primary">DNMT3a/b</span> binding to the <span class="font-semibold text-error">METTL3 promoter</span>, suppressing m6A hypermethylation and restoring <span class="font-semibold text-tertiary">let-7b</span> maturation. Resensitizes resistant NSCLC cells to <span class="font-semibold text-secondary">osimertinib</span> via EGFR-bypass inhibition 
+            <button class="inline-flex items-center px-1 rounded bg-surface-container-lowest text-primary font-mono text-[10px] font-bold shadow-xs hover:bg-primary-fixed transition-colors" type="button">[1]</button>
+<button class="inline-flex items-center px-1 rounded bg-surface-container-lowest text-primary font-mono text-[10px] font-bold shadow-xs hover:bg-primary-fixed transition-colors" type="button">[2]</button>.
+          </p>
+</div>
+<!-- Evidence Tier Summary Table Card -->
+<div class="p-3 rounded-xl bg-surface-container-lowest shadow-sm space-y-2">
+<div class="flex items-center justify-between">
+<span class="font-headline font-bold text-xs text-on-surface">Evidence Tier Summary</span>
+<span class="text-[10px] font-mono text-outline">3 Validated Axes</span>
+</div>
+<div class="overflow-x-auto">
+<table class="w-full text-left text-[11px] border-collapse">
+<thead>
+<tr class="bg-surface-container-low text-outline font-mono text-[10px] uppercase">
+<th class="py-1 px-1.5 font-semibold">Pathway / Axis</th>
+<th class="py-1 px-1.5 font-semibold">Tier</th>
+<th class="py-1 px-1.5 font-semibold">Model</th>
+<th class="py-1 px-1.5 font-semibold text-right">PMID</th>
+</tr>
+</thead>
+<tbody class="divide-y divide-outline-variant/30 font-body">
+<tr>
+<td class="py-2 px-1.5 font-medium text-on-surface font-mono">DNMT3a/b → METTL3</td>
+<td class="py-2 px-1.5">
+<span class="inline-block px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-primary-fixed text-on-primary-fixed-variant">
+                      Multi-Study
+                    </span>
+</td>
+<td class="py-2 px-1.5 text-on-surface-variant text-[10px]">In vitro / PC9-OR</td>
+<td class="py-2 px-1.5 text-right font-mono text-primary hover:underline cursor-pointer">35070958</td>
+</tr>
+<tr>
+<td class="py-2 px-1.5 font-medium text-on-surface font-mono">METTL3 → let-7b</td>
+<td class="py-2 px-1.5">
+<span class="inline-block px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-secondary-fixed text-on-secondary-fixed-variant">
+                      Single Original
+                    </span>
+</td>
+<td class="py-2 px-1.5 text-on-surface-variant text-[10px]">In vivo xenograft</td>
+<td class="py-2 px-1.5 text-right font-mono text-primary hover:underline cursor-pointer">33889509</td>
+</tr>
+<tr>
+<td class="py-2 px-1.5 font-medium text-on-surface font-mono">let-7b → osimertinib</td>
+<td class="py-2 px-1.5">
+<span class="inline-block px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-surface-container-high text-on-surface">
+                      Review Only
+                    </span>
+</td>
+<td class="py-2 px-1.5 text-on-surface-variant text-[10px]">Clinical meta</td>
+<td class="py-2 px-1.5 text-right font-mono text-primary hover:underline cursor-pointer">29845112</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+<!-- Collapsible Accordion: Direct Evidence (Expanded) -->
+<details class="group bg-surface-container-lowest rounded-xl p-3 shadow-sm" open="">
+<summary class="flex items-center justify-between cursor-pointer list-none text-xs font-semibold text-on-surface">
+<span class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[16px] text-primary">verified</span>
+              Direct Evidence • Mechanistic Data
+            </span>
+<span class="material-symbols-outlined text-[16px] text-outline group-open:rotate-180 transition-transform">expand_more</span>
+</summary>
+<div class="mt-3 space-y-3 pt-2">
+<!-- Finding 1 -->
+<div class="p-2.5 rounded-lg bg-surface-container-low space-y-1.5">
+<div class="flex items-center justify-between">
+<span class="text-[10px] font-mono text-primary font-bold bg-primary-fixed/40 px-1.5 py-0.2 rounded">[In vitro]</span>
+<span class="text-[10px] font-mono text-outline">PC9-GR / H1975 Cells</span>
+</div>
+<p class="text-xs text-on-surface-variant leading-relaxed">
+                Chromatin immunoprecipitation (ChIP) demonstrated metformin (5 mM) significantly increased DNMT3a recruitment to the METTL3 promoter CpG islands (p &lt; 0.001).
+              </p>
+<!-- Nested toggle for Original Quotes -->
+<details class="text-[11px] pt-1">
+<summary class="text-primary hover:underline cursor-pointer font-mono text-[10px] font-semibold flex items-center gap-1">
+<span>▸ Original Quotes (4 extracts)</span>
+</summary>
+<div class="p-2 mt-1.5 bg-surface-container-lowest rounded font-mono text-[10px] text-outline space-y-1 italic shadow-inner">
+<p>"Metformin treatment restored let-7b expression from 0.18-fold to 0.89-fold baseline in osimertinib-resistant non-small cell lines..." (p. 6)</p>
+<p>"Knockdown of DNMT3b abolished the repressive effect on METTL3 transcription..." (p. 8)</p>
+</div>
+</details>
+</div>
+<!-- Finding 2 -->
+<div class="p-2.5 rounded-lg bg-surface-container-low space-y-1.5">
+<div class="flex items-center justify-between">
+<span class="text-[10px] font-mono text-primary font-bold bg-primary-fixed/40 px-1.5 py-0.2 rounded">[In vivo]</span>
+<span class="text-[10px] font-mono text-outline">Balb/c Nude Mice</span>
+</div>
+<p class="text-xs text-on-surface-variant leading-relaxed">
+                Co-administration of metformin with osimertinib resulted in 68% tumor volume reduction compared to osimertinib monotherapy (p = 0.004).
+              </p>
+</div>
+</div>
+</details>
+<!-- Collapsible Accordion: Mechanistic Hypotheses (Collapsed) -->
+<details class="group bg-surface-container-lowest rounded-xl p-3 shadow-sm">
+<summary class="flex items-center justify-between cursor-pointer list-none text-xs font-semibold text-on-surface">
+<div>
+<div class="flex items-center gap-1.5">
+<span class="material-symbols-outlined text-[16px] text-error">lightbulb</span>
+<span>Mechanistic Hypotheses (Top 2)</span>
+</div>
+<p class="text-[10px] font-normal text-outline mt-0.5">Weakest Link: DNMT3a/b promoter occupancy in vivo</p>
+</div>
+<span class="material-symbols-outlined text-[16px] text-outline group-open:rotate-180 transition-transform">expand_more</span>
+</summary>
+<div class="mt-2.5 pt-2 text-xs text-on-surface-variant space-y-2">
+<p>1. Whether METTL3 promoter hypermethylation requires cooperative interaction with EZH2 PRC2 complex in refractory states.</p>
+<p>2. Alternative m6A readers like YTHDF2 may compensate if HNRNPA2B1 is pharmacologically silenced.</p>
+</div>
+</details>
+<!-- Interactive 'Entities in Reply' Chip Bar -->
+<div class="p-3 rounded-xl bg-surface-container-lowest shadow-sm space-y-2.5">
+<div class="flex items-center justify-between">
+<span class="text-[11px] font-headline font-bold uppercase tracking-wider text-on-surface">
+              Entities in Reply:
+            </span>
+<span class="text-[10px] font-mono text-outline">6 Total Detected</span>
+</div>
+<!-- Chip Wrap -->
+<div class="flex flex-wrap gap-1.5">
+<!-- Active Teal Pin Chips -->
+<span class="px-2 py-0.8 rounded-full bg-primary text-on-primary font-mono text-[10px] font-medium flex items-center gap-1">
+<span class="material-symbols-outlined text-[11px]">push_pin</span>
+              let-7b
+            </span>
+<span class="px-2 py-0.8 rounded-full bg-primary text-on-primary font-mono text-[10px] font-medium flex items-center gap-1">
+<span class="material-symbols-outlined text-[11px]">push_pin</span>
+              metformin
+            </span>
+<span class="px-2 py-0.8 rounded-full bg-primary text-on-primary font-mono text-[10px] font-medium flex items-center gap-1">
+<span class="material-symbols-outlined text-[11px]">push_pin</span>
+              osimertinib
+            </span>
+<!-- Dashed Violet Candidate +KG Chips -->
+<button class="px-2 py-0.8 rounded-full bg-tertiary-fixed text-on-tertiary-fixed font-mono text-[10px] font-medium hover:bg-tertiary-fixed-dim transition-colors flex items-center gap-1" type="button">
+<span class="material-symbols-outlined text-[11px]">add</span>
+              METTL3 (+KG)
+            </button>
+<button class="px-2 py-0.8 rounded-full bg-tertiary-fixed text-on-tertiary-fixed font-mono text-[10px] font-medium hover:bg-tertiary-fixed-dim transition-colors flex items-center gap-1" type="button">
+<span class="material-symbols-outlined text-[11px]">add</span>
+              NKAP (+KG)
+            </button>
+<button class="px-2 py-0.8 rounded-full bg-tertiary-fixed text-on-tertiary-fixed font-mono text-[10px] font-medium hover:bg-tertiary-fixed-dim transition-colors flex items-center gap-1" type="button">
+<span class="material-symbols-outlined text-[11px]">add</span>
+              HNRNPA2B1 (+KG)
+            </button>
+</div>
+<!-- Add all to canvas button -->
+<button class="w-full py-1.5 px-3 rounded-lg bg-surface-container-high hover:bg-surface-variant text-tertiary font-mono text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors" type="button">
+<span class="material-symbols-outlined text-[14px]">library_add</span>
+<span>Add all (3) to canvas</span>
+</button>
+</div>
+</div>
+<!-- Sticky Bottom Composer -->
+<div class="p-3 bg-surface-container-lowest shadow-md shrink-0 space-y-2.5">
+<div class="relative">
+<textarea class="w-full bg-surface-container-low p-2.5 text-xs text-on-surface rounded-lg placeholder:text-outline focus:outline-none focus:bg-surface-container-lowest shadow-inner resize-none font-body leading-relaxed" placeholder="Ask a follow-up about the curated network..." rows="2"></textarea>
+</div>
+<div class="flex items-center justify-between pt-0.5">
+<div class="space-y-1">
+<label class="flex items-center gap-1.5 cursor-pointer">
+<input checked="" class="rounded text-primary focus:ring-0" type="checkbox"/>
+<span class="text-[11px] text-on-surface-variant font-medium">Use Graph window network</span>
+</label>
+<label class="flex items-center gap-1.5 cursor-pointer">
+<input checked="" class="rounded text-primary focus:ring-0" type="checkbox"/>
+<span class="text-[11px] text-on-surface-variant font-medium">Audit report (Critic Agent)</span>
+</label>
+</div>
+<button class="px-4 py-2 rounded-lg bg-primary-container hover:bg-primary text-on-primary text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm" type="button">
+<span>Send</span>
+<span class="material-symbols-outlined text-[15px]">send</span>
+</button>
+</div>
+</div>
+<div class="absolute left-0 top-0 bottom-0 w-1 bg-outline-variant/30 hover:bg-primary cursor-ew-resize transition-colors"></div></aside>
+</div>
+</div>
+<script>
+  // Simple micro-interactions for Workbench view toggles
+  document.addEventListener('DOMContentLoaded', () => {
+    const candidateNodes = document.querySelectorAll('.candidate-node, .candidate-edges, .candidate-edge-labels');
+    // Ensure all tooltips or node hover animations feel responsive
+    document.querySelectorAll('circle, polygon, rect').forEach(elem => {
+      elem.addEventListener('mouseenter', () => {
+        elem.style.transition = 'transform 0.15s ease';
+      });
+    });
+  });
+</script></main></div></body></html>

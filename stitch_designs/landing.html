@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="width=device-width, initial-scale=1.0" name="viewport"/><meta content="web_dashboard" name="shell-type"/><link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet"/><link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/><style>@layer base { html, body { margin: 0; padding: 0; } body { overscroll-behavior: none; } main > :first-child { margin-top: 0 !important; } main > :last-child { margin-bottom: 0 !important; } } ::-webkit-scrollbar { display: none; }</style><script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { "colors": { "primary": "#004541", "background": "#f7f9fb", "outline": "#6f7977", "surface-container-low": "#f2f4f6", "surface-tint": "#206963", "primary-fixed": "#aaefe8", "on-primary-fixed-variant": "#00504b", "on-surface-variant": "#3f4947", "on-tertiary-fixed": "#25005a", "primary-fixed-dim": "#8fd3cc", "on-secondary-fixed": "#001d31", "on-surface": "#191c1e", "tertiary-fixed": "#eaddff", "on-tertiary-fixed-variant": "#5a00c6", "on-background": "#191c1e", "tertiary-fixed-dim": "#d2bbff", "inverse-primary": "#8fd3cc", "on-primary-fixed": "#00201e", "surface-container-lowest": "#ffffff", "on-primary-container": "#90d5ce", "on-secondary-fixed-variant": "#004b73", "secondary-container": "#5bb8fe", "error-container": "#ffdad6", "surface-container-high": "#e6e8ea", "on-secondary": "#ffffff", "on-error": "#ffffff", "inverse-on-surface": "#eff1f3", "on-tertiary": "#ffffff", "secondary": "#006398", "surface-variant": "#e0e3e5", "on-secondary-container": "#00476e", "primary-container": "#0f5e59", "surface-dim": "#d8dadc", "tertiary-container": "#691cda", "outline-variant": "#bec9c7", "surface-container": "#eceef0", "secondary-fixed": "#cce5ff", "on-error-container": "#93000a", "on-tertiary-container": "#d4beff", "inverse-surface": "#2d3133", "secondary-fixed-dim": "#93ccff", "surface-container-highest": "#e0e3e5", "surface-bright": "#f7f9fb", "surface": "#f7f9fb", "error": "#ba1a1a", "tertiary": "#4e00ad", "on-primary": "#ffffff" }, "borderRadius": { "DEFAULT": "0.25rem", "lg": "0.5rem", "xl": "0.75rem", "full": "9999px" }, "spacing": {}, "fontFamily": { "headline": [ "Space Grotesk" ], "display": [ "Space Grotesk" ], "body": [ "IBM Plex Sans" ], "label": [ "IBM Plex Sans" ] }, "fontSize": {} } } }</script></head><body class="bg-surface font-body text-on-surface min-h-screen"><header class="fixed top-0 left-0 right-0 h-[52px] bg-surface-container-lowest z-50 shadow-[0_1px_8px_rgba(0,0,0,0.04)] px-4 flex items-center justify-between gap-4"><div class="flex items-center gap-3 shrink-0"><button class="w-8 h-8 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface flex items-center justify-center transition-colors" title="Toggle sidebar" type="button"><span class="material-symbols-outlined text-[18px]">left_panel_close</span></button><div class="flex items-center gap-2"><div class="w-7 h-7 rounded-lg bg-primary text-on-primary flex items-center justify-center relative"><span class="material-symbols-outlined text-[16px]">hub</span><span class="material-symbols-outlined text-[10px] absolute text-black">favorite</span></div><span class="font-headline font-bold text-base tracking-tight text-on-surface">Net<span class="bg-[#0A315A] text-white px-1 rounded">Med</span><span class="text-[#F01D09] italic font-bold">Ex</span></span><span class="text-[10px] font-headline font-bold px-1.5 py-0.5 rounded-full bg-emerald-500 text-on-primary leading-none">V2</span></div><div class="h-4 w-[1px] bg-outline-variant"></div><div class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-container text-on-surface-variant text-xs"><span class="material-symbols-outlined text-[14px] text-primary-container">science</span><span class="font-medium text-on-surface truncate max-w-[280px]">Metformin + Osimertinib resistance in NSCLC</span><span class="font-mono text-[11px] text-outline px-1.5 py-0.2 rounded-full bg-surface-container-lowest">50 papers</span></div></div><div class="flex items-center justify-center shrink-0"><div class="flex items-center p-0.5 bg-surface-container rounded-lg"><button class="px-3 py-1 rounded-md text-xs font-medium bg-surface-container-lowest text-primary-container shadow-[0_1px_4px_rgba(0,0,0,0.04)] flex items-center gap-1.5" type="button"><span class="w-1.5 h-1.5 rounded-full bg-primary-container"></span>Focus View <span class="font-mono text-[11px] text-outline">(26/207)</span></button><button class="px-3 py-1 rounded-md text-xs font-medium text-on-surface-variant hover:text-on-surface transition-colors flex items-center gap-1" type="button">Full Graph</button></div></div><div class="flex items-center gap-2 shrink-0"><button class="h-8 px-3 rounded-lg bg-primary-container hover:bg-primary text-on-primary text-xs font-medium flex items-center gap-1.5 transition-colors" type="button"><span class="material-symbols-outlined text-[16px]">auto_awesome</span><span>Synthesize Answer from View</span></button><div class="h-4 w-[1px] bg-outline-variant"></div><button class="w-8 h-8 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface flex items-center justify-center transition-colors" title="Export Analysis" type="button"><span class="material-symbols-outlined text-[18px]">download</span></button><button class="w-8 h-8 rounded-lg bg-surface-container hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface flex items-center justify-center transition-colors" title="Workspace Settings" type="button"><span class="material-symbols-outlined text-[18px]">settings</span></button><div class="w-8 h-8 rounded-full bg-primary flex items-center justify-center"><span class="material-symbols-outlined text-on-primary text-[18px]">person</span></div></div></header><aside class="fixed left-0 top-[52px] bottom-0 w-16 bg-surface-container-lowest z-40 flex flex-col items-center justify-between py-4 px-2 border-r border-surface-container"><div class="space-y-4 flex flex-col items-center"><button class="w-10 h-10 rounded-lg hover:bg-surface-container flex items-center justify-center text-on-surface-variant" title="Expand Sidebar"><span class="material-symbols-outlined">chevron_right</span></button><nav class="space-y-2 flex flex-col items-center"><a class="w-10 h-10 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" href="#" title="Knowledge Graph Explorer"><span class="material-symbols-outlined text-[20px]">account_tree</span></a><a class="w-10 h-10 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" href="#" title="Causal Paths &amp; Evidence"><span class="material-symbols-outlined text-[20px]">route</span></a><a class="w-10 h-10 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" href="#" title="Literature Consensus"><span class="material-symbols-outlined text-[20px]">menu_book</span></a><a class="w-10 h-10 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" href="#" title="Target &amp; Pathway Profiler"><span class="material-symbols-outlined text-[20px]">biotech</span></a><a class="w-10 h-10 rounded-lg flex items-center justify-center text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-all" href="#" title="Synthesis Reports"><span class="material-symbols-outlined text-[20px]">article</span></a></nav></div><div class="w-10 h-10 rounded-lg bg-surface-container flex items-center justify-center text-primary-container font-mono text-[10px] font-semibold" title="Active Corpus v2.4-MED">v2.4</div></aside><div class="pl-16"><main class="w-full pt-[52px] min-h-screen bg-surface"><div class="flex flex-col w-full pb-16 bg-[#F8FAFC]">
+<!-- Top Utility Bar Override / Extension if needed, but App shell already provides header. Let's make sure the content fits nicely. -->
+<div class="max-w-[860px] mx-auto w-full px-6 pt-12 pb-16">
+<!-- Hero Section -->
+<div class="text-center space-y-3 mb-10">
+<div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-surface-container text-on-surface-variant text-xs font-mono font-medium">
+<span class="material-symbols-outlined text-[14px] text-primary-container">neurology</span>
+<span>Advanced Biomedical Knowledge Engine</span>
+</div>
+<h1 class="font-headline text-3xl md:text-4xl font-bold tracking-tight text-on-surface">
+        Biomedical Knowledge Graph &amp; Causal Reasoning
+      </h1>
+<p class="text-on-surface-variant text-sm md:text-base max-w-[620px] mx-auto">
+        Explore causal mechanisms, protein interactions, and literature evidence pipelines across multi-modal corpora.
+      </p>
+</div>
+<!-- Elevated White Composer Card -->
+<div class="bg-surface-container-lowest rounded-xl shadow-[0_4px_20px_rgba(0,0,0,0.03)] p-6 md:p-8 space-y-6">
+<!-- Segmented Input Mode Tabs -->
+<div class="flex flex-wrap items-center gap-1.5 p-1 bg-surface-container rounded-lg">
+<button class="flex-1 min-w-[120px] py-2 px-3 rounded-md text-xs font-medium bg-surface-container-lowest text-primary-container shadow-[0_1px_4px_rgba(0,0,0,0.04)] text-center transition-all" type="button">
+          Natural Language
+        </button>
+<button class="flex-1 min-w-[120px] py-2 px-3 rounded-md text-xs font-medium text-on-surface-variant hover:text-on-surface text-center transition-all" type="button">
+          PubMed Query
+        </button>
+<button class="flex-1 min-w-[120px] py-2 px-3 rounded-md text-xs font-medium text-on-surface-variant hover:text-on-surface text-center transition-all" type="button">
+          Gene List
+        </button>
+<button class="flex-1 min-w-[120px] py-2 px-3 rounded-md text-xs font-medium text-on-surface-variant hover:text-on-surface text-center transition-all" type="button">
+          PMIDs
+        </button>
+<button class="flex-1 min-w-[120px] py-2 px-3 rounded-md text-xs font-medium text-on-surface-variant hover:text-on-surface text-center transition-all" type="button">
+          Upload PubTator
+        </button>
+</div>
+<!-- Multiline Query Input -->
+<div class="relative">
+<textarea class="w-full p-4 rounded-lg bg-surface-container-low text-on-surface text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 resize-none font-body placeholder:text-outline" placeholder="Enter biomedical query or hypothesis..." rows="3">How does metformin overcome osimertinib resistance in non-small cell lung cancer (NSCLC) through intermediate signaling pathways?</textarea>
+<div class="absolute bottom-3 right-3 flex items-center gap-2">
+<span class="text-[11px] font-mono text-outline">132 / 1000 chars</span>
+</div>
+</div>
+<!-- Example Prompt Chips -->
+<div class="space-y-2">
+<span class="text-[11px] font-mono uppercase tracking-wider text-outline">Suggested Clinical Hypotheses</span>
+<div class="flex flex-wrap gap-2">
+<button class="px-3 py-1.5 rounded-full bg-surface-container-low hover:bg-surface-container text-on-surface-variant text-xs transition-colors flex items-center gap-1.5" type="button">
+<span class="material-symbols-outlined text-[14px] text-primary-container">bolt</span>
+<span>EGFR T790M mutation pathways</span>
+</button>
+<button class="px-3 py-1.5 rounded-full bg-surface-container-low hover:bg-surface-container text-on-surface-variant text-xs transition-colors flex items-center gap-1.5" type="button">
+<span class="material-symbols-outlined text-[14px] text-primary-container">bolt</span>
+<span>AMPK activation vs mTOR inhibition</span>
+</button>
+<button class="px-3 py-1.5 rounded-full bg-surface-container-low hover:bg-surface-container text-on-surface-variant text-xs transition-colors flex items-center gap-1.5" type="button">
+<span class="material-symbols-outlined text-[14px] text-primary-container">bolt</span>
+<span>PD-L1 expression in lung adenocarcinoma</span>
+</button>
+</div>
+</div>
+<!-- Action Footer -->
+<div class="flex items-center justify-between pt-4">
+<div class="flex items-center gap-2 text-xs text-on-surface-variant">
+<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+<span>Knowledge Graph Engine v2.4 Ready</span>
+</div>
+<button class="h-10 px-6 rounded-lg bg-primary-container hover:bg-primary text-on-primary text-xs font-medium flex items-center gap-2 shadow-sm transition-all" type="button">
+<span class="material-symbols-outlined text-[18px]">account_tree</span>
+<span>Build Knowledge Graph</span>
+</button>
+</div>
+</div>
+<!-- Compact 3-Column Pipeline Options Grid -->
+<div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-8">
+<!-- Card 1 -->
+<div class="bg-surface-container-lowest rounded-xl p-5 space-y-3 shadow-[0_2px_12px_rgba(0,0,0,0.02)]">
+<div class="flex items-center justify-between">
+<div class="w-8 h-8 rounded-lg bg-surface-container flex items-center justify-center text-primary-container">
+<span class="material-symbols-outlined text-[18px]">menu_book</span>
+</div>
+<span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant">Step 01</span>
+</div>
+<div>
+<h3 class="font-headline font-semibold text-sm text-on-surface">Literature &amp; NER</h3>
+<p class="text-xs text-on-surface-variant mt-0.5">Extraction &amp; Normalization</p>
+</div>
+<div class="pt-2 space-y-2 border-t border-surface-container">
+<div class="flex items-center justify-between text-xs">
+<span class="text-outline">Max Articles</span>
+<span class="font-mono font-medium text-on-surface">50 papers</span>
+</div>
+<div class="flex items-center justify-between text-xs">
+<span class="text-outline">Pipeline Engine</span>
+<span class="font-medium text-primary-container">PubTator3</span>
+</div>
+<div class="flex items-center justify-between text-xs">
+<span class="text-outline">HGNC Gap-Fill</span>
+<span class="font-medium text-emerald-600">Enabled</span>
+</div>
+</div>
+</div>
+<!-- Card 2 -->
+<div class="bg-surface-container-lowest rounded-xl p-5 space-y-3 shadow-[0_2px_12px_rgba(0,0,0,0.02)]">
+<div class="flex items-center justify-between">
+<div class="w-8 h-8 rounded-lg bg-surface-container flex items-center justify-center text-primary-container">
+<span class="material-symbols-outlined text-[18px]">route</span>
+</div>
+<span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant">Step 02</span>
+</div>
+<div>
+<h3 class="font-headline font-semibold text-sm text-on-surface">Causal Edge Extraction</h3>
+<p class="text-xs text-on-surface-variant mt-0.5">Semantic Analysis &amp; Verifier</p>
+</div>
+<div class="pt-2 space-y-2 border-t border-surface-container">
+<div class="flex items-center justify-between text-xs">
+<span class="text-outline">Semantic LLM</span>
+<span class="font-medium text-on-surface">MedLLaMA-7B</span>
+</div>
+<div class="flex items-center justify-between text-xs">
+<span class="text-outline">Direction Verifier</span>
+<span class="font-medium text-emerald-600">Active</span>
+</div>
+<div class="flex items-center justify-between text-xs">
+<span class="text-outline">SQLite Cache</span>
+<span class="font-medium text-emerald-600">Persistent</span>
+</div>
+</div>
+</div>
+<!-- Card 3 -->
+<div class="bg-surface-container-lowest rounded-xl p-5 space-y-3 shadow-[0_2px_12px_rgba(0,0,0,0.02)]">
+<div class="flex items-center justify-between">
+<div class="w-8 h-8 rounded-lg bg-surface-container flex items-center justify-center text-primary-container">
+<span class="material-symbols-outlined text-[18px]">auto_awesome</span>
+</div>
+<span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant">Step 03</span>
+</div>
+<div>
+<h3 class="font-headline font-semibold text-sm text-on-surface">LLM &amp; Report Output</h3>
+<p class="text-xs text-on-surface-variant mt-0.5">Synthesis &amp; Localization</p>
+</div>
+<div class="pt-2 space-y-2 border-t border-surface-container">
+<div class="flex items-center justify-between text-xs">
+<span class="text-outline">Model Selector</span>
+<span class="font-mono font-medium text-primary-container">GPT-4o Medical</span>
+</div>
+<div class="flex items-center justify-between text-xs">
+<span class="text-outline">Reply Language</span>
+<span class="font-medium text-on-surface">English / 繁體中文</span>
+</div>
+<div class="flex items-center justify-between text-xs">
+<span class="text-outline">Export Formats</span>
+<span class="font-medium text-on-surface">PDF, JSON, CSV</span>
+</div>
+</div>
+</div>
+</div>
+<!-- Bottom 'Recent Analyses' Card -->
+<div class="mt-8 bg-surface-container-lowest rounded-xl p-6 space-y-4 shadow-[0_2px_12px_rgba(0,0,0,0.02)]">
+<div class="flex items-center justify-between">
+<div class="flex items-center gap-2">
+<span class="material-symbols-outlined text-primary-container text-[20px]">history</span>
+<h2 class="font-headline font-semibold text-base text-on-surface">Recent Biomedical Analyses</h2>
+</div>
+<button class="text-xs text-primary-container font-medium hover:underline flex items-center gap-1" type="button">
+<span>View All History</span>
+<span class="material-symbols-outlined text-[14px]">arrow_forward</span>
+</button>
+</div>
+<div class="space-y-2">
+<!-- Row 1 -->
+<div class="flex items-center justify-between p-3 rounded-lg bg-surface-container-low hover:bg-surface-container transition-colors gap-4">
+<div class="min-w-0 flex-1 space-y-1">
+<h4 class="text-xs font-semibold text-on-surface truncate">Metformin + Osimertinib resistance in NSCLC</h4>
+<div class="flex items-center gap-2 flex-wrap">
+<span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface-container-lowest text-outline">50 papers</span>
+<span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface-container-lowest text-outline">142 nodes</span>
+<span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface-container-lowest text-outline">207 edges</span>
+</div>
+</div>
+<div class="flex items-center gap-4 shrink-0">
+<span class="font-mono text-[11px] text-outline hidden md:inline">2 hours ago</span>
+<button class="px-3 py-1.5 rounded-lg bg-surface-container-lowest hover:bg-primary-container hover:text-on-primary text-on-surface text-xs font-medium shadow-sm transition-all flex items-center gap-1" type="button">
+<span>Open Workspace</span>
+<span class="material-symbols-outlined text-[14px]">open_in_new</span>
+</button>
+</div>
+</div>
+<!-- Row 2 -->
+<div class="flex items-center justify-between p-3 rounded-lg bg-surface-container-low hover:bg-surface-container transition-colors gap-4">
+<div class="min-w-0 flex-1 space-y-1">
+<h4 class="text-xs font-semibold text-on-surface truncate">PD-1 checkpoint inhibitor synergy with gut microbiome</h4>
+<div class="flex items-center gap-2 flex-wrap">
+<span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface-container-lowest text-outline">34 papers</span>
+<span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface-container-lowest text-outline">89 nodes</span>
+<span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface-container-lowest text-outline">114 edges</span>
+</div>
+</div>
+<div class="flex items-center gap-4 shrink-0">
+<span class="font-mono text-[11px] text-outline hidden md:inline">Yesterday</span>
+<button class="px-3 py-1.5 rounded-lg bg-surface-container-lowest hover:bg-primary-container hover:text-on-primary text-on-surface text-xs font-medium shadow-sm transition-all flex items-center gap-1" type="button">
+<span>Open Workspace</span>
+<span class="material-symbols-outlined text-[14px]">open_in_new</span>
+</button>
+</div>
+</div>
+<!-- Row 3 -->
+<div class="flex items-center justify-between p-3 rounded-lg bg-surface-container-low hover:bg-surface-container transition-colors gap-4">
+<div class="min-w-0 flex-1 space-y-1">
+<h4 class="text-xs font-semibold text-on-surface truncate">KRAS G12C covalent inhibitors in colorectal cancer</h4>
+<div class="flex items-center gap-2 flex-wrap">
+<span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface-container-lowest text-outline">28 papers</span>
+<span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface-container-lowest text-outline">64 nodes</span>
+<span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-surface-container-lowest text-outline">92 edges</span>
+</div>
+</div>
+<div class="flex items-center gap-4 shrink-0">
+<span class="font-mono text-[11px] text-outline hidden md:inline">3 days ago</span>
+<button class="px-3 py-1.5 rounded-lg bg-surface-container-lowest hover:bg-primary-container hover:text-on-primary text-on-surface text-xs font-medium shadow-sm transition-all flex items-center gap-1" type="button">
+<span>Open Workspace</span>
+<span class="material-symbols-outlined text-[14px]">open_in_new</span>
+</button>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div></main></div></body></html>
