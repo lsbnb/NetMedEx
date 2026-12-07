@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dash_bootstrap_components as dbc
 from dash import dcc, html
 
 from webapp.components.utils import generate_param_title
@@ -35,11 +36,11 @@ fcose_repulsion = html.Div(
         ),
         dcc.Slider(
             id="fcose-node-repulsion",
-            min=10000,
-            max=200000,
-            step=5000,
-            value=45000,
-            marks={10000: "10k", 45000: "45k", 100000: "100k", 200000: "200k"},
+            min=20000,
+            max=300000,
+            step=10000,
+            value=90000,
+            marks={20000: "20k", 90000: "90k", 180000: "180k", 300000: "300k"},
             tooltip={"placement": "bottom", "always_visible": True},
         ),
     ],
@@ -181,6 +182,22 @@ core_connect = html.Div(
                 ),
             ],
             className="d-flex align-items-center mt-2",
+        ),
+        html.Div(
+            [
+                dbc.Switch(
+                    id="search-bridge-mode-toggle",
+                    label="Include indirect bridges (A → B → C) for linked pairs",
+                    value=True,
+                    className="small mb-0 mt-2",
+                ),
+                dbc.Tooltip(
+                    "Applies to Connect to Core Nodes and comma-separated queries: "
+                    "even when two entities already have a direct 1-hop edge, also include 2-hop bridging paths.",
+                    target="search-bridge-mode-toggle",
+                    placement="right",
+                ),
+            ],
         ),
         html.Div(
             id="connect-node-status",

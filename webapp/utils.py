@@ -177,12 +177,19 @@ CYTO_STYLESHEET = [
         "selector": "node",
         "style": {
             "text-valign": "center",
+            "text-halign": "center",
             "label": "data(label)",
             "shape": "data(shape)",
             "color": "data(label_color)",
             "background-color": "data(color)",
             "width": "data(node_size)",
             "height": "data(node_size)",
+            "font-size": "12px",
+            "text-wrap": "wrap",
+            "text-max-width": "110px",
+            "text-outline-color": "#ffffff",
+            "text-outline-width": "2px",
+            "text-outline-opacity": 0.85,
         },
     },
     {
@@ -206,16 +213,19 @@ CYTO_STYLESHEET = [
         "selector": "edge",
         "style": {
             "width": "data(weight)",
-            "curve-style": "haystack",
-            "haystack-radius": 0,
+            "curve-style": "bezier",
+            "control-point-step-size": 28,
+            "line-opacity": 0.62,
             "label": "data(relation_display)",
-            "font-size": "11px",
+            "font-size": "10px",
             "font-weight": "bold",
             "text-background-color": "#ffffff",
-            "text-background-opacity": 0.8,
-            "text-background-padding": "3px",
-            "color": "#000000",
+            "text-background-opacity": 0.85,
+            "text-background-padding": "2px",
+            "text-background-shape": "roundrectangle",
+            "color": "#1e293b",
             "text-rotation": "autorotate",
+            "min-zoomed-font-size": 10,
         },
     },
     {
@@ -240,7 +250,42 @@ CYTO_STYLESHEET = [
         },
     },
     {
-        "selector": "edge[primary_relation = 'activates'], edge[primary_relation = 'increases'], edge[primary_relation = 'upregulates'], edge[primary_relation = 'induces'], edge[primary_relation = 'enhances'], edge[primary_relation = 'promotes'], edge[primary_relation = 'stimulates'], edge[primary_relation = 'treats'], edge[primary_relation = 'prevents'], edge[primary_relation = 'cures'], edge[primary_relation = 'ameliorates']",
+        "selector": "edge[edge_type = 'node'], edge[primary_relation = 'co-mention'], edge[primary_relation = 'co_mention']",
+        "style": {
+            "line-color": "#6c757d",
+            "target-arrow-color": "#6c757d",
+            "source-arrow-color": "#6c757d",
+            "line-style": "dashed",
+            "line-dash-pattern": [6, 3],
+            "line-opacity": 0.38,
+        },
+    },
+    {
+        "selector": "edge[primary_relation = 'associated_with'], edge[primary_relation = 'related_to'], edge[primary_relation = 'correlates_with'], edge[primary_relation = 'correlated_with'], edge[primary_relation = 'interacts_with'], edge[primary_relation = 'interacts'], edge[primary_relation = 'binds_to'], edge[primary_relation = 'co_occurs_with'], edge[primary_relation = 'co_occurs'], edge[primary_relation = 'co-occurs'], edge[primary_relation = 'complex_with'], edge[primary_relation = 'complexes_with'], edge[primary_relation = 'homolog_to']",
+        "style": {
+            "line-color": "#b85000",
+            "target-arrow-color": "#b85000",
+            "source-arrow-color": "#b85000",
+        },
+    },
+    {
+        "selector": "edge[primary_relation = 'regulates'], edge[primary_relation = 'modulates'], edge[primary_relation = 'modifies'], edge[primary_relation = 'targets'], edge[primary_relation = 'expresses'], edge[primary_relation = 'affects'], edge[primary_relation = 'controls'], edge[primary_relation = 'mediates'], edge[primary_relation = 'influences'], edge[primary_relation = 'alters'], edge[primary_relation = 'changes']",
+        "style": {
+            "line-color": "#0d6efd",
+            "target-arrow-color": "#0d6efd",
+            "source-arrow-color": "#0d6efd",
+        },
+    },
+    {
+        "selector": "edge[primary_relation = 'treats'], edge[primary_relation = 'cures'], edge[primary_relation = 'ameliorates'], edge[primary_relation = 'alleviates'], edge[primary_relation = 'relieves'], edge[primary_relation = 'therapeutic'], edge[primary_relation = 'causes'], edge[primary_relation = 'leads_to']",
+        "style": {
+            "line-color": "#6f42c1",
+            "target-arrow-color": "#6f42c1",
+            "source-arrow-color": "#6f42c1",
+        },
+    },
+    {
+        "selector": "edge[primary_relation = 'activates'], edge[primary_relation = 'increases'], edge[primary_relation = 'upregulates'], edge[primary_relation = 'induces'], edge[primary_relation = 'enhances'], edge[primary_relation = 'promotes'], edge[primary_relation = 'stimulates'], edge[primary_relation = 'triggers'], edge[primary_relation = 'accelerates']",
         "style": {
             "line-color": "#28a745",
             "target-arrow-color": "#28a745",
@@ -248,7 +293,7 @@ CYTO_STYLESHEET = [
         },
     },
     {
-        "selector": "edge[primary_relation = 'inhibits'], edge[primary_relation = 'decreases'], edge[primary_relation = 'downregulates'], edge[primary_relation = 'suppresses'], edge[primary_relation = 'represses'], edge[primary_relation = 'blocks'], edge[primary_relation = 'causes'], edge[primary_relation = 'triggers']",
+        "selector": "edge[primary_relation = 'inhibits'], edge[primary_relation = 'decreases'], edge[primary_relation = 'downregulates'], edge[primary_relation = 'suppresses'], edge[primary_relation = 'represses'], edge[primary_relation = 'blocks'], edge[primary_relation = 'attenuates'], edge[primary_relation = 'reduces'], edge[primary_relation = 'prevents'], edge[primary_relation = 'reverses']",
         "style": {
             "line-color": "#dc3545",
             "target-arrow-color": "#dc3545",
@@ -256,11 +301,14 @@ CYTO_STYLESHEET = [
         },
     },
     {
-        "selector": "edge[edge_type = 'node']",
+        "selector": "edge.netmedex-edge-hover, edge:selected",
         "style": {
-            "line-style": "dashed",
-            "line-dash-pattern": [6, 3],
-            "opacity": 0.65,
+            "line-opacity": 1,
+            "min-zoomed-font-size": 0,
+            "label": "data(relation_display)",
+            "font-size": "11px",
+            "text-background-opacity": 0.95,
+            "z-index": 9990,
         },
     },
     {

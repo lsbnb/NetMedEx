@@ -80,6 +80,84 @@ def _component_block(graph: nx.Graph, nodes: list, seed: int, iterations: int) -
     return pos / radius * 0.5 * np.sqrt(len(nodes))
 
 
+def resolve_overlaps(
+    graph: nx.Graph,
+    pos: dict,
+    *,
+    min_gap: float = 24.0,
+    max_iter: int = 35,
+    pin_nodes: set | None = None,
+) -> dict:
+    """Deterministically separate nodes whose rendered body/label boxes overlap.
+
+    Nodes are processed in canonical sorted order so the output is completely
+    independent of graph insertion order. Skips graphs with <2 or >700 placed nodes.
+    """
+    nodes = sorted((n for n in graph.nodes if n in pos), key=str)
+    n_cnt = len(nodes)
+    if n_cnt == 0:
+        return {}
+    if n_cnt == 1 or n_cnt > 700:
+        return {n: np.asarray(pos[n], dtype=float).copy() for n in nodes}
+
+    coords = np.array([[float(pos[n][0]), float(pos[n][1])] for n in nodes], dtype=np.float64)
+    degs = [graph.degree(n) for n in nodes]
+    min_deg = min(degs)
+    max_deg = max(degs)
+    pinned = set(pin_nodes) if pin_nodes else set()
+    pin_mask = np.array([n in pinned for n in nodes], dtype=bool)
+
+    hx = np.empty(n_cnt, dtype=np.float64)
+    hy = np.empty(n_cnt, dtype=np.float64)
+    for i, node in enumerate(nodes):
+        if max_deg == min_deg:
+            diam = 25.0
+        else:
+            diam = 25.0 + ((degs[i] - min_deg) / (max_deg - min_deg)) * 40.0
+        name = str(graph.nodes[node].get("name") or node)
+        max_label_w = min(len(name) * 6.5, 115.0)
+        lines = min(3, max(1, (len(name) + 13) // 14))
+        hx[i] = max(diam * 0.5, max_label_w * 0.5) + min_gap * 0.5
+        hy[i] = max(diam * 0.5, lines * 9.0) + min_gap * 0.5
+
+    hx_sum = hx[:, None] + hx[None, :]
+    hy_sum = hy[:, None] + hy[None, :]
+    idx = np.arange(n_cnt)
+    tie_sign = np.where(idx[:, None] < idx[None, :], -1.0, 1.0)
+    np.fill_diagonal(tie_sign, 0.0)
+
+    for _ in range(max_iter):
+        dx = coords[:, 0:1] - coords[None, :, 0]
+        dy = coords[:, 1:2] - coords[None, :, 1]
+        ox = hx_sum - np.abs(dx)
+        oy = hy_sum - np.abs(dy)
+        overlap = (ox > 0.0) & (oy > 0.0)
+        np.fill_diagonal(overlap, False)
+        if not np.any(overlap):
+            break
+        max_pen = float(np.max(np.minimum(ox, oy)[overlap]))
+        if max_pen < 1.0:
+            break
+
+        push_x = overlap & (ox <= oy)
+        push_y = overlap & (ox > oy)
+
+        sx = np.where(dx == 0.0, tie_sign, np.sign(dx))
+        sy = np.where(dy == 0.0, tie_sign, np.sign(dy))
+
+        # Double push on unpinned partner when paired with a pinned node.
+        weight = np.where(pin_mask[None, :] & ~pin_mask[:, None], 1.0, 0.5)
+        shift_x = np.where(push_x, sx * ox * weight, 0.0).sum(axis=1)
+        shift_y = np.where(push_y, sy * oy * weight, 0.0).sum(axis=1)
+
+        disp = np.column_stack((shift_x, shift_y)) * 0.45
+        if np.any(pin_mask):
+            disp[pin_mask] = 0.0
+        coords += disp
+
+    return {n: coords[i] for i, n in enumerate(nodes)}
+
+
 def force_directed_layout(
     graph: nx.Graph, scale: float | None = None, seed: int = LAYOUT_SEED, iterations: int | None = None
 ) -> dict:
@@ -124,7 +202,37 @@ def force_directed_layout(
     pos = np.vstack([b for _, b in blocks])
     if len(nodes) > 1:
         pos = nx.rescale_layout(pos, scale=scale)
-    return dict(zip(nodes, pos, strict=True))
+    pos_dict = dict(zip(nodes, pos, strict=True))
+    if 1 < len(nodes) <= 500:
+        if len(components) == 1:
+            pos_dict = resolve_overlaps(undirected, pos_dict, min_gap=18.0, max_iter=25)
+        else:
+            main_comp = components[0]
+            main_pos = resolve_overlaps(
+                undirected.subgraph(main_comp), {n: pos_dict[n] for n in main_comp}, min_gap=18.0, max_iter=25
+            )
+            pos_dict.update(main_pos)
+            main_coords = np.array([pos_dict[n] for n in main_comp], dtype=np.float64)
+            mx0, my0 = main_coords.min(axis=0)
+            mx1, my1 = main_coords.max(axis=0)
+            pack_width = max(mx1 - mx0, 200.0)
+            pack_gap = 45.0
+            cx, cy, rh = mx0, my1 + pack_gap, 0.0
+            for comp in components[1:]:
+                sub_pos = resolve_overlaps(
+                    undirected.subgraph(comp), {n: pos_dict[n] for n in comp}, min_gap=18.0, max_iter=20
+                )
+                coords = np.array([sub_pos[n] for n in comp], dtype=np.float64)
+                bx0, by0 = coords.min(axis=0)
+                w, h = coords.max(axis=0) - (bx0, by0)
+                if cx > mx0 and cx + w > mx0 + pack_width:
+                    cx, cy, rh = mx0, cy + rh + pack_gap, 0.0
+                shifted = coords - (bx0, by0) + (cx, cy)
+                for idx_c, n in enumerate(comp):
+                    pos_dict[n] = shifted[idx_c]
+                cx += w + pack_gap
+                rh = max(rh, h)
+    return pos_dict
 
 
 def positions_from_reference(graph: nx.Graph, reference: dict) -> dict:

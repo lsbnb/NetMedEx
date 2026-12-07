@@ -132,6 +132,37 @@ def test_layout_runs_only_when_sent():
     ]
     (cy,) = calls
     assert {k.arg: getattr(k.value, "value", None) for k in cy.keywords}["autoRefreshLayout"] is False
-    cfg = get_layout_config("fcose", 45000, node_count=50)
+    cfg = get_layout_config("fcose", 90000, node_count=50)
     a, b = run_layout(cfg), run_layout(cfg)
     assert a["name"] == "fcose" and "_run" in a and a is not b and "_run" not in cfg
+
+
+def test_single_anchor_zero_origin_position_is_preserved():
+    from netmedex.cytoscape_js import create_cytoscape_node
+
+    node = create_cytoscape_node(("anc", {"type": "Disease", "name": "ad", "pos": (0.0, 0.0)}))
+    assert node["position"] == {"x": 0.0, "y": 0.0}
+
+
+def test_resolve_overlaps_separates_nodes_and_keeps_pins():
+    from netmedex.layout import resolve_overlaps
+
+    g = nx.Graph()
+    g.add_node("a", name="alzheimer's disease")
+    g.add_node("b", name="mitochondrial dysfunction")
+    g.add_node("c", name="cognitive impairment")
+    initial = {
+        "a": (0.0, 0.0),
+        "b": (4.0, 2.0),
+        "c": (8.0, -3.0),
+    }
+    res1 = resolve_overlaps(g, initial, min_gap=20.0, max_iter=35, pin_nodes={"a"})
+    res2 = resolve_overlaps(g, initial, min_gap=20.0, max_iter=35, pin_nodes={"a"})
+    assert np.allclose(res1["a"], [0.0, 0.0])
+    assert math_hypot(res1["b"], res1["a"]) > 40.0
+    assert math_hypot(res1["c"], res1["b"]) > 40.0
+    assert all(np.allclose(res1[k], res2[k]) for k in res1)
+
+
+def math_hypot(p, q):
+    return float(np.hypot(p[0] - q[0], p[1] - q[1]))

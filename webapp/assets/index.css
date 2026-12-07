@@ -663,8 +663,50 @@ a:hover {
 }
 
 .assistant-avatar {
-    background-color: #10a37f;
-    color: white;
+    width: 36px;
+    height: 36px;
+    background-color: #ffffff;
+    border: 1.5px solid #cbd5e1;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    padding: 2px;
+    overflow: hidden;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;
+}
+
+.assistant-avatar:hover {
+    transform: scale(1.16);
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.18);
+}
+
+.assistant-avatar:active {
+    transform: scale(1.22);
+}
+
+.nexia-avatar-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+}
+
+.nexia-header-icon {
+    width: 30px;
+    height: 30px;
+    object-fit: contain;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: #ffffff;
+    padding: 2px;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease;
+}
+
+.nexia-header-icon:hover {
+    transform: scale(1.18);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
+}
+
+.nexia-header-icon:active {
+    transform: scale(1.24);
 }
 
 .chat-message-user-content {
@@ -1772,7 +1814,7 @@ body.chat-strip-resizing {
     height: 100%;
     border-radius: 22px;
     border-bottom: none;
-    padding: 0 16px;
+    padding: 0 14px 0 8px;
     cursor: pointer;
     background: #0f766e;
     color: #ffffff;
@@ -1786,6 +1828,23 @@ body.chat-strip-resizing {
 .independent-floating-chat.is-assistant.is-minimized .floating-chat-header .modal-title-text,
 .independent-floating-chat.is-assistant.is-minimized .floating-chat-header .bi-chat-dots-fill {
     color: #ffffff !important;
+}
+
+.independent-floating-chat.is-assistant.is-minimized .floating-chat-header .nexia-header-icon {
+    width: 34px;
+    height: 34px;
+    background: #ffffff;
+    padding: 2px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+}
+
+.independent-floating-chat.is-assistant.is-minimized:hover .floating-chat-header .nexia-header-icon {
+    transform: scale(1.18);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+}
+
+.independent-floating-chat.is-assistant.is-minimized:active .floating-chat-header .nexia-header-icon {
+    transform: scale(1.24);
 }
 
 /* Paths named in a chat reply ("A —[inhibits]→ B", "A → B → C") are

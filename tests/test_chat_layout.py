@@ -183,3 +183,21 @@ def test_component_renders_study_badge():
     dumped = _dump(create_message_component("assistant", FULL, language="English", suggestions=["q"]))
     assert "#study-human" in dumped
     assert dumped.count("**(Human)**") == 1  # only in the copy-button text, which stays as written
+
+
+def test_circrna_seven_digit_id_not_converted_to_pmid():
+    text = "關鍵機制為 circ_0001944 / hsa_circ_0001944 / miR-1292-5p [PMID:34988204] 以及 [37248288] (GSE1234567)。"
+    order = L.cited_pmids(text)
+    assert order == ["34988204", "37248288"]
+    out = L.number_citations(text, order)
+    assert "circ_0001944" in out
+    assert "hsa_circ_0001944" in out
+    assert "GSE1234567" in out
+    assert "PMID:0001944" not in out
+    assert "[PMID:34988204]" in out
+    assert "[PMID:37248288]" in out
+
+    # Also verify create_message_component does not mangle circ_0001944
+    dumped = _dump(create_message_component("assistant", text, language="Traditional Chinese", suggestions=["q"]))
+    assert "circ_0001944" in dumped
+    assert "0001944" not in L.cited_pmids(text)

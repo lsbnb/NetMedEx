@@ -23,6 +23,9 @@ import re
 from collections import defaultdict
 
 import networkx as nx
+import numpy as np
+
+from netmedex.layout import resolve_overlaps
 
 TOP_NEIGHBOURS = 5
 BRIDGES_PER_PAIR = 2
@@ -30,6 +33,56 @@ MAX_CATEGORY_ANCHORS = 10  # a generic "microRNA" may match dozens of miRNA node
 MAX_FOCUS_PATHWAYS = 4
 MAX_FOCUS_MECHANISM_HUBS = 6
 MIN_NAME_LENGTH = 3
+
+_WORD_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+GENERIC_SPECIES_NAMES = frozenset({
+    "patient", "patients", "human", "humans", "homo sapiens",
+    "mouse", "mice", "mus musculus", "rat", "rats", "rattus", "rattus norvegicus",
+    "animal", "animals", "mammal", "mammals", "rodent", "rodents", "murine",
+    "subject", "subjects", "individual", "individuals", "participant", "participants",
+    "control", "controls", "cohort", "cohorts", "volunteer", "volunteers",
+    "donor", "donors", "men", "women", "male", "female",
+    "adult", "adults", "child", "children", "elderly",
+    "sprague-dawley", "wistar", "c57bl/6", "balb/c",
+})
+_GENERIC_SPECIES_TOKENS = frozenset({
+    "patient", "patients", "human", "humans", "mouse", "mice", "rat", "rats",
+    "murine", "rodent", "rodents",
+})
+
+GENERIC_NODE_NAMES = frozenset({
+    # Umbrella diseases/outcomes
+    "cancer", "cancers", "tumor", "tumors", "tumour", "tumours",
+    "neoplasm", "neoplasms", "malignancy", "malignancies", "carcinoma",
+    "disease", "diseases", "disorder", "disorders", "illness",
+    "syndrome", "syndromes", "symptom", "symptoms", "condition", "conditions",
+    "death", "deaths", "mortality", "survival", "toxicity", "injury",
+    "lesion", "lesions", "damage", "dysfunction", "inflammatory", "inflammation",
+    # Umbrella biological processes/pathways
+    "cellular process", "biological process", "metabolic process",
+    "gene expression", "expression", "cell death", "activity", "function",
+    "response", "regulation", "synthesis", "metabolism", "binding",
+    "signaling", "signalling", "pathway", "pathways", "mechanism", "mechanisms",
+    "effect", "effects", "growth", "development",
+    # Umbrella chemicals/interventions/herbal meta-terms
+    "drug", "drugs", "compound", "compounds", "chemical", "chemicals",
+    "agent", "agents", "molecule", "molecules", "substance", "substances",
+    "medicine", "medicines", "medication", "medications",
+    "treatment", "treatments", "therapy", "therapies",
+    "herb", "herbs", "herbal", "herbal medicine", "herbal formula",
+    "herbal extract", "plant extract", "chinese medicine",
+    "chinese herbal medicine", "traditional chinese medicine",
+    "kampo", "kampo medicine", "neuroprotective herb",
+    "active ingredient", "active ingredients", "active compound", "active compounds",
+    "metabolite", "metabolites", "lipid", "lipids",
+    "placebo", "saline", "vehicle", "buffer", "water",
+    # Umbrella genes/proteins/cells/tissues
+    "gene", "genes", "protein", "proteins", "peptide", "peptides",
+    "mrna", "rna", "dna", "cell", "cells", "cancer cell", "cancer cells",
+    "tumor cell", "tumor cells", "tissue", "tissues", "organ", "organs",
+    "blood", "serum", "plasma", "sample", "samples",
+})
 
 
 def question_texts(graph_attrs: dict) -> list[str]:
@@ -82,6 +135,42 @@ def _singular(name: str) -> str:
     return name
 
 
+def _normalize_primary_name(data: dict | None, node=None) -> str:
+    return " ".join(str((data or {}).get("name") or node or "").lower().split()).strip()
+
+
+def is_generic_species(data: dict | None, node=None) -> bool:
+    """Return True for generic host/model-organism Species nodes (e.g. patients, mice).
+
+    Medicinal plants (Ginkgo biloba, Moringa oleifera) and specific pathogens
+    (Helicobacter pylori) return False so they stay eligible as mechanistic entities.
+    """
+    name = _normalize_primary_name(data, node)
+    if not name:
+        return False
+    if name in GENERIC_SPECIES_NAMES or _singular(name) in GENERIC_SPECIES_NAMES:
+        return True
+    if str((data or {}).get("type") or "") == "Species":
+        tokens = _WORD_TOKEN_RE.findall(name)
+        if any(tok in _GENERIC_SPECIES_TOKENS for tok in tokens):
+            return True
+    return False
+
+
+def is_generic_node(data: dict | None, node=None) -> bool:
+    """Return True for overly generic host or umbrella nodes."""
+    name = _normalize_primary_name(data, node)
+    if not name:
+        return True
+    if is_generic_species(data, node):
+        return True
+    return name in GENERIC_NODE_NAMES or _singular(name) in GENERIC_NODE_NAMES
+
+
+def _norm_tokens(term: str) -> set[str]:
+    return {_singular(tok) for tok in _WORD_TOKEN_RE.findall(term.lower())}
+
+
 def _whole_word(stem: str) -> re.Pattern:
     """Whole-word match of a name in singular or plural form."""
     if stem.endswith("y") and len(stem) > 3:
@@ -108,6 +197,7 @@ def find_question_anchors(graph: nx.Graph, texts: list[str] | None = None) -> se
         return set()
 
     literal, substring = set(), set()
+    matched_stems: dict = defaultdict(set)
     for node, data in graph.nodes(data=True):
         if _is_community(node):
             continue
@@ -116,8 +206,35 @@ def find_question_anchors(graph: nx.Graph, texts: list[str] | None = None) -> se
         # Cheap prefilter; "therapy" must also pass for "therapies".
         if any(n in text for n in [*names, *(t[:-1] if t.endswith("y") else t for t in stems)]):
             substring.add(node)
-            if any(_whole_word(n).search(text) for n in stems):
+            hits = {s for s in stems if _whole_word(s).search(text)}
+            if hits:
                 literal.add(node)
+                matched_stems[node].update(hits)
+
+    # Prune incidental generic Species (e.g., "patients" when disease/drug anchors exist)
+    # and subsumed generic anchors (e.g., "cancer" when "liver cancer" is also matched).
+    specific_nodes = [n for n in literal if not is_generic_node(graph.nodes[n], n)]
+    if specific_nodes:
+        specific_token_sets = [
+            _norm_tokens(t)
+            for n in specific_nodes
+            for t in matched_stems.get(n, set())
+            if t
+        ]
+        pruned_literal = set()
+        for n in literal:
+            data = graph.nodes[n]
+            if is_generic_species(data, n):
+                continue
+            if is_generic_node(data, n):
+                stems_n = [t for t in matched_stems.get(n, set()) if t]
+                if stems_n and all(
+                    any(_norm_tokens(t) < spec_tokens for spec_tokens in specific_token_sets)
+                    for t in stems_n
+                ):
+                    continue
+            pruned_literal.add(n)
+        literal = pruned_literal
 
     # Category expansion from the existing matcher, minus its substring hits.
     category = PubTatorGraphBuilder.find_query_anchor_nodes(graph, text) - substring
@@ -135,6 +252,11 @@ def _strength(data: dict) -> float:
     return float(weight) if isinstance(weight, int | float) else 0.0
 
 
+def _specific_strength(graph: nx.Graph, u, v) -> float:
+    """Evidence strength mildly dampened by neighbor degree so generic mega-hubs lose ties."""
+    return _strength(graph[u][v]) / (1.0 + 0.12 * math.log1p(graph.degree(v)))
+
+
 def focus_node_set(graph: nx.Graph, anchors: set, top_k: int = TOP_NEIGHBOURS) -> set:
     """Anchors, the best A-B-C bridges between anchor pairs, and each anchor's
     top-k neighbours by evidence strength."""
@@ -143,20 +265,45 @@ def focus_node_set(graph: nx.Graph, anchors: set, top_k: int = TOP_NEIGHBOURS) -
     anchor_list = sorted(anchors, key=str)
     for i, a in enumerate(anchor_list):
         for b in anchor_list[i + 1 :]:
-            common = set(graph[a]) & set(graph[b])
-            common -= anchors
+            common = {
+                m
+                for m in (set(graph[a]) & set(graph[b])) - anchors
+                if not _is_community(m) and not is_generic_node(graph.nodes[m], m)
+            }
             ranked = sorted(
                 common,
-                key=lambda m: (-min(_strength(graph[a][m]), _strength(graph[b][m])), str(m)),
+                key=lambda m: (
+                    -min(_specific_strength(graph, a, m), _specific_strength(graph, b, m)),
+                    str(m),
+                ),
             )
             nodes.update(ranked[:BRIDGES_PER_PAIR])
     for a in anchor_list:
-        ranked = sorted(graph[a], key=lambda m: (-_strength(graph[a][m]), str(m)))
-        nodes.update(m for m in ranked[:top_k] if not _is_community(m))
+        specific_nbrs = sorted(
+            (
+                m
+                for m in graph[a]
+                if not _is_community(m) and not is_generic_node(graph.nodes[m], m)
+            ),
+            key=lambda m: (-_specific_strength(graph, a, m), str(m)),
+        )
+        if specific_nbrs:
+            nodes.update(specific_nbrs[:top_k])
+        elif top_k >= 1:
+            fallback_nbrs = sorted(
+                (m for m in graph[a] if not _is_community(m)),
+                key=lambda m: (-_strength(graph[a][m]), str(m)),
+            )
+            if fallback_nbrs:
+                nodes.add(fallback_nbrs[0])
     if top_k >= 2 and anchor_list:
         one_hop = set()
         for a in anchor_list:
-            one_hop.update(m for m in graph[a] if m not in nodes and not _is_community(m))
+            one_hop.update(
+                m
+                for m in graph[a]
+                if m not in nodes and not _is_community(m) and not is_generic_node(graph.nodes[m], m)
+            )
         pathway_hits = sorted(
             (n for n in one_hop if graph.nodes[n].get("type") == "Pathway"),
             key=lambda n: (
@@ -168,6 +315,10 @@ def focus_node_set(graph: nx.Graph, anchors: set, top_k: int = TOP_NEIGHBOURS) -
         )
         nodes.update(pathway_hits[:MAX_FOCUS_PATHWAYS])
         one_hop -= set(pathway_hits[:MAX_FOCUS_PATHWAYS])
+        anchor_link_count = {
+            n: sum(1 for a in anchor_list if graph.has_edge(a, n))
+            for n in one_hop
+        }
         hub_hits = sorted(
             (
                 n
@@ -177,8 +328,9 @@ def focus_node_set(graph: nx.Graph, anchors: set, top_k: int = TOP_NEIGHBOURS) -
             ),
             key=lambda n: (
                 -int(bool(graph.nodes[n].get("is_shared_core"))),
+                -anchor_link_count[n],
                 -_article_count(graph.nodes[n]),
-                -graph.degree(n),
+                -min(graph.degree(n), 25),
                 str(n),
             ),
         )
@@ -186,13 +338,100 @@ def focus_node_set(graph: nx.Graph, anchors: set, top_k: int = TOP_NEIGHBOURS) -
     return nodes
 
 
-def radial_layout(graph: nx.Graph, anchors: set, spacing: float = 150.0) -> dict:
+def _relax_radial_positions(
+    graph: nx.Graph,
+    pos: dict,
+    anchors: list,
+    spacing: float,
+    iterations: int = 40,
+) -> dict:
+    """Short-range constrained force relaxation + overlap removal for radial_layout.
+
+    Keeps the concentric ring structure recognizable while allowing connected
+    neighbours on the same or adjacent rings to pull closer and separate colliding
+    labels, reducing cross-center chords without breaking anchor centrality.
+    """
+    nodes = sorted(pos, key=str)
+    n_cnt = len(nodes)
+    if n_cnt < 2 or n_cnt > 300:
+        return {n: (float(pos[n][0]), float(pos[n][1])) for n in nodes}
+
+    coords = np.array([[float(pos[n][0]), float(pos[n][1])] for n in nodes], dtype=np.float64)
+    r_target = np.hypot(coords[:, 0], coords[:, 1])
+    anchor_set = set(anchors)
+    is_anchor = np.array([n in anchor_set for n in nodes], dtype=bool)
+
+    undirected = graph.to_undirected(as_view=True) if graph.is_directed() else graph
+    adj = nx.to_numpy_array(undirected, nodelist=nodes, weight=None, dtype=np.float64)
+    np.fill_diagonal(adj, 0.0)
+    adj = np.minimum(adj + adj.T, 1.0)
+
+    degs = np.array([max(1, undirected.degree(n)) for n in nodes], dtype=np.float64)
+    ideal_len = 175.0 + 16.0 * np.sqrt(degs[:, None] + degs[None, :])
+    k_rep_sq = 195.0 * 195.0
+
+    for it in range(iterations):
+        t = 28.0 - (26.0 * it / max(iterations - 1, 1))
+        dx = coords[:, 0:1] - coords[None, :, 0]
+        dy = coords[:, 1:2] - coords[None, :, 1]
+        dist = np.sqrt(dx * dx + dy * dy + 1e-6)
+        safe_d = np.maximum(dist, 25.0)
+
+        rep = k_rep_sq / (safe_d * safe_d)
+        att = adj * (dist / np.maximum(ideal_len, 1.0))
+        force = rep - att
+        np.fill_diagonal(force, 0.0)
+
+        disp_x = np.sum((dx / safe_d) * force, axis=1)
+        disp_y = np.sum((dy / safe_d) * force, axis=1)
+        disp = np.column_stack((disp_x, disp_y))
+
+        step_len = np.hypot(disp[:, 0], disp[:, 1])
+        scale_step = np.where(step_len > 1e-6, np.minimum(t, step_len) / np.maximum(step_len, 1e-6), 0.0)
+        disp *= scale_step[:, None]
+
+        # Soft radial tether so nodes stay near their hop ring band.
+        cur_r = np.hypot(coords[:, 0], coords[:, 1])
+        radial_unit = np.where(
+            cur_r[:, None] > 1e-6,
+            coords / np.maximum(cur_r[:, None], 1e-6),
+            np.zeros_like(coords),
+        )
+        disp += radial_unit * ((r_target - cur_r) * 0.22)[:, None]
+
+        if len(anchors) == 1:
+            disp[is_anchor] = 0.0
+        coords += disp
+
+    relaxed = resolve_overlaps(
+        undirected,
+        {n: coords[i] for i, n in enumerate(nodes)},
+        min_gap=max(24.0, spacing * 0.14),
+        max_iter=30,
+    )
+
+    anchor_radii = [math.hypot(float(relaxed[a][0]), float(relaxed[a][1])) for a in anchors if a in relaxed]
+    min_outer_r = (max(anchor_radii) if anchor_radii else 0.0) + max(85.0, spacing * 0.45)
+
+    out: dict = {}
+    for idx_n, node in enumerate(nodes):
+        x, y = float(relaxed[node][0]), float(relaxed[node][1])
+        if node not in anchor_set:
+            r = math.hypot(x, y)
+            if r < min_outer_r:
+                theta = math.atan2(y, x) if r > 1e-6 else (2.0 * math.pi * idx_n / n_cnt)
+                x = min_outer_r * math.cos(theta)
+                y = min_outer_r * math.sin(theta)
+        out[node] = (x, y)
+    return out
+
+
+def radial_layout(graph: nx.Graph, anchors: set, spacing: float = 185.0) -> dict:
     """Anchors on the inner ring, other nodes on rings by hop distance from the
-    nearest anchor. Each node's angle follows the mean angle of its neighbours
-    on the ring inside it, which keeps edges short and mostly radial.
+    nearest anchor, refined to reduce same-ring crossings and label overlaps.
 
     ``spacing`` is the minimum arc length between neighbours on a ring; nodes
-    are up to 65 px wide plus a label, so 150 keeps them apart."""
+    are up to 65 px wide plus a wrapped label, so 185 keeps them apart."""
     anchors = [a for a in sorted(anchors, key=str) if a in graph]
     if not anchors:
         return {}
@@ -217,12 +456,12 @@ def radial_layout(graph: nx.Graph, anchors: set, spacing: float = 150.0) -> dict
     pos, angle = {}, {}
     radius = 0.0
     for level in sorted(levels):
-        ring = order if level == 0 else levels[level]
+        ring = order if level == 0 else sorted(levels[level], key=str)
         n = len(ring)
         if level == 0 and n == 1:
             radius = 0.0
         else:
-            radius = max(radius + spacing * (1.6 if level else 1.2), n * spacing / (2 * math.pi))
+            radius = max(radius + spacing * (1.65 if level else 1.25), n * spacing / (2 * math.pi))
         if level == 0:
             targets = {node: 2 * math.pi * i / n for i, node in enumerate(ring)}
         else:
@@ -249,8 +488,42 @@ def radial_layout(graph: nx.Graph, anchors: set, spacing: float = 150.0) -> dict
             if level == 0 and n == 1:
                 theta = 0.0
             angle[node] = theta
+
+        # Same-ring barycenter refinement: pull mutually linked neighbours closer on the ring
+        # to reduce cross-center chord crossings before relaxation.
+        if level >= 1 and n > 2:
+            ring_set = set(ordered)
+            for _ in range(2):
+                refined = {}
+                for node in ordered:
+                    inner_t = [angle[m] for m in graph[node] if m in angle and m not in ring_set]
+                    same_t = [angle[m] for m in graph[node] if m in ring_set and m != node]
+                    sx = sy = 0.0
+                    if inner_t:
+                        w_in = 0.55 / len(inner_t)
+                        sx += sum(math.cos(t) for t in inner_t) * w_in
+                        sy += sum(math.sin(t) for t in inner_t) * w_in
+                    if same_t:
+                        w_sm = (0.45 if inner_t else 1.0) / len(same_t)
+                        sx += sum(math.cos(t) for t in same_t) * w_sm
+                        sy += sum(math.sin(t) for t in same_t) * w_sm
+                    if sx == 0.0 and sy == 0.0:
+                        refined[node] = angle[node]
+                    else:
+                        refined[node] = math.atan2(sy, sx) % (2 * math.pi)
+                ordered = sorted(ordered, key=lambda m: (refined[m], str(m)))
+                base = [2 * math.pi * i / n for i in range(n)]
+                offset = math.atan2(
+                    sum(math.sin(refined[m] - b) for m, b in zip(ordered, base, strict=True)),
+                    sum(math.cos(refined[m] - b) for m, b in zip(ordered, base, strict=True)),
+                )
+                for i, node in enumerate(ordered):
+                    angle[node] = 2 * math.pi * i / n + offset
+
+        for node in ordered:
+            theta = angle[node]
             pos[node] = (radius * math.cos(theta), radius * math.sin(theta))
-    return pos
+    return _relax_radial_positions(graph, pos, anchors, spacing)
 
 
 def apply_question_focus(

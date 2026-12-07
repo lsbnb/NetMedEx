@@ -320,6 +320,8 @@ def callbacks(app):
                     kind="graph_file",
                     query=str(G.graph.get("query") or "").strip() or None,
                     label=pubtator_filename or "Graph file (.pkl)",
+                    edge_method=G.graph.get("edge_method"),
+                    language=(G.graph.get("build_provenance") or {}).get("language"),
                     stats={"articles": num_articles, "nodes": num_nodes, "edges": num_edges},
                 )
                 logger.info(

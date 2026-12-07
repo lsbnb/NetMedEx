@@ -236,7 +236,7 @@ def create_cytoscape_node(node, size=25, degree=0):
     # Cytoscape.js dynamically bounds parent nodes based on the layout of their member nodes.
     if not is_community_node:
         pos = _xy(node_attr.get("pos"))
-        if pos is not None and pos != (0.0, 0.0):
+        if pos is not None:
             node_info["position"] = {
                 "x": round(pos[0], 3),
                 "y": round(pos[1], 3),

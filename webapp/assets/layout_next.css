@@ -1083,68 +1083,111 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
     color: #dc2626 !important;
 }
 
-/* Bottom-right compact minimized dock pill */
+/* Minimized NEXIA docks into the unified right-edge tab (#chat-edge-restore-btn) instead of a bottom-right pill */
 .independent-floating-chat.is-assistant.is-minimized:not(.is-maximized) {
-    top: auto !important;
-    left: auto !important;
-    bottom: 18px !important;
-    right: 18px !important;
-    width: 310px !important;
-    min-width: 240px !important;
-    height: 46px !important;
-    border-radius: 999px !important;
-    border: 1.5px solid var(--nm-teal) !important;
-    box-shadow: 0 8px 24px rgba(15, 94, 89, 0.22) !important;
-}
-
-.independent-floating-chat.is-assistant.is-minimized .floating-chat-header {
-    background: var(--nm-teal) !important;
-    color: #ffffff !important;
-    border-radius: 999px !important;
-    border-bottom: none !important;
-    padding: 0 16px !important;
-}
-
-.independent-floating-chat.is-assistant.is-minimized .floating-chat-header .drag-handle-icon {
     display: none !important;
+    pointer-events: none !important;
 }
 
-/* Right-edge < CHAT restore tab when chat window is hidden/closed */
+/* Unified right-edge < [icon] NEXIA persistent dock tab when chat window is minimized or closed */
 .chat-edge-restore-btn {
-    position: absolute;
+    position: fixed;
     right: 0;
     top: 50%;
     transform: translateY(-50%);
-    z-index: 45;
+    z-index: 1050;
     display: none;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 4px;
-    padding: 12px 6px;
+    gap: 6px;
+    padding: 14px 8px;
+    overflow: visible;
     background: #ffffff;
     color: var(--nm-teal);
     border: 1px solid var(--nm-card-border);
     border-right: none;
-    border-radius: 10px 0 0 10px;
-    box-shadow: -4px 4px 16px rgba(15, 23, 42, 0.08);
+    border-radius: 12px 0 0 12px;
+    box-shadow: -4px 4px 16px rgba(15, 23, 42, 0.1);
     font-family: 'Space Grotesk', sans-serif;
     font-size: 0.78rem;
     font-weight: 700;
     letter-spacing: 0.08em;
     writing-mode: vertical-rl;
     cursor: pointer;
-    transition: background-color 0.15s ease, padding-right 0.15s ease;
+    transition: background-color 0.2s ease, border-color 0.2s ease, padding 0.22s cubic-bezier(0.22, 1, 0.36, 1), gap 0.22s ease, box-shadow 0.22s ease;
 }
 
 .chat-edge-restore-btn.show {
     display: inline-flex;
 }
 
+.nexia-edge-icon {
+    width: 30px;
+    height: 30px;
+    object-fit: contain;
+    writing-mode: horizontal-tb;
+    margin: 2px 0;
+    transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), height 0.22s cubic-bezier(0.22, 1, 0.36, 1), transform 0.2s ease, filter 0.2s ease;
+}
+
+/* Segmented dual-mode tabs inside View & Explore (Path Finder | Highlight Nodes) */
+.explore-mode-tabs {
+    display: flex !important;
+    width: 100%;
+    background: #eef2f6;
+    border-radius: 9px;
+    padding: 3px;
+    gap: 4px;
+}
+
+.explore-mode-tabs .form-check {
+    flex: 1 1 0;
+    margin: 0 !important;
+    padding: 0 !important;
+    display: flex;
+}
+
+.explore-mode-tabs .form-check-input {
+    display: none;
+}
+
+.explore-mode-tabs .form-check-label {
+    width: 100%;
+    text-align: center;
+    padding: 5px 8px;
+    border-radius: 7px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #475569;
+    cursor: pointer;
+    transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.explore-mode-tabs .form-check-input:checked + .form-check-label {
+    background: #0f766e;
+    color: #ffffff;
+    box-shadow: 0 1px 4px rgba(15, 118, 110, 0.28);
+}
+
 .chat-edge-restore-btn:hover {
-    background: var(--nm-teal-soft);
+    background: #ffffff;
     border-color: var(--nm-teal);
-    padding-right: 10px;
+    padding: 18px 14px;
+    gap: 10px;
+    box-shadow: -6px 8px 26px rgba(15, 118, 110, 0.22);
+}
+
+.chat-edge-restore-btn:hover .nexia-edge-icon {
+    width: 68px;
+    height: 68px;
+    filter: drop-shadow(0 4px 10px rgba(15, 23, 42, 0.22));
+}
+
+.chat-edge-restore-btn:active .nexia-edge-icon {
+    width: 72px;
+    height: 72px;
+    transform: scale(1.04);
 }
 
 /* Readable Chat Typography, Light-Teal Key Takeaway & Clean Report Tables */

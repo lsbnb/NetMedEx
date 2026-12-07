@@ -18,8 +18,11 @@ from __future__ import annotations
 
 import re
 
-# A PMID citation as the models write it: [PMID:123], PMID: 123, [123], (PMID 123) ...
-PMID_RE = re.compile(r"(?i)\[?\(?(pmid[:：\s]?\s*)?(\d{7,10})\)?\]?(?:\s*\((https?://\S+)\))?")
+# A PMID citation as the models write it: [PMID:123], PMID: 123, [12345678], (PMID 123) ...
+# Never match 7-digit identifiers embedded in names like circ_0001944 or GSE1234567.
+PMID_RE = re.compile(
+    r"(?i)(?<![A-Za-z0-9_])(?:\[?\(?(pmid[:：\s]?\s*)|[\[(])([1-9]\d{6,9})\)?\]?(?:\s*\((https?://\S+)\))?"
+)
 _PMID_ONLY = re.compile(r"(?i)(?:pmid[:：\s]?\s*)(\d{7,10})|\[(\d{7,10})\]")
 
 # Section titles (English and the translations the system prompt asks for).

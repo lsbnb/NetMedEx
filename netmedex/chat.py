@@ -1122,12 +1122,17 @@ Each question MUST:
     def _displayed_subnetwork(self, view_nodes: dict | None, prefer_visible: bool = False) -> list:
         """Nodes of the subnetwork shown in the Network panel, for questions about
         "this graph". When ``prefer_visible`` is True (Synthesize Answer from View),
-        only an active user selection narrows ``visible`` — stale focus highlights do not
-        drop visible nodes from the view."""
+        an explicit Shift+selection or an active non-chat visual spotlight (e.g.
+        Directional Path Search or node Search dimming background nodes) defines
+        the view; stale single-node focus highlights do not drop visible nodes."""
         if not view_nodes or not self.graph_retriever:
             return []
         graph = self.graph_retriever.graph
-        keys = ("selected", "visible") if prefer_visible else ("selected", "focused", "visible")
+        keys = (
+            ("selected", "spotlight", "visible")
+            if prefer_visible
+            else ("selected", "spotlight", "focused", "visible")
+        )
         for key in keys:
             ids = [n for n in dict.fromkeys(view_nodes.get(key) or []) if n in graph]
             if ids:
@@ -1810,14 +1815,38 @@ Each question MUST:
                                     ctx_str = f" [{' / '.join(ctx_bits)}]" if ctx_bits else ""
                                     supplement_notes[sp] = f"edge {u_nm} —[{rel_lbl}]→ {v_nm}{ctx_str}"
                         if is_view_synthesis:
+                            sp_paths = (
+                                view_nodes.get("spotlight_paths")
+                                if isinstance(view_nodes, dict)
+                                else None
+                            )
+                            path_block = ""
+                            if isinstance(sp_paths, list) and sp_paths:
+                                formatted_sp = [
+                                    " → ".join(str(x) for x in p if x)
+                                    for p in sp_paths[:12]
+                                    if isinstance(p, list) and len(p) >= 2
+                                ]
+                                if formatted_sp:
+                                    path_block = (
+                                        "Highlighted Pathways on Screen:\n"
+                                        + "\n".join(f"- {line}" for line in formatted_sp)
+                                        + "\n"
+                                    )
                             view_scope_header = (
                                 f"[CURATED VIEW SCOPE: {len(shown)} visible nodes, "
                                 f"{sub_shown.number_of_edges()} visible edges, "
                                 f"{len(displayed_edge_pmids)} supporting PMIDs]\n"
                                 f"Visible Nodes: {', '.join(all_shown_names)}\n"
-                                "Note: Any molecule or pathway mentioned from an abstract that is not listed in "
-                                "Visible Nodes above must be tagged once with '(from abstract; not in current subnetwork view)' "
-                                "(or '（見於摘要，未在目前子圖中）' in Traditional Chinese).\n"
+                                f"{path_block}"
+                                "STRICT VIEW ALIGNMENT RULES:\n"
+                                "1. Base your core conclusions, evidence table, and regulatory mechanisms "
+                                "EXCLUSIVELY on the Visible Nodes and edges/pathways in this curated view.\n"
+                                "2. Format discussed pathways using exact names from Visible Nodes "
+                                "(e.g., `A —[relation]→ B —[relation]→ C`) so clicking any pathway highlights it directly on the network.\n"
+                                "3. Do NOT elevate molecules, genes, miRNAs, circRNAs, or pathways absent from Visible Nodes "
+                                "into main conclusions; if mentioned briefly from an abstract for context, tag them once with "
+                                "'(from abstract; not in current subnetwork view)' (or '（見於摘要，未在目前子圖中）' in Traditional Chinese).\n"
                             )
                 topic = str(getattr(self, "topic", "") or "").strip()
                 if not relevant_nodes and topic and topic != search_query:

@@ -42,7 +42,7 @@ def run_layout(config):
     return {**config, "_run": time.time()}
 
 
-def get_layout_config(layout_name, node_repulsion=45000, node_count=0, has_compound=False):
+def get_layout_config(layout_name, node_repulsion=90000, node_count=0, has_compound=False):
     """
     Get optimized layout configuration based on layout name.
     Targeting better visualization for compound/community graphs and viewport fitting.
@@ -65,8 +65,10 @@ def get_layout_config(layout_name, node_repulsion=45000, node_count=0, has_compo
             )
             return {"name": "preset", "fit": True, "padding": 60}
         elif node_count > 250:
-            separation = 120
-            iterations = 300
+            separation = 135
+            iterations = 550
+            ideal_edge_len = 155
+            gravity = 0.10
             # "fast" is not a valid cytoscape-fcose quality value (only
             # "draft"/"default"/"proof" are). It silently fell through to the
             # same code path as "proof", which calls an internal
@@ -75,15 +77,19 @@ def get_layout_config(layout_name, node_repulsion=45000, node_count=0, has_compo
             # componentResult) — confirmed by reproducing the exact browser
             # stack trace in a headless cytoscape+cytoscape-fcose run.
             quality = "default"
-            include_labels = False
+            include_labels = True
         elif node_count > 100:
-            separation = 110
-            iterations = 450
+            separation = 145
+            iterations = 900
+            ideal_edge_len = 170
+            gravity = 0.09
             quality = "default"
             include_labels = True
         else:
-            separation = 115
-            iterations = 600
+            separation = 155
+            iterations = 1200
+            ideal_edge_len = 185
+            gravity = 0.08
             quality = "default"
             include_labels = True
 
@@ -95,16 +101,16 @@ def get_layout_config(layout_name, node_repulsion=45000, node_count=0, has_compo
             "fit": True,
             "padding": 60,
             "nodeSeparation": separation,
-            "nodeRepulsion": max(node_repulsion, 5000) if node_repulsion else 65000,
-            "idealEdgeLength": 145 if node_count <= 250 else 120,
+            "nodeRepulsion": max(node_repulsion, 10000) if node_repulsion else 90000,
+            "idealEdgeLength": ideal_edge_len,
             "edgeElasticity": 0.45,
             "nestingFactor": 0.8,
-            "gravity": 0.1,
+            "gravity": gravity,
             "gravityRange": 3.0,
             "numIter": iterations,
             "tile": True,
-            "tilingPaddingVertical": 60,
-            "tilingPaddingHorizontal": 60,
+            "tilingPaddingVertical": 80,
+            "tilingPaddingHorizontal": 80,
             "uniformNodeDimensions": False,
             "sampleSize": 25,
             "nodeDimensionsIncludeLabels": include_labels,

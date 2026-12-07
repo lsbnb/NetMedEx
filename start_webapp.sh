@@ -69,9 +69,16 @@ fi
 export WORKERS="${WORKERS:-2}"
 export THREADS="${THREADS:-4}"
 
+# Bind dual-stack IPv4+IPv6 when listening on all interfaces and bindv6only=0
+if [ "$HOST" = "0.0.0.0" ] && [ -r /proc/sys/net/ipv6/bindv6only ] && [ "$(cat /proc/sys/net/ipv6/bindv6only)" = "0" ]; then
+    BIND_ADDR="[::]:${PORT}"
+else
+    BIND_ADDR="${HOST}:${PORT}"
+fi
+
 # Start the webapp using Gunicorn
 "$GUNICORN" \
-    --bind "${HOST}:${PORT}" \
+    --bind "${BIND_ADDR}" \
     --workers "${WORKERS}" \
     --threads "${THREADS}" \
     --timeout 300 \

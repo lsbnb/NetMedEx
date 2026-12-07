@@ -177,10 +177,9 @@ def create_message_component(
         else f"{base_message_class} mb-3"
     )
 
-    # Aggressive Regex for PMID link conversion
-    # Matches: PMID: 123456, PMID 123456, PMID123456, [123456], (123456), or bare 7-10 digit numbers
-    # It also handles (and removes) redundant parenthetical URLs often appended by LLMs.
-    pmid_pattern = r"(?i)\[?\(?(pmid[:\s]?\s*)?(\d{7,10})\)?\]?(?:\s*\((https?://\S+)\))?"
+    # Regex for PMID link conversion: matches PMID:12345678, [PMID:12345678], [12345678], (12345678)
+    # without mangling identifiers like circ_0001944 or GSE1234567.
+    pmid_pattern = r"(?i)(?<![A-Za-z0-9_])(?:\[?\(?(pmid[:\s]?\s*)|[\[(])([1-9]\d{6,9})\)?\]?(?:\s*\((https?://\S+)\))?"
 
     def replace_pmid(match):
         pmid = match.group(2)
@@ -294,7 +293,8 @@ def create_message_component(
     else:
         # Assistant Layout: full-width bubble with avatar
         avatar = html.Div(
-            html.I(className="bi bi-robot"), className="chat-avatar assistant-avatar"
+            html.Img(src="/assets/nexia-icon.png?v=2", alt="NEXIA", className="nexia-avatar-img"),
+            className="chat-avatar assistant-avatar",
         )
 
         main_content = content
@@ -788,8 +788,12 @@ chat_modal = html.Div(
                                     title="Drag to move window",
                                     style={"cursor": "grab", "fontSize": "1.15rem"},
                                 ),
-                                html.I(className="bi bi-chat-dots-fill text-primary me-2"),
-                                html.Span("AI Assistant", className="fw-bold modal-title-text"),
+                                html.Img(
+                                    src="/assets/nexia-icon.png?v=2",
+                                    alt="NEXIA",
+                                    className="nexia-header-icon me-2",
+                                ),
+                                html.Span("NEXIA", className="fw-bold modal-title-text"),
                                 html.Span(
                                     "Scope: Full Network",
                                     id="floating-chat-scope-badge",

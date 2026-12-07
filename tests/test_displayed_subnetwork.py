@@ -189,3 +189,30 @@ def test_allowed_nodes_blocks_off_view_hops_and_papers():
     assert res["success"] is True
     assert captured["pmids"] == ["111"]
     assert "999" not in captured["pmids"]
+
+
+def test_view_synthesis_uses_active_spotlight_over_dimmed_visible():
+    s, r = _session(find=lambda q: ["apoe"])
+    view = {
+        "visible": ["resveratrol", "sirt1", "mir-134", "neuroinflammation", "tau"],
+        "selected": [],
+        "spotlight": ["sirt1", "mir-134"],
+        "spotlight_paths": [["sirt1", "mir-134"]],
+        "focused": ["resveratrol"],
+    }
+    prompt = (
+        "請根據目前畫面上精選的子網路（所有可見節點、方向性路徑、橋接路徑與對應文獻），"
+        "直接回答我的研究問題。"
+    )
+    assert s.send_message(prompt, view_nodes=view)["success"]
+    assert _context_nodes(r) == ["sirt1", "mir-134"]
+
+    # When spotlight is empty and only stale focused exists, fall back to visible
+    view_no_spot = {
+        "visible": ["resveratrol", "sirt1", "mir-134", "neuroinflammation"],
+        "selected": [],
+        "spotlight": [],
+        "focused": ["sirt1"],
+    }
+    assert s.send_message(prompt, view_nodes=view_no_spot)["success"]
+    assert _context_nodes(r) == ["resveratrol", "sirt1", "mir-134", "neuroinflammation"]

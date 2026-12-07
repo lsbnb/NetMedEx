@@ -41,11 +41,18 @@ _GENERIC_PHENOTYPE_BLOCKLIST = frozenset({
     "progressive", "nonprogressive", "recurrent", "intermittent", "episodic",
     "fluctuating", "transient", "prolonged", "stable", "sporadic",
     "frequent", "occasional", "refractory",
-    # Overly generic single-word GO / HPO terms
+    # Overly generic single-word GO / HPO terms and broad umbrella nouns
     "development", "growth", "localization", "metabolism",
     "signaling", "signalling", "transport", "translation",
     "secretion", "degradation", "synthesis", "behavior", "behaviour",
     "bouncing",
+    "gene expression", "cellular process", "biological process", "metabolic process",
+    "tumor", "tumour", "neoplasm", "neoplasms", "death", "deaths", "cell death",
+    "inflammatory", "disease", "diseases", "disorder", "disorders",
+    "syndrome", "symptom", "symptoms", "toxicity", "injury", "lesion",
+    "response", "activity", "function", "regulation", "expression",
+    "binding", "pathway", "pathways", "effect", "effects",
+    "treatment", "therapy",
 })
 
 

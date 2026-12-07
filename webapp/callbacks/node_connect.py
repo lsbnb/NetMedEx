@@ -17,6 +17,7 @@ import time
 
 import networkx as nx
 from dash import Input, Output, State, html, no_update
+from dash.exceptions import PreventUpdate
 
 from netmedex.cytoscape_js import (
     _extract_primary_relation,
@@ -24,6 +25,7 @@ from netmedex.cytoscape_js import (
     create_cytoscape_node,
 )
 from netmedex.edge_direction import edge_source_node
+from netmedex.question_focus import find_question_anchors, is_generic_node, is_generic_species
 from netmedex.relation_types import get_relation_display_name, is_directional_relation
 from netmedex.utils import generate_stable_id
 from webapp.callbacks.graph_update import get_layout_config
@@ -35,6 +37,10 @@ NEVER_INTERMEDIATE_TYPES = {"Species"}  # "patient", "mice", "human": not a mech
 MAX_SEARCH_OPTIONS = 30
 MAX_EXPAND_HISTORY = 20
 MAX_BRIDGE_PATHS_PER_PAIR = 3
+MAX_CORE_ANCHORS = 15
+MAX_CORE_PATHS_PER_SOURCE = 8
+MAX_CONNECT_BRIDGES_PER_PAIR = 2
+MAX_CONNECT_PILLS = 12
 
 _search_index: dict[int, list[tuple[str, str, str, str, int]]] = {}
 
@@ -91,6 +97,8 @@ def _edge_cost(G, root):
                 continue
             if G.nodes[x].get("type") in NEVER_INTERMEDIATE_TYPES:
                 return None  # hide edge
+            if is_generic_species(G.nodes[x], x) or (is_generic_node(G.nodes[x], x) and G.degree(x) >= 5):
+                c += 8.0
             c += HUB_PENALTY * math.log1p(G.degree(x))
         return c
 
@@ -170,7 +178,7 @@ def find_bridge_paths(
     scored_two_hop: list[tuple[float, str, list]] = []
 
     for b in common_neighbors:
-        if G.nodes[b].get("type") in NEVER_INTERMEDIATE_TYPES:
+        if G.nodes[b].get("type") in NEVER_INTERMEDIATE_TYPES or is_generic_node(G.nodes[b], b):
             continue
         c1 = edge_cost(u, b, G.edges[u, b])
         c2 = edge_cost(b, v, G.edges[b, v])
@@ -200,7 +208,144 @@ def find_bridge_paths(
     return []
 
 
-def build_path_elements(G, paths: dict, shown_ids: dict, shown_pairs: set):
+def _snapshot_cy_positions(elements: list[dict] | None) -> dict[str, dict[str, float]]:
+    """Snapshot ``{cy_node_id: {'x': float, 'y': float}}`` for all positioned nodes."""
+    snap: dict[str, dict[str, float]] = {}
+    for el in elements or []:
+        d = el.get("data") or {}
+        if "source" in d or "id" not in d:
+            continue
+        pos = el.get("position")
+        if isinstance(pos, dict) and isinstance(pos.get("x"), (int, float)) and isinstance(pos.get("y"), (int, float)):
+            snap[str(d["id"])] = {"x": float(pos["x"]), "y": float(pos["y"])}
+    return snap
+
+
+def _apply_restored_positions(elements: list[dict], pre_positions: dict | None) -> list[dict]:
+    """Restore node positions onto ``elements`` from a saved ``_snapshot_cy_positions`` dict."""
+    if not pre_positions:
+        return elements
+    out: list[dict] = []
+    for el in elements:
+        d = el.get("data") or {}
+        if "source" not in d:
+            nid = str(d.get("id", ""))
+            saved = pre_positions.get(nid)
+            if isinstance(saved, dict) and "x" in saved and "y" in saved:
+                el = {**el, "position": {"x": float(saved["x"]), "y": float(saved["y"])}}
+        out.append(el)
+    return out
+
+
+def _extract_shown_positions(elements: list[dict] | None) -> dict[str, tuple[float, float]]:
+    """Return ``{raw_node_id: (x, y)}`` for every positioned node currently on canvas."""
+    positions: dict[str, tuple[float, float]] = {}
+    for el in elements or []:
+        d = el.get("data") or {}
+        if "source" in d or "raw_node_id" not in d:
+            continue
+        pos = el.get("position")
+        if isinstance(pos, dict) and isinstance(pos.get("x"), (int, float)) and isinstance(pos.get("y"), (int, float)):
+            positions[str(d["raw_node_id"])] = (float(pos["x"]), float(pos["y"]))
+    return positions
+
+
+def _place_appended_nodes(
+    H, new_nodes: list, existing_positions: dict[str, tuple[float, float]]
+) -> dict:
+    """Compute collision-free coordinates for newly appended nodes anchored to existing neighbors.
+
+    Preserves the canvas topology by anchoring each new node near the midpoint of its
+    positioned neighbors (for bridges) or fanning outward from a single positioned neighbor
+    (for leaf/chain additions).
+    """
+    placed: dict[str, tuple[float, float]] = {str(k): v for k, v in (existing_positions or {}).items()}
+    used_coords: list[tuple[float, float]] = list(placed.values())
+    if used_coords:
+        cx = sum(x for x, _ in used_coords) / len(used_coords)
+        cy = sum(y for _, y in used_coords) / len(used_coords)
+        outer_r = max(math.hypot(x - cx, y - cy) for x, y in used_coords)
+    else:
+        cx, cy, outer_r = 0.0, 0.0, 140.0
+
+    remaining = sorted(new_nodes, key=str)
+    out: dict = {}
+    pair_slots: dict[tuple[float, ...], int] = {}
+    anchor_slots: dict[str, int] = {}
+    outer_slot = 0
+
+    while remaining:
+        progressed = False
+        next_remaining = []
+        for n in remaining:
+            nbr_keys = [str(nb) for nb in H.neighbors(n) if str(nb) in placed]
+            if not nbr_keys:
+                next_remaining.append(n)
+                continue
+            progressed = True
+            nbr_pts = [placed[k] for k in nbr_keys]
+            if len(nbr_pts) >= 2:
+                mx = sum(x for x, _ in nbr_pts) / len(nbr_pts)
+                my = sum(y for _, y in nbr_pts) / len(nbr_pts)
+                x1, y1 = nbr_pts[0]
+                x2, y2 = nbr_pts[1]
+                dx, dy = x2 - x1, y2 - y1
+                dist = math.hypot(dx, dy)
+                if dist > 1e-3:
+                    ux, uy = -dy / dist, dx / dist
+                else:
+                    ux, uy = 0.0, -1.0
+                key = tuple(round(v, 1) for v in sorted(nbr_pts)[:2] for v in v)
+                slot = pair_slots.get(key, 0)
+                pair_slots[key] = slot + 1
+                sign = 1.0 if slot % 2 == 0 else -1.0
+                mag = 95.0 + 35.0 * ((slot // 2) % 3)
+                x, y = mx + ux * mag * sign, my + uy * mag * sign
+                ang = math.atan2(uy * sign, ux * sign)
+            else:
+                akey = nbr_keys[0]
+                ax, ay = nbr_pts[0]
+                base_ang = math.atan2(ay - cy, ax - cx) if math.hypot(ax - cx, ay - cy) > 1e-3 else 0.0
+                slot = anchor_slots.get(akey, 0)
+                anchor_slots[akey] = slot + 1
+                sign = 1.0 if slot % 2 == 1 else -1.0
+                offset = ((slot + 1) // 2) * 0.52 * sign
+                ang = base_ang + offset
+                x, y = ax + 150.0 * math.cos(ang), ay + 150.0 * math.sin(ang)
+
+            for step in range(8):
+                if all(math.hypot(x - px, y - py) >= 72.0 for px, py in used_coords):
+                    break
+                cur_ang = ang + (step // 2) * 0.35
+                x += 72.0 * math.cos(cur_ang)
+                y += 72.0 * math.sin(cur_ang)
+
+            out[n] = (x, y)
+            placed[str(n)] = (x, y)
+            used_coords.append((x, y))
+
+        if not progressed:
+            for n in next_remaining:
+                ang = 2 * math.pi * outer_slot / max(len(next_remaining), 1)
+                outer_slot += 1
+                r = outer_r + 130.0
+                x, y = cx + r * math.cos(ang), cy + r * math.sin(ang)
+                for _ in range(8):
+                    if all(math.hypot(x - px, y - py) >= 72.0 for px, py in used_coords):
+                        break
+                    r += 72.0
+                    x, y = cx + r * math.cos(ang), cy + r * math.sin(ang)
+                out[n] = (x, y)
+                placed[str(n)] = (x, y)
+                used_coords.append((x, y))
+            break
+        remaining = next_remaining
+    return out
+
+
+def build_path_elements(
+    G, paths: dict, shown_ids: dict, shown_pairs: set, existing_positions: dict | None = None
+):
     """Cytoscape elements for path nodes/edges not already on screen."""
     path_nodes = {n for p in paths.values() for n in p}
     new_nodes = [n for n in path_nodes if n not in shown_ids and str(n) not in shown_ids]
@@ -210,11 +355,10 @@ def build_path_elements(G, paths: dict, shown_ids: dict, shown_pairs: set):
         if isinstance(data.get("name"), str):
             data["name"] = data["name"].lower()
 
-    # Start new nodes between the core nodes they lead to; layout refines it.
+    positions = _place_appended_nodes(H, new_nodes, existing_positions or {})
     elements = []
-    for i, n in enumerate(sorted(new_nodes, key=str)):
-        angle = 2 * math.pi * i / max(len(new_nodes), 1)
-        H.nodes[n]["pos"] = (150 * math.cos(angle), 150 * math.sin(angle))
+    for n in sorted(new_nodes, key=str):
+        H.nodes[n]["pos"] = positions.get(n, (0.0, 0.0))
         elements.append(create_cytoscape_node((n, H.nodes[n]), size=30, degree=G.degree(n)))
 
     added_pairs = set()
@@ -319,6 +463,7 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
                 ),
                 **{
                     "aria-pressed": "true" if all_active else "false",
+                    "data-all-paths": "true",
                     "data-path-json": json.dumps(highlight_paths),
                     **extra_attrs,
                 },
@@ -337,7 +482,7 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
                 title=(
                     f"{relations}\nClick to add this bridge into the current network (click again to remove)."
                     if bridge_addition
-                    else f"{relations}\nClick to add the path to the network and highlight it."
+                    else f"{relations}\nClick to select/multi-select paths and arrange A → B; click again to deselect."
                 ),
                 **{
                     "aria-pressed": "false",
@@ -347,6 +492,145 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
             )
         )
     return highlight_paths, html.Div(pills, className="d-flex flex-wrap mt-1") if pills else None
+
+
+def _select_core_anchors(
+    G, shown_ids: set | None = None, max_anchors: int = MAX_CORE_ANCHORS
+) -> set:
+    """Return focused core anchors for Connect to Core Nodes, capped at ``max_anchors``.
+
+    Broad category queries (e.g. "microRNA") can mark 100+ nodes in ``find_query_anchor_nodes``;
+    preferring ``find_question_anchors`` + anchors already on screen keeps added links focused.
+    """
+    anchors = find_question_anchors(G)
+    if not anchors:
+        anchors = get_anchor_nodes(G)
+    anchors = {a for a in anchors if a in G}
+    if len(anchors) <= max_anchors:
+        return anchors
+    shown = shown_ids or set()
+    ranked = sorted(
+        anchors,
+        key=lambda n: (
+            0 if (n in shown or str(n) in shown) else 1,
+            -int(G.nodes[n].get("num_articles") or len(G.nodes[n].get("pmids") or [])),
+            -G.degree(n),
+            str(n),
+        ),
+    )
+    return set(ranked[:max_anchors])
+
+
+def _limit_core_paths(
+    G, paths: dict, shown_ids: set | None = None, limit: int = MAX_CORE_PATHS_PER_SOURCE
+) -> dict:
+    """Keep the top ``limit`` shortest, on-screen, strongest-supported core paths per source."""
+    if len(paths) <= limit:
+        return paths
+    shown = shown_ids or set()
+
+    def _score(item):
+        anchor, path = item
+        support_sum = sum(
+            len(G.edges[u, v].get("relations") or {}) or 1
+            for u, v in zip(path, path[1:])
+        )
+        return (
+            len(path),
+            0 if (anchor in shown or str(anchor) in shown) else 1,
+            -support_sum,
+            str(anchor),
+        )
+
+    ordered = sorted(paths.items(), key=_score)
+    return dict(ordered[:limit])
+
+
+def revert_connect_removals(
+    selected_values,
+    elements: list[dict] | None,
+    history: list[dict] | None,
+    highlights: list[dict] | None,
+) -> tuple[list[dict] | None, list[dict], list[dict] | None, str | None]:
+    """Revert nodes, edges, and highlights added by Connect when their tag is removed from the selector."""
+    hist = list(history or [])
+    remaining = {str(s) for s in (selected_values or []) if s}
+
+    to_revert = []
+    kept_history = []
+    for entry in hist:
+        srcs = entry.get("connect_sources") if isinstance(entry, dict) else None
+        if srcs and not any(str(s) in remaining for s in srcs):
+            to_revert.append(entry)
+        else:
+            kept_history.append(entry)
+
+    if not to_revert:
+        return None, hist, None, None
+
+    still_referenced = {
+        str(cid)
+        for h in kept_history
+        if isinstance(h, dict)
+        for cid in (h.get("nodes") or []) + (h.get("edges") or [])
+    }
+    raw_drop = {
+        str(cid)
+        for h in to_revert
+        for cid in (h.get("nodes") or []) + (h.get("edges") or [])
+    }
+    drop_ids = raw_drop - still_referenced
+
+    restore_pos = next(
+        (h.get("pre_positions") for h in to_revert if isinstance(h, dict) and h.get("pre_positions")),
+        None,
+    )
+    next_elements = None
+    dropped_nodes = 0
+    dropped_edges = 0
+    if drop_ids and elements is not None:
+        next_elements = []
+        for el in elements:
+            eid = str((el.get("data") or {}).get("id", ""))
+            if eid in drop_ids:
+                if "source" in (el.get("data") or {}):
+                    dropped_edges += 1
+                else:
+                    dropped_nodes += 1
+                continue
+            next_elements.append(el)
+    elif restore_pos and elements is not None:
+        next_elements = list(elements)
+
+    if next_elements is not None and restore_pos:
+        next_elements = _apply_restored_positions(next_elements, restore_pos)
+
+    next_highlights = None
+    if isinstance(highlights, list):
+        filtered = []
+        changed = False
+        for item in highlights:
+            if not isinstance(item, dict):
+                filtered.append(item)
+                continue
+            is_conn = item.get("source") == "connect_core"
+            c_srcs = [str(s) for s in (item.get("connect_sources") or [])]
+            p_ids = {str(x) for x in (item.get("path") or [])}
+            if (is_conn and (not c_srcs or not any(s in remaining for s in c_srcs))) or (
+                drop_ids and (p_ids & drop_ids)
+            ):
+                changed = True
+                continue
+            filtered.append(item)
+        if changed:
+            next_highlights = filtered
+
+    if dropped_nodes or dropped_edges:
+        status_msg = f"↩️ Reverted {dropped_nodes} node(s) and {dropped_edges} edge(s) from Connect to Core Nodes."
+    else:
+        status_msg = ""
+
+    return next_elements, kept_history, next_highlights, status_msg
 
 
 def _for_edge(children, edge: dict):
@@ -501,7 +785,13 @@ def callbacks(app):
             G = load_graph_cached(resolve_session_savepath(session_data)["graph"])
         except (SessionPathError, OSError) as e:
             return no_update, no_update, f"Graph unavailable: {e}", no_update, no_update, no_update
-        anchors = get_anchor_nodes(G)
+        elements = elements or []
+        shown_ids = {
+            str(el["data"]["raw_node_id"]): el["data"]["id"]
+            for el in elements
+            if "raw_node_id" in el.get("data", {})
+        }
+        anchors = _select_core_anchors(G, shown_ids=set(shown_ids))
         if not anchors:
             return no_update, no_update, (
                 "No core nodes: core nodes are the entities named in the graph's question or "
@@ -515,16 +805,18 @@ def callbacks(app):
         all_paths, lines = {}, []
         valid_sources = [s for s in sources if s in G]
         for src in valid_sources:
-            paths = best_paths_to_anchors(G, src, anchors, hops)
-            if not paths:
+            raw_paths_map = best_paths_to_anchors(G, src, anchors, hops)
+            if not raw_paths_map:
                 lines.append(f"⚠️ {name(src)}: no path to any core node within {hops} hops (try increasing Max hops)")
                 continue
+            total_reachable = len(raw_paths_map)
+            paths = _limit_core_paths(G, raw_paths_map, shown_ids=set(shown_ids))
             bridge_names = set()
             for a, p in paths.items():
                 all_paths[(src, a)] = p
                 if use_bridges and len(p) == 2 and hops >= 2:
                     for b_idx, bp in enumerate(
-                        find_bridge_paths(G, src, a, max_hops=hops, top_k=MAX_BRIDGE_PATHS_PER_PAIR)
+                        find_bridge_paths(G, src, a, max_hops=hops, top_k=MAX_CONNECT_BRIDGES_PER_PAIR)
                     ):
                         all_paths[(src, a, f"bridge_{b_idx}")] = bp
                         for mid in bp[1:-1]:
@@ -532,8 +824,9 @@ def callbacks(app):
             direct = sorted(name(a) for a, p in paths.items() if len(p) == 2)
             direct_str = f" (direct: {', '.join(direct)})" if direct else ""
             bridge_str = f" [bridges: {', '.join(sorted(bridge_names)[:5])}]" if bridge_names else ""
+            cap_note = f", showing top {len(paths)}" if total_reachable > len(paths) else ""
             lines.append(
-                f"• {name(src)}: reaches {len(paths)}/{len(anchors - {src})} core nodes{direct_str}{bridge_str}"
+                f"• {name(src)}: reaches {total_reachable}/{len(anchors - {src})} focused core nodes{cap_note}{direct_str}{bridge_str}"
             )
 
         # Pairwise bridge discovery when 2+ entities are selected
@@ -544,7 +837,7 @@ def callbacks(app):
                     if G.has_edge(s1, s2):
                         all_paths[(s1, s2, "pair_direct")] = [s1, s2]
                     for b_idx, bp in enumerate(
-                        find_bridge_paths(G, s1, s2, max_hops=hops, top_k=MAX_BRIDGE_PATHS_PER_PAIR)
+                        find_bridge_paths(G, s1, s2, max_hops=hops, top_k=MAX_CONNECT_BRIDGES_PER_PAIR)
                     ):
                         all_paths[(s1, s2, f"pair_bridge_{b_idx}")] = bp
                         for mid in bp[1:-1]:
@@ -554,25 +847,26 @@ def callbacks(app):
         if not all_paths:
             return no_update, no_update, "\n".join(lines), no_update, no_update, no_update
 
-        elements = elements or []
-        shown_ids = {str(el["data"]["raw_node_id"]): el["data"]["id"]
-                     for el in elements if "raw_node_id" in el.get("data", {})}
         raw_by_id = {v: k for k, v in shown_ids.items()}
         shown_pairs = {
             frozenset((str(raw_by_id.get(el["data"]["source"])), str(raw_by_id.get(el["data"]["target"]))))
             for el in elements if "source" in el.get("data", {})
         }
-        new_elements, new_nodes = build_path_elements(G, all_paths, shown_ids, shown_pairs)
+        shown_positions = _extract_shown_positions(elements)
+        new_elements, new_nodes = build_path_elements(
+            G, all_paths, shown_ids, shown_pairs, existing_positions=shown_positions
+        )
         new_nodes_count = len(new_nodes)
         new_edges_count = sum(1 for el in new_elements if "source" in el.get("data", {}))
 
-        label = ", ".join(name(s) for s in sources[:3]) + ("…" if len(sources) > 3 else "")
-        if new_elements:
-            history = ((history or []) + [{
-                "label": label,
-                "nodes": [el["data"]["id"] for el in new_elements if "source" not in el["data"]],
-                "edges": [el["data"]["id"] for el in new_elements if "source" in el["data"]],
-            }])[-MAX_EXPAND_HISTORY:]
+        label = ", ".join(name(s) for s in valid_sources[:3]) + ("…" if len(valid_sources) > 3 else "")
+        history = ((history or []) + [{
+            "label": label,
+            "nodes": [el["data"]["id"] for el in new_elements if "source" not in el["data"]],
+            "edges": [el["data"]["id"] for el in new_elements if "source" in el["data"]],
+            "connect_sources": [str(s) for s in valid_sources],
+            "pre_positions": _snapshot_cy_positions(elements),
+        }])[-MAX_EXPAND_HISTORY:]
 
         all_elements = elements + new_elements
         for el in new_elements:
@@ -581,7 +875,7 @@ def callbacks(app):
                 shown_ids[str(d["raw_node_id"])] = d["id"]
 
         # Focus / select target nodes that are in the graph (both existing and newly added)
-        already_in_view = [s for s in sources if s in shown_ids or str(s) in shown_ids]
+        already_in_view = [s for s in valid_sources if s in shown_ids or str(s) in shown_ids]
         target_cy_ids = {
             shown_ids.get(s) or shown_ids.get(str(s))
             for s in already_in_view
@@ -593,17 +887,9 @@ def callbacks(app):
                 if el.get("data", {}).get("id") in all_target_cy_ids:
                     el["selected"] = True
 
-        n_nodes = sum(1 for el in all_elements if "source" not in el.get("data", {}))
-        if new_nodes_count == 0 or (layout_name in ("preset", "pathway_lr")):
-            # Preserve the user's arranged node positions when no new nodes were added
-            # or when client-side Pathway Flow / preset layout is active.
-            layout = no_update
-        else:
-            layout = get_layout_config(layout_name or "fcose", repulsion, node_count=n_nodes)
-            if layout.get("name") != "preset":
-                # Re-run from current positions so the new paths settle in; the
-                # timestamp makes Dash see a changed layout and run it again.
-                layout = {**layout, "randomize": False, "animate": True, "_run": time.time()}
+        # Pure topology-preserving append: keep every existing node in place and render
+        # newly connected nodes right beside their neighbors using preset coordinates.
+        layout = {"name": "preset", "fit": False, "animate": False} if new_nodes_count > 0 else no_update
 
         if new_nodes_count == 0 and new_edges_count == 0:
             if already_in_view:
@@ -615,36 +901,52 @@ def callbacks(app):
             status_text = f"✓ Added {new_nodes_count} new node(s) and {new_edges_count} new edge(s) to network:\n" + "\n".join(lines)
 
         multi_hop_paths = [p for p in all_paths.values() if len(p) >= 3]
-        paths_to_highlight = multi_hop_paths if multi_hop_paths else list(all_paths.values())
-        existing = list(existing_highlights) if isinstance(existing_highlights, list) else []
-        has_existing = len(existing) > 0
+        paths_to_highlight = (multi_hop_paths if multi_hop_paths else list(all_paths.values()))[:MAX_CONNECT_PILLS]
         highlight_paths, pills_div = _build_highlight_paths_and_pills(
-            G, paths_to_highlight, all_elements, shown_ids, bridge_addition=has_existing
+            G, paths_to_highlight, all_elements, shown_ids, all_active=True, bridge_addition=False
         )
+        src_strs = [str(s) for s in valid_sources]
+        for item in highlight_paths:
+            item["source"] = "connect_core"
+            item["connect_sources"] = src_strs
+
         status_children = [html.Div(status_text)]
         if pills_div is not None:
             status_children.append(pills_div)
 
-        if has_existing:
-            # Additive merge: add newly connected nodes/paths into the existing
-            # highlighted network in violet without wiping the user's current view.
-            inherit_keep = all(isinstance(p, dict) and p.get("keep_context") for p in existing)
-            seen_keys = {
-                tuple(str(x) for x in (p.get("path") or []))
-                for p in existing
-                if isinstance(p, dict)
-            }
-            merged_highlights = list(existing)
-            for item in highlight_paths:
-                item["keep_context"] = inherit_keep
-                key = tuple(str(x) for x in (item.get("path") or []))
-                if key and key not in seen_keys:
-                    seen_keys.add(key)
-                    merged_highlights.append(item)
-            return all_elements, layout, status_children, history, no_update, merged_highlights
+        # Clear any competing Search Nodes query so clicking a Connect pill isolates cleanly.
+        return all_elements, layout, status_children, history, "", highlight_paths
 
-        search_query = ", ".join(name(s) for s in sources)
-        return all_elements, layout, status_children, history, search_query, highlight_paths
+    @app.callback(
+        Output("cy", "elements", allow_duplicate=True),
+        Output("cy", "layout", allow_duplicate=True),
+        Output("expand-node-history", "data", allow_duplicate=True),
+        Output("twohop-highlight-paths", "data", allow_duplicate=True),
+        Output("connect-node-status", "children", allow_duplicate=True),
+        Input("connect-node-select", "value"),
+        State("cy", "elements"),
+        State("expand-node-history", "data"),
+        State("twohop-highlight-paths", "data"),
+        prevent_initial_call=True,
+    )
+    def on_connect_selection_change(selected_values, elements, history, existing_highlights):
+        next_elements, kept_history, next_highlights, status_msg = revert_connect_removals(
+            selected_values, elements, history, existing_highlights
+        )
+        if next_elements is None and next_highlights is None and status_msg is None:
+            raise PreventUpdate
+        restored_layout = (
+            {"name": "preset", "fit": True, "padding": 50, "animate": True, "animationDuration": 300}
+            if next_elements is not None
+            else no_update
+        )
+        return (
+            next_elements if next_elements is not None else no_update,
+            restored_layout,
+            kept_history,
+            next_highlights if next_highlights is not None else no_update,
+            status_msg if status_msg is not None else no_update,
+        )
 
     app.clientside_callback(
         """

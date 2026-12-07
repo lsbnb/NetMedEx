@@ -16,6 +16,7 @@ from dash import Input, Output, State, callback_context, no_update
 from netmedex.cytoscape_js import create_cytoscape_edge, create_cytoscape_node
 from netmedex.utils import generate_stable_id
 from webapp.callbacks.graph_utils import load_graph_cached
+from webapp.callbacks.node_connect import _apply_restored_positions, _snapshot_cy_positions
 from webapp.utils import SessionPathError, resolve_session_savepath
 
 MAX_EXPAND_HISTORY = 20
@@ -84,6 +85,7 @@ def build_expansion_elements(G, center, new_nodes, shown_ids: dict, center_pos):
 def callbacks(app):
     @app.callback(
         Output("cy", "elements", allow_duplicate=True),
+        Output("cy", "layout", allow_duplicate=True),
         Output("expand-node-status", "children"),
         Output("expand-node-history", "data"),
         Output("twohop-highlight-paths", "data", allow_duplicate=True),
@@ -114,7 +116,7 @@ def callbacks(app):
 
         if trigger in ("expand-node-undo-btn", "connect-undo-btn", "edge-bridge-undo-btn", "canvas-undo-btn"):
             if not history:
-                return no_update, "Nothing to undo.", no_update, no_update
+                return no_update, no_update, "Nothing to undo.", no_update, no_update
             last = history[-1]
             drop_nodes = set(last["nodes"])
             drop_edges = set(last["edges"])
@@ -122,25 +124,33 @@ def callbacks(app):
                 el for el in elements
                 if el.get("data", {}).get("id") not in drop_nodes | drop_edges
             ]
+            pre_pos = last.get("pre_positions") if isinstance(last, dict) else None
+            if pre_pos:
+                kept = _apply_restored_positions(kept, pre_pos)
             next_highlights = no_update
             if existing:
                 next_highlights = [
                     p for p in existing
                     if not (isinstance(p, dict) and any(str(x) in drop_nodes for x in (p.get("path") or [])))
                 ]
-            return kept, f"Removed {len(drop_nodes)} nodes added from {last['label']}.", history[:-1], next_highlights
+            restored_layout = (
+                {"name": "preset", "fit": True, "padding": 50, "animate": True, "animationDuration": 300}
+                if pre_pos
+                else no_update
+            )
+            return kept, restored_layout, f"Removed {len(drop_nodes)} nodes added from {last['label']}.", history[:-1], next_highlights
 
         if not tap_node or not tap_node.get("data"):
-            return no_update, "Select a node first.", no_update, no_update
+            return no_update, no_update, "Select a node first.", no_update, no_update
         center = tap_node["data"].get("raw_node_id")
         label = tap_node["data"].get("label", center)
         try:
             graph_path = resolve_session_savepath(session_data)["graph"]
             G = load_graph_cached(graph_path)
         except (SessionPathError, OSError) as e:
-            return no_update, f"Graph unavailable: {e}", no_update, no_update
+            return no_update, no_update, f"Graph unavailable: {e}", no_update, no_update
         if center not in G:
-            return no_update, f"{label} is not in the full graph.", no_update, no_update
+            return no_update, no_update, f"{label} is not in the full graph.", no_update, no_update
 
         shown_ids = {
             el["data"]["raw_node_id"]: el["data"]["id"]
@@ -153,7 +163,7 @@ def callbacks(app):
         if not new_nodes:
             hidden = sum(1 for nb in G.neighbors(center) if nb not in shown_ids)
             hint = " Try unticking the ≥2-paper filter or clearing the type filter." if hidden else ""
-            return no_update, f"No more neighbors to add for {label}.{hint}", no_update, no_update
+            return no_update, no_update, f"No more neighbors to add for {label}.{hint}", no_update, no_update
 
         pos = tap_node.get("position") or {}
         new_elements = build_expansion_elements(
@@ -161,7 +171,12 @@ def callbacks(app):
         )
         added_nodes = [el["data"]["id"] for el in new_elements if "source" not in el["data"]]
         added_edges = [el["data"]["id"] for el in new_elements if "source" in el["data"]]
-        history = (history + [{"label": label, "nodes": added_nodes, "edges": added_edges}])[
+        history = (history + [{
+            "label": label,
+            "nodes": added_nodes,
+            "edges": added_edges,
+            "pre_positions": _snapshot_cy_positions(elements),
+        }])[
             -MAX_EXPAND_HISTORY:
         ]
         # If a pathway spotlight is active, add the newly expanded edges into
@@ -189,4 +204,5 @@ def callbacks(app):
             f"Added {len(new_nodes)} neighbors of {label} "
             f"({len(added_edges)} edges); {remaining} more available."
         )
-        return elements + new_elements, status, history, next_highlights
+        append_layout = {"name": "preset", "fit": False, "animate": False}
+        return elements + new_elements, append_layout, status, history, next_highlights

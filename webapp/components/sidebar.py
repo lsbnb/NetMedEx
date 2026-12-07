@@ -776,6 +776,9 @@ graph_view_toggle = html.Div(
             "Question focus: the entities named in your question (outlined, in the centre),\n"
             "the links between them and their 5 strongest neighbours, arranged in rings\n"
             "by distance from the question.\n"
+            "Overly generic hub/host terms (e.g., patients, tumor, cancer when a specific\n"
+            "cancer is named) are automatically deprioritized so specific mechanistic genes,\n"
+            "compounds, and pathways take priority.\n"
             "The whole literature network stays available as the base map: add nodes with\n"
             "Expand Network or by tapping a node; filters apply to both.\n\n"
             "Full network: every entity that passes the filters.",
@@ -798,188 +801,201 @@ graph_view_toggle = html.Div(
 find_focus_section = _graph_section(
     "graph-section-find",
     "bi-search",
-    "Find & Focus",
-    "view, search, paths, isolate",
+    "View & Explore",
+    "view, paths, highlight, arrange",
     [
         graph_view_toggle,
-        generate_param_title(
-            "Search Nodes",
-            "Search nodes by name, ID, or aliases; separate several terms with commas.\n"
-            "Two or more terms list the connecting paths (A → B → C) below the box —\n"
-            "click one to spotlight it on the canvas.\n\n"
-            "Syntax examples:\n"
-            "  hypoxia, nrf2     Paths between the two nodes\n"
-            "  hypoxia -> nrf2   Directed paths from hypoxia to nrf2\n"
-            "  @Gene             Highlight all Gene nodes\n"
-            '  @Gene:gut         Gene nodes containing "gut"\n'
-            '  gut, @Gene        Paths between "gut" and the top Gene nodes\n\n'
-            "Outlines on the canvas:\n"
-            "  Cyan   = searched node (path endpoint)\n"
-            "  Amber  = bridge node in the middle of a path\n"
-            "  Purple = node matched by @Type",
-        ),
-        dbc.Input(
-            id="graph-node-search",
-            type="text",
-            placeholder="e.g. hypoxia -> nrf2   or   hypoxia, nrf2",
-        ),
-        html.Div(
-            id="search-full-graph-hint",
-            className="mt-1",
-        ),
-        html.Div(
-            id="search-bridge-status",
-            className="small text-muted mt-2",
-            style={"whiteSpace": "pre-line"},
-        ),
-        html.Div(
-            [
-                dbc.Switch(
-                    id="search-bridge-mode-toggle",
-                    label="Include indirect bridges (A → B → C) for linked pairs",
-                    value=True,
-                    className="small mb-2",
-                ),
-                dbc.Tooltip(
-                    "Applies when searching 2+ nodes (e.g. 'A, B') or using Connect to Core Nodes: "
-                    "even if two nodes already have a direct 1-hop edge, also list 2-hop bridging paths through intermediate nodes.",
-                    target="search-bridge-mode-toggle",
-                    placement="right",
-                ),
-                dbc.Switch(
-                    id="isolate-subnetwork-toggle",
-                    label="Isolate: hide everything outside the focus",
-                    value=False,
-                    className="small mb-0",
-                ),
-                html.Div(
-                    id="isolate-subnetwork-status",
-                    className="small text-warning mt-1",
-                ),
+        dbc.RadioItems(
+            id="explore-mode-toggle",
+            options=[
+                {"label": "Path Finder (A → B)", "value": "paths"},
+                {"label": "Highlight Nodes", "value": "search"},
             ],
-            className="graph-switch-group mt-2",
+            value="paths",
+            inline=True,
+            className="explore-mode-tabs mb-2",
         ),
-        html.Div("Directional Path Search (A → B)", className="graph-subhead"),
         html.Div(
             [
                 html.Div(
                     [
                         html.Div(
-                            dcc.Dropdown(
-                                id="path-source-select",
-                                options=[],
-                                placeholder="Start node A (type to search)...",
-                                clearable=True,
-                                style={"width": "100%"},
-                            ),
-                            className="flex-grow-1",
-                            style={"minWidth": "0"},
+                            [
+                                html.Div(
+                                    dcc.Dropdown(
+                                        id="path-source-select",
+                                        options=[],
+                                        placeholder="Start A (node, @gene:mi, miRNA)...",
+                                        clearable=True,
+                                        style={"width": "100%"},
+                                    ),
+                                    className="flex-grow-1",
+                                    style={"minWidth": "0"},
+                                ),
+                                dbc.Button(
+                                    html.I(className="bi bi-arrow-down-up"),
+                                    id="path-swap-btn",
+                                    color="light",
+                                    outline=True,
+                                    size="sm",
+                                    title="Swap Start (A) and End (B)",
+                                    className="px-2",
+                                    style={"flexShrink": 0},
+                                ),
+                            ],
+                            className="d-flex gap-1 align-items-center mb-1",
                         ),
-                        dbc.Button(
-                            html.I(className="bi bi-arrow-down-up"),
-                            id="path-swap-btn",
-                            color="light",
-                            outline=True,
-                            size="sm",
-                            title="Swap Start (A) and End (B)",
-                            className="px-2",
-                            style={"flexShrink": 0},
+                        dcc.Dropdown(
+                            id="path-target-select",
+                            options=[],
+                            placeholder="End B (node, @disease, @pathway)...",
+                            clearable=True,
+                            className="mb-1",
+                        ),
+                        dcc.Dropdown(
+                            id="path-via-filter",
+                            options=[],
+                            value=None,
+                            placeholder="Via middle node (optional: node, @gene, miRNA)...",
+                            clearable=True,
+                            className="mb-2",
+                        ),
+                        html.Div(
+                            [
+                                html.Span("Max hops", className="small me-1"),
+                                dcc.Dropdown(
+                                    id="path-max-hops",
+                                    options=[
+                                        {"label": "2 hops", "value": 2},
+                                        {"label": "3 hops", "value": 3},
+                                        {"label": "4 hops", "value": 4},
+                                        {"label": "5 hops", "value": 5},
+                                    ],
+                                    value=3,
+                                    clearable=False,
+                                    searchable=False,
+                                    style={"width": "96px"},
+                                ),
+                                dbc.Switch(
+                                    id="path-strict-direction",
+                                    label="Follow arrows",
+                                    value=True,
+                                    className="small mb-0 ms-2",
+                                ),
+                                dbc.Tooltip(
+                                    "When on, rejects paths that go backwards against a directional relation arrow (B → A). "
+                                    "Symmetric/co-mention edges are still allowed when no pure directed path exists.",
+                                    target="path-strict-direction",
+                                    placement="top",
+                                ),
+                            ],
+                            className="d-flex align-items-center flex-wrap gap-1 mb-2",
+                        ),
+                        html.Div(
+                            [
+                                html.Span("Rank by", className="small me-1"),
+                                dcc.Dropdown(
+                                    id="path-rank-mode",
+                                    options=[
+                                        {"label": "Balanced (Default)", "value": "balanced"},
+                                        {"label": "High Impact (Citations)", "value": "impact"},
+                                        {"label": "Recent (Newest Years)", "value": "recent"},
+                                    ],
+                                    value="balanced",
+                                    clearable=False,
+                                    searchable=False,
+                                    className="flex-grow-1",
+                                    style={"minWidth": "160px"},
+                                ),
+                            ],
+                            className="d-flex align-items-center gap-1 mb-2",
+                        ),
+                        html.Div(
+                            [
+                                dbc.Button(
+                                    [html.I(className="bi bi-signpost-split me-1"), "Find Paths"],
+                                    id="path-find-btn",
+                                    color="primary",
+                                    size="sm",
+                                    className="flex-grow-1",
+                                ),
+                                dbc.Button(
+                                    "Clear",
+                                    id="path-clear-btn",
+                                    color="light",
+                                    outline=True,
+                                    size="sm",
+                                    title="Clear path highlight and automatically remove unpinned temporary nodes/edges",
+                                ),
+                                dbc.Button(
+                                    [html.I(className="bi bi-pin-angle me-1"), "Pin"],
+                                    id="path-keep-btn",
+                                    color="outline-success",
+                                    size="sm",
+                                    disabled=True,
+                                    style={"display": "none"},
+                                    title="Pin newly discovered temporary path nodes into the current network so Clear keeps them instead of removing them",
+                                ),
+                            ],
+                            className="d-flex gap-1",
+                        ),
+                        html.Div(
+                            id="path-search-status",
+                            className="small mt-2",
+                            style={"whiteSpace": "pre-line"},
                         ),
                     ],
-                    className="d-flex gap-1 align-items-center mb-1",
+                    className="path-search-box p-2 rounded mt-1",
                 ),
-                dcc.Dropdown(
-                    id="path-target-select",
-                    options=[],
-                    placeholder="End node B (type to search)...",
-                    clearable=True,
-                    className="mb-1",
+            ],
+            id="explore-paths-pane",
+        ),
+        html.Div(
+            [
+                generate_param_title(
+                    "Highlight Nodes",
+                    "Highlight nodes by name, ID, or aliases on the current network.\n"
+                    "Syntax examples:\n"
+                    "  nrf2              Highlight matching nodes & neighbors\n"
+                    "  @Gene             Highlight all Gene nodes\n"
+                    '  @Gene:mi          Gene nodes containing "mi"\n'
+                    "  hypoxia -> nrf2   Directed paths (or use Path Finder tab)\n\n"
+                    "Clear this box to restore normal view.",
                 ),
                 dbc.Input(
-                    id="path-via-filter",
+                    id="graph-node-search",
                     type="text",
-                    size="sm",
-                    placeholder="Via middle node (optional, e.g. mir, sirt1, @Gene)...",
-                    className="mb-2",
+                    placeholder="Highlight node or @Type (e.g. nrf2, @Gene:mi)...",
                 ),
                 html.Div(
-                    [
-                        html.Span("Max hops", className="small me-1"),
-                        dcc.Dropdown(
-                            id="path-max-hops",
-                            options=[
-                                {"label": "2 hops", "value": 2},
-                                {"label": "3 hops", "value": 3},
-                                {"label": "4 hops", "value": 4},
-                                {"label": "5 hops", "value": 5},
-                            ],
-                            value=3,
-                            clearable=False,
-                            searchable=False,
-                            style={"width": "96px"},
-                        ),
-                        dbc.Switch(
-                            id="path-strict-direction",
-                            label="Follow arrows",
-                            value=True,
-                            className="small mb-0 ms-2",
-                        ),
-                        dbc.Tooltip(
-                            "When on, rejects paths that go backwards against a directional relation arrow (B → A). "
-                            "Symmetric/co-mention edges are still allowed when no pure directed path exists.",
-                            target="path-strict-direction",
-                            placement="top",
-                        ),
-                    ],
-                    className="d-flex align-items-center flex-wrap gap-1 mb-2",
+                    id="search-full-graph-hint",
+                    className="mt-1",
                 ),
                 html.Div(
-                    [
-                        html.Span("Rank by", className="small me-1"),
-                        dcc.Dropdown(
-                            id="path-rank-mode",
-                            options=[
-                                {"label": "Balanced (Default)", "value": "balanced"},
-                                {"label": "High Impact (Citations)", "value": "impact"},
-                                {"label": "Recent (Newest Years)", "value": "recent"},
-                            ],
-                            value="balanced",
-                            clearable=False,
-                            searchable=False,
-                            className="flex-grow-1",
-                            style={"minWidth": "160px"},
-                        ),
-                    ],
-                    className="d-flex align-items-center gap-1 mb-2",
-                ),
-                html.Div(
-                    [
-                        dbc.Button(
-                            [html.I(className="bi bi-signpost-split me-1"), "Find Paths (A → B)"],
-                            id="path-find-btn",
-                            color="primary",
-                            size="sm",
-                            className="flex-grow-1",
-                        ),
-                        dbc.Button(
-                            "Clear",
-                            id="path-clear-btn",
-                            color="light",
-                            outline=True,
-                            size="sm",
-                        ),
-                    ],
-                    className="d-flex gap-1",
-                ),
-                html.Div(
-                    id="path-search-status",
-                    className="small mt-2",
+                    id="search-bridge-status",
+                    className="small text-muted mt-2",
                     style={"whiteSpace": "pre-line"},
                 ),
             ],
-            className="path-search-box p-2 rounded mt-1",
+            id="explore-search-pane",
+            style={"display": "none"},
         ),
-        html.Div("Arrange the focused nodes", className="graph-subhead"),
+        html.Div("View & Arrange", className="graph-subhead"),
+        html.Div(
+            [
+                dbc.Switch(
+                    id="isolate-subnetwork-toggle",
+                    label="Isolate focus: hide everything outside focus",
+                    value=False,
+                    className="small mb-1",
+                ),
+                html.Div(
+                    id="isolate-subnetwork-status",
+                    className="small text-warning mb-1",
+                ),
+            ],
+            className="graph-switch-group",
+        ),
         html.Div(
             [
                 graph_layout,
@@ -992,8 +1008,25 @@ find_focus_section = _graph_section(
                     title="Arrange the highlighted nodes (or the whole view) with the chosen layout; "
                     "choosing another layout re-arranges them. Click again to put the nodes back.",
                 ),
+                dbc.Button(
+                    [html.I(className="bi bi-arrows-fullscreen me-1"), "Spread"],
+                    id="graph-unclutter-btn",
+                    color="outline-secondary",
+                    size="sm",
+                    title="Untangle & spread out nodes (fresh randomized fCoSE with hub-aware spacing & overlap removal)",
+                    style={"flexShrink": 0},
+                ),
+                dbc.Button(
+                    html.I(className="bi bi-arrow-counterclockwise"),
+                    id="graph-reset-view-btn",
+                    color="secondary",
+                    outline=True,
+                    size="sm",
+                    title="Reset Graph View — restore baseline topology, positions, and zoom",
+                    style={"flexShrink": 0},
+                ),
             ],
-            className="d-flex gap-1 align-items-center arrange-row",
+            className="d-flex gap-1 align-items-center arrange-row mt-2",
         ),
     ],
     is_open=True,
@@ -1124,93 +1157,104 @@ filter_section = _graph_section(
             ],
             className="param",
         ),
-        minimal_degree,
-        html.Div(
+        html.Details(
             [
-                generate_param_title(
-                    "Edge Strength",
-                    "Hide the weakest edges on screen; the slider sets the share to hide.\n"
-                    "Semantic (LLM-extracted) edges are ranked by an evidence-strength score "
-                    "that combines:\n"
-                    "  • Paper support (40%): how many papers report the relation\n"
-                    "  • LLM confidence (30%), rescaled to the range models actually use\n"
-                    "  • Agreement (15%): share of the edge's papers reporting the same relation\n"
-                    "  • Specificity (15%): directional relations rank above 'associated with'\n"
-                    "Co-occurrence edges are ranked by their weight (frequency or NPMI).\n"
-                    "Each kind loses the same share of its edges on screen (e.g. in the question "
-                    "focus view), so 25% hides a quarter of what you see. "
-                    "Nodes left without visible edges are hidden.",
+                html.Summary(
+                    "Strength, Degree & Timeline",
+                    className="small fw-bold mb-1",
+                    style={"cursor": "pointer"},
                 ),
-                dcc.Slider(
-                    id="confidence-threshold",
-                    min=0,
-                    max=0.9,
-                    step=0.05,
-                    value=0.0,
-                    marks={0: "Show all", 0.25: "25%", 0.5: "50%", 0.75: "75%", 0.9: "90%"},
-                    updatemode="drag",
-                ),
-                html.Div(
-                    id="confidence-threshold-status",
-                    className="small mt-1",
-                    style={"opacity": 0.85},
-                ),
-            ],
-            className="param",
-            id="confidence-threshold-wrapper",
-        ),
-        html.Div(
-            [
-                generate_param_title(
-                    "Timeline & Citation Focus",
-                    "Filter or color edges using PubMed publication years and NIH iCite citation counts.\n"
-                    "• All: Show every edge\n"
-                    "• Emerging (≤3 yrs): Keep only edges backed by papers from the last 3 years\n"
-                    "• High-Impact (≥20 cites): Keep only edges backed by ≥20 total citations\n"
-                    "• Color by recency & impact: Warm red = recent breakthroughs, cool blue = older classics; thicker = higher annualized impact",
-                ),
-                dbc.RadioItems(
-                    id="graph-timeline-mode",
-                    options=[
-                        {"label": "All", "value": "all"},
-                        {"label": "Emerging (≤3 yrs)", "value": "emerging"},
-                        {"label": "High-Impact (≥20 cites)", "value": "high_impact"},
-                    ],
-                    value="all",
-                    inline=True,
-                    className="small mb-2",
-                ),
+                minimal_degree,
                 html.Div(
                     [
-                        html.Div("Publication Year Range", className="small fw-semibold mb-1"),
-                        dcc.RangeSlider(
-                            id="graph-year-range",
-                            min=2000,
-                            max=2026,
-                            step=1,
-                            value=[2000, 2026],
-                            marks={2000: "2000", 2013: "2013", 2026: "2026"},
-                            tooltip={"placement": "bottom", "always_visible": False},
+                        generate_param_title(
+                            "Edge Strength",
+                            "Hide the weakest edges on screen; the slider sets the share to hide.\n"
+                            "Semantic (LLM-extracted) edges are ranked by an evidence-strength score "
+                            "that combines:\n"
+                            "  • Paper support (40%): how many papers report the relation\n"
+                            "  • LLM confidence (30%), rescaled to the range models actually use\n"
+                            "  • Agreement (15%): share of the edge's papers reporting the same relation\n"
+                            "  • Specificity (15%): directional relations rank above 'associated with'\n"
+                            "Co-occurrence edges are ranked by their weight (frequency or NPMI).\n"
+                            "Each kind loses the same share of its edges on screen (e.g. in the question "
+                            "focus view), so 25% hides a quarter of what you see. "
+                            "Nodes left without visible edges are hidden.",
+                        ),
+                        dcc.Slider(
+                            id="confidence-threshold",
+                            min=0,
+                            max=0.9,
+                            step=0.05,
+                            value=0.0,
+                            marks={0: "Show all", 0.25: "25%", 0.5: "50%", 0.75: "75%", 0.9: "90%"},
                             updatemode="drag",
-                            disabled=True,
                         ),
                         html.Div(
-                            id="graph-year-range-status",
-                            className="small mt-1 mb-2",
+                            id="confidence-threshold-status",
+                            className="small mt-1",
                             style={"opacity": 0.85},
                         ),
                     ],
+                    className="param",
+                    id="confidence-threshold-wrapper",
                 ),
-                dbc.Switch(
-                    id="edge-recency-color-toggle",
-                    label="Color & scale edges by recency & citation impact",
-                    value=False,
-                    className="small mb-0",
+                html.Div(
+                    [
+                        generate_param_title(
+                            "Timeline & Citation Focus",
+                            "Filter or color edges using PubMed publication years and NIH iCite citation counts.\n"
+                            "• All: Show every edge\n"
+                            "• Emerging (≤3 yrs): Keep only edges backed by papers from the last 3 years\n"
+                            "• High-Impact (≥20 cites): Keep only edges backed by ≥20 total citations\n"
+                            "• Color by recency & impact: Warm red = recent breakthroughs, cool blue = older classics; thicker = higher annualized impact",
+                        ),
+                        dbc.RadioItems(
+                            id="graph-timeline-mode",
+                            options=[
+                                {"label": "All", "value": "all"},
+                                {"label": "Emerging (≤3 yrs)", "value": "emerging"},
+                                {"label": "High-Impact (≥20 cites)", "value": "high_impact"},
+                            ],
+                            value="all",
+                            inline=True,
+                            className="small mb-2",
+                        ),
+                        html.Div(
+                            [
+                                html.Div("Publication Year Range", className="small fw-semibold mb-1"),
+                                dcc.RangeSlider(
+                                    id="graph-year-range",
+                                    min=2000,
+                                    max=2026,
+                                    step=1,
+                                    value=[2000, 2026],
+                                    marks={2000: "2000", 2013: "2013", 2026: "2026"},
+                                    tooltip={"placement": "bottom", "always_visible": False},
+                                    updatemode="drag",
+                                    disabled=True,
+                                ),
+                                html.Div(
+                                    id="graph-year-range-status",
+                                    className="small mt-1 mb-2",
+                                    style={"opacity": 0.85},
+                                ),
+                            ],
+                        ),
+                        dbc.Switch(
+                            id="edge-recency-color-toggle",
+                            label="Color & scale edges by recency & citation impact",
+                            value=False,
+                            className="small mb-0",
+                        ),
+                    ],
+                    className="param",
                 ),
+                edge_weight_cutoff,
             ],
-            className="param",
+            open=False,
+            className="border rounded p-2 mt-2 relation-types-box",
         ),
-        edge_weight_cutoff,
     ],
     is_open=True,
 )
@@ -1218,9 +1262,14 @@ filter_section = _graph_section(
 layout_section = _graph_section(
     "graph-section-layout",
     "bi-bounding-box",
-    "Display",
-    "labels, reset, advanced",
+    "Display & Expand",
+    "expand network, labels, communities",
     [
+        html.Div(
+            [core_connect],
+            id="graph-section-expand",
+            className="param",
+        ),
         html.Div(
             [
                 dbc.Checklist(
@@ -1232,17 +1281,6 @@ layout_section = _graph_section(
                     value=["show_edge_labels"],
                 ),
             ],
-            className="param",
-        ),
-        html.Div(
-            dbc.Button(
-                [html.I(className="bi bi-arrow-counterclockwise me-1"), "Reset Graph View"],
-                id="graph-reset-view-btn",
-                color="secondary",
-                outline=True,
-                size="sm",
-                className="w-100",
-            ),
             className="param",
         ),
         # Settings few people change.
@@ -1267,14 +1305,6 @@ layout_section = _graph_section(
     ],
 )
 
-expand_section = _graph_section(
-    "graph-section-expand",
-    "bi-plus-circle",
-    "Expand Network",
-    "add entities from the full graph",
-    [core_connect],
-)
-
 export_section = _graph_section(
     "graph-section-export",
     "bi-download",
@@ -1290,7 +1320,6 @@ graph_settings_panel = html.Div(
         find_focus_section,
         filter_section,
         layout_section,
-        expand_section,
         export_section,
     ],
     id="graph-settings-panel",

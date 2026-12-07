@@ -65,3 +65,23 @@ def test_store_normalises_old_query_strings():
     e = _entry_from_meta("tok", {"kind": "search", "query": "q", "source": "api", "max_articles": 50})
     assert e["rerun"] == {"api-toggle-items": "api", "max-articles": 50}
     assert _entry_from_meta("tok", {"kind": "graph_file", "label": "g.pkl"})["rerun"] is None
+
+
+def test_graph_file_and_joined_entries_with_query_can_rerun():
+    from webapp.callbacks.search_history import _can_rerun_entry, _entry_from_meta
+
+    pkl_with_q = _entry_from_meta(
+        "tok1",
+        {"kind": "graph_file", "query": "抗藥性肝癌與鐵死亡的關連", "label": "Graph file (.pkl)"},
+    )
+    pkl_no_q = _entry_from_meta("tok2", {"kind": "graph_file", "label": "g.pkl"})
+    joined_with_q = _entry_from_meta(
+        "tok3",
+        {"kind": "joined", "query": "Integrated query", "edge_method": "semantic"},
+    )
+    blank_q = _entry_from_meta("tok4", {"kind": "graph_file", "query": "   "})
+
+    assert _can_rerun_entry(pkl_with_q) is True
+    assert _can_rerun_entry(joined_with_q) is True
+    assert _can_rerun_entry(pkl_no_q) is False
+    assert _can_rerun_entry(blank_q) is False

@@ -137,11 +137,19 @@ graph = html.Div(
                         ),
                         snapshot_menu,
                         html.Button(
-                            [html.I(className="bi bi-chevron-left mb-1"), "CHAT"],
+                            [
+                                html.I(className="bi bi-chevron-left mb-1"),
+                                html.Img(
+                                    src="/assets/nexia-icon.png?v=2",
+                                    alt="NEXIA",
+                                    className="nexia-edge-icon",
+                                ),
+                                "NEXIA",
+                            ],
                             id="chat-edge-restore-btn",
                             type="button",
                             className="chat-edge-restore-btn",
-                            title="Open AI Assistant / 開啟 AI 助手",
+                            title="Open NEXIA AI Assistant / 開啟 NEXIA AI 助手",
                         ),
                     ],
                 ),

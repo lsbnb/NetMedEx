@@ -9,6 +9,7 @@ from netmedex.question_focus import (
     apply_question_focus,
     find_question_anchors,
     focus_node_set,
+    is_generic_node,
     radial_layout,
 )
 
@@ -131,3 +132,77 @@ def test_focus_preserves_high_support_pathways_and_mechanism_hubs():
     nodes = focus_node_set(g, {"ad"}, top_k=5)
     assert "nrf2" in nodes
     assert "mapk" in nodes
+
+
+def test_anchors_prune_subsumed_generic_and_incidental_species():
+    g = nx.Graph()
+    g.graph["query"] = "liver cancer and ferroptosis in patients"
+    g.add_node("liver_cancer", **_node("liver cancer", n_articles=10, type_="Disease"))
+    g.add_node("cancer", **_node("cancer", n_articles=50, type_="Disease"))
+    g.add_node("ferroptosis", **_node("ferroptosis", n_articles=12, type_="BiologicalProcess"))
+    g.add_node("patients", **_node("patients", n_articles=80, type_="Species"))
+
+    anchors = find_question_anchors(g)
+    assert anchors == {"liver_cancer", "ferroptosis"}
+
+
+def test_focus_excludes_generic_nodes_and_preserves_medicinal_plants():
+    g = nx.Graph()
+    g.add_node("ad", **_node("alzheimer's disease", n_articles=20, type_="Disease"))
+    for nid, name, ntype, w in [
+        ("patients", "patients", "Species", 99),
+        ("tumor", "tumor", "Phenotype", 90),
+        ("cell_death", "cell death", "BiologicalProcess", 85),
+        ("herb", "herb", "Chemical", 80),
+        ("gene_expr", "gene expression", "BiologicalProcess", 75),
+        ("ginkgo", "Ginkgo biloba", "Species", 30),
+        ("nrf2", "Nrf2", "Gene", 25),
+        ("yokukansan", "yokukansan", "Chemical", 20),
+    ]:
+        g.add_node(nid, **_node(name, n_articles=10, type_=ntype))
+        g.add_edge("ad", nid, edge_weight=w, type="node", relations={"1": {"associated_with"}})
+
+    assert not is_generic_node(g.nodes["ginkgo"], "ginkgo")
+    nodes = focus_node_set(g, {"ad"}, top_k=5)
+    assert {"ginkgo", "nrf2", "yokukansan"} <= nodes
+    for bad in ("patients", "tumor", "cell_death", "herb", "gene_expr"):
+        assert bad not in nodes
+
+
+def test_focus_falls_back_when_anchor_has_only_generic_neighbors():
+    g = nx.Graph()
+    g.add_node("only_anc", **_node("rare metabolite", n_articles=2, type_="Chemical"))
+    g.add_node("patients", **_node("patients", n_articles=10, type_="Species"))
+    g.add_edge("only_anc", "patients", edge_weight=3, type="node", relations={"1": {"associated_with"}})
+
+    nodes = focus_node_set(g, {"only_anc"}, top_k=5)
+    assert nodes == {"only_anc", "patients"}
+
+
+def test_radial_layout_separates_same_ring_nodes_and_keeps_single_anchor_at_center():
+    g = nx.Graph()
+    g.add_node("ad", **_node("alzheimer's disease", n_articles=30, type_="Disease"))
+    ring_names = [
+        ("n1", "neurofibrillary tangles"),
+        ("n2", "cognitive impairment"),
+        ("n3", "tau protein"),
+        ("n4", "bace1 enzyme"),
+        ("n5", "mir-132-3p"),
+        ("n6", "mitochondrial defects"),
+    ]
+    for nid, label in ring_names:
+        g.add_node(nid, **_node(label, n_articles=10, type_="Gene"))
+        g.add_edge("ad", nid, edge_weight=5, type="node", relations={"1": {"associated_with"}})
+    # Add same-ring links to exercise barycenter crossing reduction + constrained relaxation
+    g.add_edges_from([("n1", "n2"), ("n2", "n3"), ("n4", "n5"), ("n5", "n6")])
+
+    pos = radial_layout(g, {"ad"})
+    assert pos["ad"] == (0.0, 0.0)
+    pts = [pos[nid] for nid, _ in ring_names]
+    min_pair = min(
+        math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1])
+        for i in range(len(pts))
+        for j in range(i + 1, len(pts))
+    )
+    assert min_pair > 90.0
+    assert min(math.hypot(*pos[nid]) for nid, _ in ring_names) > 120.0

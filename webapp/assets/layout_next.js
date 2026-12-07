@@ -73,7 +73,8 @@
     if (!btn || !modal) return;
     const graphVisible = graphPanel && graphPanel.style.visibility !== "hidden" && graphPanel.style.display !== "none";
     const modalOpen = modal.style.display !== "none" && modal.style.display !== "";
-    btn.classList.toggle("show", Boolean(graphVisible && !modalOpen));
+    const modalMinimized = modal.classList.contains("is-minimized");
+    btn.classList.toggle("show", Boolean(graphVisible && (!modalOpen || modalMinimized)));
   }
 
   function observeChatModal() {

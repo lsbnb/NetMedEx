@@ -71,6 +71,13 @@ def _when(created):
         return str(created)
 
 
+def _can_rerun_entry(entry: dict) -> bool:
+    """Return True when a history item has stored settings or an original question to re-run."""
+    if not isinstance(entry, dict):
+        return False
+    return bool(entry.get("rerun")) or bool(str(entry.get("query") or "").strip())
+
+
 def _clicked_index(values):
     """Index of the pattern-matching button that fired (ignores re-renders)."""
     trig = callback_context.triggered
@@ -156,7 +163,16 @@ def callbacks(app):
             meta_children: list = [" · ".join(b for b in bits if b)]
             if is_joined:
                 meta_children.append(html.Span("joined", className="search-history-joined-badge"))
-            can_rerun = bool(e.get("rerun")) or (not token and e.get("query") and not is_joined)
+            can_rerun = _can_rerun_entry(e)
+            rerun_title = (
+                "Run this search again with its settings"
+                if e.get("rerun")
+                else (
+                    "Re-run this question as a new PubTator search"
+                    if can_rerun
+                    else "No original question recorded for this entry"
+                )
+            )
             items.append(
                 html.Div(
                     [
@@ -186,7 +202,7 @@ def callbacks(app):
                                     html.I(className="bi bi-arrow-repeat"),
                                     id={"type": "history-rerun", "index": i},
                                     className="search-history-btn",
-                                    title="Run this search again with its settings",
+                                    title=rerun_title,
                                     disabled=not can_rerun,
                                 ),
                                 dbc.Button(
@@ -288,14 +304,16 @@ def callbacks(app):
                 raise PreventUpdate
             tok = selected_tokens[0]
             entry = next((e for e in _entries(history) if e.get("token") == tok), None)
-            if not entry or entry.get("kind") == "joined":
+            if not entry:
                 raise PreventUpdate
         else:
             _, entry = _find(history, _clicked_index(clicks))
-        query = entry.get("query")
+        query = str(entry.get("query") or "").strip()
         if not query:
             raise PreventUpdate
-        settings = dict(entry.get("rerun") or {"api-toggle-items": "api"})
+        settings = dict(entry.get("rerun") or {"api-toggle-items": "api", "input-type-selection": "query"})
+        if not entry.get("rerun") and entry.get("edge_method") in ("semantic", "co-occurrence"):
+            settings["edge-method"] = entry["edge_method"]
         if settings.get("input-type-selection", current_input_type) == current_input_type:
             settings.pop("input-type-selection", None)
         values = [settings.get(cid, no_update) for cid in RERUN_FIELDS]
@@ -306,15 +324,26 @@ def callbacks(app):
         function(req) {
             const dc = window.dash_clientside;
             if (!req || !req.nonce || !req.query) return dc.no_update;
-            // Wait for a rebuilt query box, fill it, then submit.
-            setTimeout(function () {
-                dc.set_props("data-input", { value: req.query });
-                setTimeout(function () {
-                    const box = document.getElementById("data-input");
+            // Wait for any api/graph_file -> query UI rebuild, fill data-input, then submit.
+            let attempts = 0;
+            function trySubmit() {
+                attempts += 1;
+                const box = document.getElementById("data-input");
+                if (box) {
+                    if (box.value !== req.query) {
+                        dc.set_props("data-input", { value: req.query });
+                    }
                     const btn = document.getElementById("submit-button");
-                    if (box && box.value === req.query && btn && !btn.disabled) btn.click();
-                }, 300);
-            }, 400);
+                    if (box.value === req.query && btn && !btn.disabled) {
+                        btn.click();
+                        return;
+                    }
+                }
+                if (attempts < 10) {
+                    setTimeout(trySubmit, 150);
+                }
+            }
+            setTimeout(trySubmit, 350);
             return dc.no_update;
         }
         """,
@@ -432,11 +461,7 @@ def callbacks(app):
             and selected[0] != current
             and bool(read_session_meta(selected[0])[1])
         )
-        can_rerun = (
-            len(selected_entries) == 1
-            and selected_entries[0].get("kind") != "joined"
-            and bool(selected_entries[0].get("rerun") or selected_entries[0].get("query"))
-        )
+        can_rerun = len(selected_entries) == 1 and _can_rerun_entry(selected_entries[0])
         can_delete = any(tok != current for tok in selected)
         return (
             selected,
