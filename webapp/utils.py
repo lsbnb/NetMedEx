@@ -148,7 +148,14 @@ visibility = SimpleNamespace(visible={"visibility": "visible"}, hidden={"visibil
 # clobber the other's height.
 cy_container_visibility = SimpleNamespace(
     visible={"visibility": "visible", "height": "800px"},
-    hidden={"visibility": "hidden", "height": "400px"},
+    hidden={
+        "visibility": "hidden",
+        "height": "0px",
+        "minHeight": "0px",
+        "maxHeight": "0px",
+        "flex": "0 0 0px",
+        "overflow": "hidden",
+    },
 )
 display = SimpleNamespace(
     block={"display": "block"},
@@ -190,6 +197,7 @@ CYTO_STYLESHEET = [
             "text-outline-color": "#ffffff",
             "text-outline-width": "2px",
             "text-outline-opacity": 0.85,
+            "min-zoomed-font-size": 7,
         },
     },
     {
@@ -261,6 +269,17 @@ CYTO_STYLESHEET = [
         },
     },
     {
+        "selector": "edge[primary_relation = 'no_effect']",
+        "style": {
+            "line-color": "#94a3b8",
+            "target-arrow-color": "#94a3b8",
+            "source-arrow-color": "#94a3b8",
+            "target-arrow-shape": "none",
+            "line-style": "dotted",
+            "line-opacity": 0.55,
+        },
+    },
+    {
         "selector": "edge[primary_relation = 'associated_with'], edge[primary_relation = 'related_to'], edge[primary_relation = 'correlates_with'], edge[primary_relation = 'correlated_with'], edge[primary_relation = 'interacts_with'], edge[primary_relation = 'interacts'], edge[primary_relation = 'binds_to'], edge[primary_relation = 'co_occurs_with'], edge[primary_relation = 'co_occurs'], edge[primary_relation = 'co-occurs'], edge[primary_relation = 'complex_with'], edge[primary_relation = 'complexes_with'], edge[primary_relation = 'homolog_to']",
         "style": {
             "line-color": "#b85000",
@@ -269,7 +288,7 @@ CYTO_STYLESHEET = [
         },
     },
     {
-        "selector": "edge[primary_relation = 'regulates'], edge[primary_relation = 'modulates'], edge[primary_relation = 'modifies'], edge[primary_relation = 'targets'], edge[primary_relation = 'expresses'], edge[primary_relation = 'affects'], edge[primary_relation = 'controls'], edge[primary_relation = 'mediates'], edge[primary_relation = 'influences'], edge[primary_relation = 'alters'], edge[primary_relation = 'changes']",
+        "selector": "edge[primary_relation = 'regulates'], edge[primary_relation = 'modulates'], edge[primary_relation = 'modifies'], edge[primary_relation = 'targets'], edge[primary_relation = 'expresses'], edge[primary_relation = 'affects'], edge[primary_relation = 'controls'], edge[primary_relation = 'mediates'], edge[primary_relation = 'influences'], edge[primary_relation = 'alters'], edge[primary_relation = 'changes'], edge[primary_relation = 'phosphorylates'], edge[primary_relation = 'methylates'], edge[primary_relation = 'acetylates'], edge[primary_relation = 'ubiquitinates'], edge[primary_relation = 'metabolizes'], edge[primary_relation = 'synthesizes'], edge[primary_relation = 'degrades'], edge[primary_relation = 'catalyzes'], edge[primary_relation = 'transcribes'], edge[primary_relation = 'translates'], edge[primary_relation = 'carries']",
         "style": {
             "line-color": "#0d6efd",
             "target-arrow-color": "#0d6efd",
@@ -277,7 +296,7 @@ CYTO_STYLESHEET = [
         },
     },
     {
-        "selector": "edge[primary_relation = 'treats'], edge[primary_relation = 'cures'], edge[primary_relation = 'ameliorates'], edge[primary_relation = 'alleviates'], edge[primary_relation = 'relieves'], edge[primary_relation = 'therapeutic'], edge[primary_relation = 'causes'], edge[primary_relation = 'leads_to']",
+        "selector": "edge[primary_relation = 'treats'], edge[primary_relation = 'cures'], edge[primary_relation = 'ameliorates'], edge[primary_relation = 'alleviates'], edge[primary_relation = 'relieves'], edge[primary_relation = 'therapeutic'], edge[primary_relation = 'causes'], edge[primary_relation = 'leads_to'], edge[primary_relation = 'results_in']",
         "style": {
             "line-color": "#6f42c1",
             "target-arrow-color": "#6f42c1",
@@ -293,11 +312,18 @@ CYTO_STYLESHEET = [
         },
     },
     {
-        "selector": "edge[primary_relation = 'inhibits'], edge[primary_relation = 'decreases'], edge[primary_relation = 'downregulates'], edge[primary_relation = 'suppresses'], edge[primary_relation = 'represses'], edge[primary_relation = 'blocks'], edge[primary_relation = 'attenuates'], edge[primary_relation = 'reduces'], edge[primary_relation = 'prevents'], edge[primary_relation = 'reverses']",
+        "selector": "edge[primary_relation = 'inhibits'], edge[primary_relation = 'decreases'], edge[primary_relation = 'downregulates'], edge[primary_relation = 'suppresses'], edge[primary_relation = 'represses'], edge[primary_relation = 'blocks'], edge[primary_relation = 'attenuates'], edge[primary_relation = 'reduces'], edge[primary_relation = 'prevents'], edge[primary_relation = 'reverses'], edge[primary_relation = 'antagonizes']",
         "style": {
             "line-color": "#dc3545",
             "target-arrow-color": "#dc3545",
             "source-arrow-color": "#dc3545",
+        },
+    },
+    {
+        "selector": "edge[?is_directional][primary_relation = 'inhibits'], edge[?is_directional][primary_relation = 'decreases'], edge[?is_directional][primary_relation = 'downregulates'], edge[?is_directional][primary_relation = 'suppresses'], edge[?is_directional][primary_relation = 'represses'], edge[?is_directional][primary_relation = 'blocks'], edge[?is_directional][primary_relation = 'attenuates'], edge[?is_directional][primary_relation = 'reduces'], edge[?is_directional][primary_relation = 'prevents'], edge[?is_directional][primary_relation = 'reverses'], edge[?is_directional][primary_relation = 'antagonizes']",
+        "style": {
+            "target-arrow-shape": "tee",
+            "arrow-scale": 1.35,
         },
     },
     {
@@ -314,7 +340,7 @@ CYTO_STYLESHEET = [
     {
         "selector": ":selected",
         "style": {
-            "overlay-color": "#FF0000",
+            "overlay-color": "#0284c7",
             "overlay-opacity": 0.2,
             "overlay-padding": "5px",
         },

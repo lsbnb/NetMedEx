@@ -920,6 +920,7 @@ def callbacks(app):
         Output("cy", "elements", allow_duplicate=True),
         Output("cy", "layout", allow_duplicate=True),
         Output("expand-node-history", "data", allow_duplicate=True),
+        Output("graph-layout", "value", allow_duplicate=True),
         Output("path-keep-btn", "disabled", allow_duplicate=True),
         Output("path-keep-btn", "style", allow_duplicate=True),
         Output("path-keep-btn", "color", allow_duplicate=True),
@@ -927,9 +928,10 @@ def callbacks(app):
         Input("path-clear-btn", "n_clicks"),
         State("cy", "elements"),
         State("expand-node-history", "data"),
+        State("graph-layout", "value"),
         prevent_initial_call=True,
     )
-    def clear_path_search(_n, elements, history):
+    def clear_path_search(_n, elements, history, layout_name):
         next_els, kept_hist, dn, de = revert_ephemeral_path_search(elements, history)
         hist_changed = kept_hist != list(history or [])
         status = (
@@ -938,10 +940,11 @@ def callbacks(app):
             else ""
         )
         restored_layout = (
-            {"name": "preset", "fit": True, "padding": 50, "animate": True, "animationDuration": 300}
+            {"name": "preset", "fit": False, "animate": False}
             if next_els is not None
             else no_update
         )
+        next_layout_val = "fcose" if layout_name == "pathway_lr" else no_update
         return (
             None,
             None,
@@ -951,6 +954,7 @@ def callbacks(app):
             next_els if next_els is not None else no_update,
             restored_layout,
             kept_hist if (next_els is not None or hist_changed) else no_update,
+            next_layout_val,
             True,
             {"display": "none"},
             "outline-success",

@@ -12,10 +12,15 @@ def _verify_in_spawned_process(token: str, queue) -> None:
     queue.put(_session_id_from_token(token))
 
 
-def test_token_signed_in_parent_verifies_in_spawned_worker():
+def test_token_signed_in_parent_verifies_in_spawned_worker(tmp_path):
     """Regression: without NETMEDEX_SESSION_SECRET each spawned background-callback
     process generated its own random secret, so tokens failed across processes."""
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env = {k: v for k, v in os.environ.items() if k != "NETMEDEX_SESSION_SECRET"}
+    env["SAVEDIR"] = str(tmp_path)
+    env["PYTHONPATH"] = (
+        repo_root if not env.get("PYTHONPATH") else f"{repo_root}{os.pathsep}{env['PYTHONPATH']}"
+    )
     code = (
         "import multiprocessing as mp, uuid\n"
         "from webapp.utils import make_session_token\n"
@@ -28,7 +33,7 @@ def test_token_signed_in_parent_verifies_in_spawned_worker():
         "    print('ok')\n"
     )
     out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True,
-                         cwd=os.path.dirname(os.path.dirname(__file__)), timeout=120)
+                         cwd=tmp_path, timeout=120)
     assert out.returncode == 0 and "ok" in out.stdout, out.stderr[-2000:]
 
 
@@ -57,12 +62,15 @@ def test_token_with_wrong_signature_rejected_even_if_session_exists(tmp_path, mo
 def test_session_secret_persists_across_restarts(tmp_path):
     """Tokens stay valid after a restart because the secret is kept on disk
     (owner-only), not regenerated."""
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env = {k: v for k, v in os.environ.items() if k != "NETMEDEX_SESSION_SECRET"}
     env["SAVEDIR"] = str(tmp_path)
+    env["PYTHONPATH"] = (
+        repo_root if not env.get("PYTHONPATH") else f"{repo_root}{os.pathsep}{env['PYTHONPATH']}"
+    )
     code = "from webapp.utils import _SESSION_SECRET; print(_SESSION_SECRET)"
-    cwd = os.path.dirname(os.path.dirname(__file__))
     runs = [subprocess.run([sys.executable, "-c", code], env=env, capture_output=True,
-                           text=True, cwd=cwd, timeout=120) for _ in range(2)]
+                           text=True, cwd=tmp_path, timeout=120) for _ in range(2)]
     secrets_seen = [r.stdout.strip().splitlines()[-1] for r in runs]
     assert all(r.returncode == 0 for r in runs), runs[0].stderr[-2000:]
     assert secrets_seen[0] == secrets_seen[1]

@@ -113,6 +113,7 @@ quote-style = "double"
 
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 norecursedirs = ["brain_network", "webapp-temp", ".venv", "venv", "build", "dist"]
 

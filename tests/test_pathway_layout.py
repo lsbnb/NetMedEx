@@ -74,3 +74,51 @@ def test_large_graph_stays_within_the_time_budget():
     r = run({"nodes": nodes, "edges": [list(e) for e in edges], "paths": paths, "degree": {}})
     assert len(r["pos"]) == 60
     assert r["ms"] < 3000  # two runs; the ordering search stops at 300 ms each
+
+
+def test_mutual_endpoints_and_intermediate_cycle_keep_distinct_columns():
+    mutual = {
+        "nodes": ["A", "X", "Y", "B"],
+        "edges": [["A", "X"], ["X", "B"], ["B", "Y"], ["Y", "A"]],
+        "paths": [["A", "X", "B"], ["B", "Y", "A"]],
+        "degree": {},
+    }
+    r_m = run(mutual)
+    xs_m = {n: p["x"] for n, p in r_m["pos"].items()}
+    assert xs_m["A"] < xs_m["B"]
+    assert xs_m["A"] < xs_m["X"] < xs_m["B"]
+    assert xs_m["A"] < xs_m["Y"] < xs_m["B"]
+
+    cyclic = {
+        "nodes": ["A", "X", "Y", "Z", "B"],
+        "edges": [["A", "X"], ["X", "Y"], ["Y", "Z"], ["Z", "X"], ["Z", "B"]],
+        "paths": [["A", "X", "Y", "Z", "B"], ["A", "Z", "X", "Y", "B"]],
+        "degree": {},
+    }
+    r_c = run(cyclic)
+    xs_c = {n: p["x"] for n, p in r_c["pos"].items()}
+    assert xs_c["A"] == min(xs_c.values()) and xs_c["B"] == max(xs_c.values())
+    assert len({xs_c["X"], xs_c["Y"], xs_c["Z"]}) >= 2
+
+
+def test_parallel_same_layer_arcs_stagger_bends():
+    mids = ["M1", "M2", "M3", "M4"]
+    mid_edges = [[mids[i], mids[j]] for i in range(len(mids)) for j in range(i + 1, len(mids))]
+    case = {
+        "nodes": ["A", *mids, "B"],
+        "edges": [
+            *[e for m in mids for e in (["A", m], [m, "B"])],
+            *mid_edges,
+        ],
+        "paths": [["A", m, "B"] for m in mids],
+        "degree": {},
+    }
+    r = run(case)
+    bends = r["bends"]
+    same_col_bends = [
+        pts[0]["x"]
+        for k, pts in bends.items()
+        if all(part in mids for part in k.split("\t")) and pts
+    ]
+    assert len(same_col_bends) == 3
+    assert len({round(x, 2) for x in same_col_bends}) == 3

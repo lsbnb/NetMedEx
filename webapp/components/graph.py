@@ -66,7 +66,7 @@ graph = html.Div(
                 ),
                 html.Span(
                     "💡 Tip: Hold Shift + Left Click and drag to select a subnetwork",
-                    className="ms-3 align-self-center text-secondary fst-italic",
+                    className="ms-3 align-self-center text-secondary fst-italic graph-top-bar-tip",
                     style={"fontSize": "0.9rem"},
                 ),
                 dbc.Button(
@@ -144,7 +144,7 @@ graph = html.Div(
                                     alt="NEXIA",
                                     className="nexia-edge-icon",
                                 ),
-                                "NEXIA",
+                                html.Span("NEXIA", className="nexia-edge-label"),
                             ],
                             id="chat-edge-restore-btn",
                             type="button",

@@ -874,18 +874,7 @@ def callbacks(app):
             if "raw_node_id" in d and "id" in d:
                 shown_ids[str(d["raw_node_id"])] = d["id"]
 
-        # Focus / select target nodes that are in the graph (both existing and newly added)
         already_in_view = [s for s in valid_sources if s in shown_ids or str(s) in shown_ids]
-        target_cy_ids = {
-            shown_ids.get(s) or shown_ids.get(str(s))
-            for s in already_in_view
-        }
-        new_cy_ids = {el["data"]["id"] for el in new_elements if "source" not in el["data"]}
-        all_target_cy_ids = target_cy_ids | new_cy_ids
-        if all_target_cy_ids:
-            for el in all_elements:
-                if el.get("data", {}).get("id") in all_target_cy_ids:
-                    el["selected"] = True
 
         # Pure topology-preserving append: keep every existing node in place and render
         # newly connected nodes right beside their neighbors using preset coordinates.

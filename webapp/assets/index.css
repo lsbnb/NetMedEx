@@ -222,12 +222,6 @@ a:hover {
     width: 100%;
 }
 
-@media screen and (max-width: 800px) {
-    #main-container {
-        width: 800px;
-    }
-}
-
 .upload-box {
     border-width: 2px;
     border-style: dashed;
@@ -458,7 +452,7 @@ a:hover {
     background-color: #f3f3f3;
 }
 
-.chat-message-assistant-content tr:last-of-type border-bottom {
+.chat-message-assistant-content tr:last-of-type td {
     border-bottom: 2px solid #009879;
 }
 
@@ -571,7 +565,7 @@ a:hover {
 }
 
 .Select-menu-outer,
-[class*="-menu"] {
+.dash-dropdown [class*="-menu"] {
     z-index: 2002 !important;
     background-color: #ffffff !important;
     color: #1f0737 !important;
@@ -1474,12 +1468,13 @@ a:hover {
 /* Independent Floating Chat Window Element */
 .independent-floating-chat {
     position: fixed;
-    right: 28px;
-    bottom: 28px;
+    top: 72px;
+    right: 24px;
+    bottom: auto;
     width: 520px;
     max-width: calc(100vw - 40px);
     height: 640px;
-    max-height: calc(100vh - 40px);
+    max-height: calc(100vh - 280px);
     margin: 0;
     z-index: 1060;
     border-radius: 14px;
@@ -1558,9 +1553,9 @@ a:hover {
     width: var(--chat-strip-width, clamp(360px, 30vw, 480px));
     min-width: 320px;
     max-width: 70vw;
-    height: calc(100vh - 128px - 232px);
-    min-height: 340px;
-    max-height: none;
+    height: calc(100vh - 128px - 276px);
+    min-height: min(340px, calc(100vh - 128px - 276px));
+    max-height: calc(100vh - 128px - 276px);
     margin: 0;
     border-radius: 14px;
     resize: none;
@@ -1735,8 +1730,14 @@ body.chat-strip-resizing {
 /* A table wider than the chat (the 8-column causal evidence table needs about
    900 px) is shown as one card per row, each cell labelled with its column
    name (data-label is filled in by clientside_scripts_v10.js). */
-.independent-floating-chat .floating-chat-body {
+.independent-floating-chat .floating-chat-body,
+#chat-messages {
     container-type: inline-size;
+}
+
+#chat-messages {
+    min-width: 0;
+    overflow-x: hidden;
 }
 
 @container (max-width: 900px) {
@@ -1957,78 +1958,6 @@ body.chat-strip-resizing {
     pointer-events: none;
 }
 
-/* Ensure body does not lock scroll when floating modal is open */
-body.modal-open:has(.floating-chat-window) {
-    overflow: auto !important;
-    padding-right: 0 !important;
-}
-
-/* Remove any backdrop rendered for floating chat window */
-.floating-chat-window.modal,
-.floating-chat-window~.modal-backdrop {
-    background: transparent !important;
-}
-
-.floating-chat-window~.modal-backdrop {
-    display: none !important;
-    pointer-events: none !important;
-}
-
-/* Floating window container: allows all mouse clicks to fall through to Cytoscape */
-.floating-chat-window.modal {
-    pointer-events: none !important;
-    position: fixed !important;
-    inset: 0 !important;
-    width: 100vw !important;
-    height: 100vh !important;
-    background: transparent !important;
-    overflow: visible !important;
-    z-index: 1055 !important;
-    padding: 0 !important;
-}
-
-/* Floating dialog: captures mouse events for chat interaction */
-.floating-chat-window .modal-dialog {
-    pointer-events: auto !important;
-    position: fixed !important;
-    right: 28px;
-    bottom: 28px;
-    width: 520px;
-    max-width: calc(100vw - 40px);
-    height: 640px;
-    max-height: calc(100vh - 40px);
-    margin: 0 !important;
-    z-index: 1060 !important;
-    border-radius: 14px;
-    box-shadow: 0 18px 48px rgba(15, 23, 42, 0.24), 0 4px 16px rgba(15, 23, 42, 0.12);
-    display: flex;
-    flex-direction: column;
-    transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1), height 0.2s cubic-bezier(0.16, 1, 0.3, 1), transform 0.1s ease;
-}
-
-.floating-chat-window .modal-dialog.is-dragging {
-    transition: none !important;
-    user-select: none;
-    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.32), 0 8px 24px rgba(15, 23, 42, 0.18);
-    opacity: 0.96;
-}
-
-.floating-chat-window .modal-content {
-    height: 100% !important;
-    border-radius: 14px !important;
-    border: 1px solid rgba(0, 0, 0, 0.14) !important;
-    display: flex !important;
-    flex-direction: column !important;
-    overflow: hidden !important;
-    background: #ffffff !important;
-    box-shadow: none !important;
-    resize: both;
-    min-width: 320px;
-    min-height: 220px;
-    max-width: 95vw;
-    max-height: 95vh;
-}
-
 /* Header */
 .floating-chat-header {
     background: linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
@@ -2099,54 +2028,6 @@ body.modal-open:has(.floating-chat-window) {
     border-bottom-left-radius: 14px;
     border-bottom-right-radius: 14px;
     flex-shrink: 0;
-}
-
-/* Minimized State (Legacy modal-dialog) */
-.floating-chat-window .modal-dialog.is-minimized {
-    height: 46px !important;
-    width: 320px !important;
-    min-height: 0 !important;
-    resize: none !important;
-    overflow: hidden !important;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18) !important;
-}
-
-.floating-chat-window .modal-dialog.is-minimized .modal-content {
-    height: 46px !important;
-    min-height: 0 !important;
-    resize: none !important;
-    border-radius: 12px;
-}
-
-.floating-chat-window .modal-dialog.is-minimized .floating-chat-header {
-    border-radius: 12px;
-    border-bottom: none;
-    padding: 8px 12px;
-}
-
-.floating-chat-window .modal-dialog.is-minimized .floating-chat-body,
-.floating-chat-window .modal-dialog.is-minimized .floating-chat-footer {
-    display: none !important;
-}
-
-/* Maximized State (Legacy modal-dialog) */
-.floating-chat-window .modal-dialog.is-maximized {
-    position: fixed !important;
-    top: 20px !important;
-    bottom: 20px !important;
-    left: 20px !important;
-    right: 20px !important;
-    width: calc(100vw - 40px) !important;
-    height: calc(100vh - 40px) !important;
-    max-width: none !important;
-    max-height: none !important;
-    margin: 0 !important;
-}
-
-.floating-chat-window .modal-dialog.is-maximized .modal-content {
-    resize: none !important;
-    max-width: 100% !important;
-    max-height: 100% !important;
 }
 
 
@@ -2762,6 +2643,9 @@ body.modal-open:has(.floating-chat-window) {
     top: 10px;
     right: 12px;
     z-index: 15;
+    background: transparent;
+    border: none;
+    box-shadow: none;
 }
 
 .graph-snapshot-menu .graph-snapshot-toggle {

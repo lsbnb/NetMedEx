@@ -513,6 +513,45 @@ window.dash_clientside.clientside = {
         })
       }
 
+      // Consensus tier badge (Original Study / High Consensus vs Review-Only)
+      if (tap_edge.consensus_tier) {
+        const origCnt = Number(tap_edge.original_pmid_count || 0)
+        const revCnt = Number(tap_edge.review_pmid_count || 0)
+        const tierColors = {
+          "High Consensus": { bg: "#dcfce7", fg: "#166534", border: "#86efac" },
+          "Original Study": { bg: "#dbeafe", fg: "#1e40af", border: "#93c5fd" },
+          "Review-Only": { bg: "#fef3c7", fg: "#92400e", border: "#fcd34d" },
+        }
+        const pal = tierColors[tap_edge.consensus_tier] || { bg: "#f1f5f9", fg: "#334155", border: "#cbd5e1" }
+        const countsText = (origCnt || revCnt)
+          ? ` (${origCnt} original, ${revCnt} review)`
+          : ""
+        elements.push({
+          type: "Div",
+          namespace: "dash_html_components",
+          props: {
+            style: { marginTop: "4px", marginBottom: "6px" },
+            children: {
+              type: "Span",
+              namespace: "dash_html_components",
+              props: {
+                children: `${tap_edge.consensus_tier}${countsText}`,
+                style: {
+                  display: "inline-block",
+                  fontSize: "0.78em",
+                  fontWeight: "600",
+                  padding: "2px 8px",
+                  borderRadius: "999px",
+                  backgroundColor: pal.bg,
+                  color: pal.fg,
+                  border: `1px solid ${pal.border}`,
+                }
+              }
+            }
+          }
+        })
+      }
+
       // Display semantic relationship information if available
       if (tap_edge.relations && Object.keys(tap_edge.relations).length > 0) {
         elements.push({
@@ -858,7 +897,8 @@ window.dash_clientside.clientside = {
       const style = rule.style || {};
       // Signature of our dynamic rules (search highlight, confidence filter, etc.)
       if (selector.includes('[id="') || selector.includes("is_inferred_gap")) return true;
-      // Edge label toggling rules
+      // Edge label toggling & hover/selection rules
+      if (selector === "edge.netmedex-edge-hover, edge:selected") return true;
       if (selector === "edge" && (style.label === "" || style.content === "" || style["text-background-opacity"] === 0)) return true;
       if (selector === "edge" && style.label === "data(relation_display)" && !style.width) return true;
       // Reset rules
@@ -924,12 +964,13 @@ window.dash_clientside.clientside = {
       }
     };
     const SEMANTIC_EDGE_COLORS = {
-      activation: "#1f7a35",
+      activation: "#28a745",
       inhibition: "#dc3545",
       regulation: "#0d6efd",
       treatment: "#6f42c1",
       interaction: "#b85000",
       cooccurrence: "#6c757d",
+      neutral: "#94a3b8",
     };
     const semanticEdgeColor = (edgeData) => {
       const d = edgeData || {};
@@ -939,9 +980,10 @@ window.dash_clientside.clientside = {
         cat = window.netmedexRelationCategory(d.primary_relation);
       } else {
         const r = String(d.primary_relation || "").toLowerCase().trim().replace(/[\s-]+/g, "_");
-        if (["inhibits", "decreases", "downregulates", "suppresses", "represses", "blocks", "attenuates", "reduces", "prevents", "reverses"].includes(r)) cat = "inhibition";
+        if (r === "no_effect") cat = "neutral";
+        else if (["inhibits", "decreases", "downregulates", "suppresses", "represses", "blocks", "attenuates", "reduces", "prevents", "reverses", "antagonizes"].includes(r)) cat = "inhibition";
         else if (["activates", "increases", "upregulates", "induces", "enhances", "promotes", "stimulates", "triggers", "accelerates"].includes(r)) cat = "activation";
-        else if (["treats", "cures", "ameliorates", "alleviates", "relieves", "therapeutic", "causes", "leads_to"].includes(r)) cat = "treatment";
+        else if (["treats", "cures", "ameliorates", "alleviates", "relieves", "therapeutic", "causes", "leads_to", "results_in"].includes(r)) cat = "treatment";
         else if (["associated_with", "related_to", "correlates_with", "correlated_with", "interacts_with", "interacts", "binds_to", "co_occurs_with", "co_occurs", "complex_with", "complexes_with", "homolog_to"].includes(r)) cat = "interaction";
         else if (["co_mention", "cooccurrence", "node", "community", "semantic"].includes(r)) cat = "cooccurrence";
         else cat = "regulation";
@@ -1708,12 +1750,14 @@ window.dash_clientside.clientside = {
 
     netmedexBindPathReset();
 
-    // 3b) Mark the last batch of nodes / links added to the network (Expand,
+    // 3b) Mark the last *unpinned* batch of nodes / links added to the network (Expand,
     //     Connect, Find Bridges, chat paths) so new entries are easy to spot.
-    //     Earlier batches are unmarked; Undo moves the mark back a batch.
+    //     Pinned batches lose the ephemeral ring and are preserved by Undo.
     {
-      const last = Array.isArray(expandHistory) && expandHistory.length
-        ? expandHistory[expandHistory.length - 1] : null;
+      const unpinnedHistory = Array.isArray(expandHistory)
+        ? expandHistory.filter((h) => h && !h.pinned)
+        : [];
+      const last = unpinnedHistory.length ? unpinnedHistory[unpinnedHistory.length - 1] : null;
       const present = new Set(nodeElements.map((n) => (n.data || {}).id).concat(edgeElements.map((e) => (e.data || {}).id)));
       const newNodes = last ? (last.nodes || []).filter((id) => present.has(id)) : [];
       const newEdges = last ? (last.edges || []).filter((id) => present.has(id)) : [];
@@ -1731,7 +1775,15 @@ window.dash_clientside.clientside = {
       const legendNew = document.getElementById("legend-new-added");
       if (legendNew) legendNew.classList.toggle("show", newNodes.length + newEdges.length > 0);
       const undoBtn = document.getElementById("canvas-undo-btn");
-      if (undoBtn) undoBtn.classList.toggle("show", Boolean(last));
+      if (undoBtn) {
+        undoBtn.classList.toggle("show", Boolean(last));
+        if (last) {
+          const rawLbl = String(last.label || "last addition").trim();
+          const shortLbl = rawLbl.length > 20 ? rawLbl.slice(0, 19) + "…" : rawLbl;
+          undoBtn.title = `Undo "${rawLbl}" (${newNodes.length} node(s), ${newEdges.length} edge(s))`;
+          undoBtn.innerHTML = `<i class="bi bi-arrow-counterclockwise me-1"></i>Undo: ${shortLbl.replace(/[<>&]/g, "")}`;
+        }
+      }
     }
 
     // 4) 2-Hop & Topology Path Highlighting
@@ -1966,12 +2018,13 @@ window.dash_clientside.clientside = {
           });
         }
 
-        // Nodes just added by Find Paths / Find Bridges / Expand (the last history batch, pinned
-        // or not) keep the legend's "newly added" ring on the path view too; the path role
-        // still shows as the border color and halo.
+        // Unpinned nodes just added by Find Paths / Find Bridges / Expand keep the
+        // legend's "newly added" ring on the path view too; pinned nodes lose it.
         {
-          const lastBatch = Array.isArray(expandHistory) && expandHistory.length
-            ? expandHistory[expandHistory.length - 1] : null;
+          const unpinned = Array.isArray(expandHistory)
+            ? expandHistory.filter((h) => h && !h.pinned)
+            : [];
+          const lastBatch = unpinned.length ? unpinned[unpinned.length - 1] : null;
           const newOnPath = lastBatch ? (lastBatch.nodes || []).filter((id) => pathNodeIds.has(id)) : [];
           if (newOnPath.length > 0) {
             addChunkedIdRules(newOnPath, "node", NETMEDEX_NEW_NODE_RING);
@@ -2996,7 +3049,7 @@ function netmedexFocusEntity(button) {
       chatContainer.scrollTop = chatContainer.scrollHeight;
 
       // Create an observer to scroll when new messages are added
-      const observer = new MutationObserver(() => {
+      const observer = new MutationObserver((mutations) => {
         const anchors = chatContainer.querySelectorAll('.chat-message-user-anchor');
         if (anchors.length > 0) {
           const latestAnchor = anchors[anchors.length - 1];
@@ -3007,6 +3060,17 @@ function netmedexFocusEntity(button) {
         } else {
           chatContainer.scrollTop = chatContainer.scrollHeight;
         }
+
+        const hasAssistantReply = mutations.some((m) =>
+          Array.from(m.addedNodes || []).some((n) => {
+            if (n.nodeType !== 1) return false;
+            return (
+              n.matches('.chat-message-assistant, .chat-error-message, .alert') ||
+              Boolean(n.querySelector && n.querySelector('.chat-message-assistant, .chat-error-message, .alert'))
+            );
+          })
+        );
+        if (!hasAssistantReply) return;
 
         const status = document.getElementById('chat-processing-status');
         const modalStatus = document.getElementById('modal-chat-processing-status');
@@ -3268,11 +3332,12 @@ function netmedexShowCausalNotice(anchorBtn, message) {
 (function initRelCategoryHandlers() {
   const REL_CATEGORIES = {
     activation: ["activates", "promotes", "upregulates", "induces", "stimulates", "enhances", "increases", "triggers", "accelerates"],
-    inhibition: ["inhibits", "suppresses", "downregulates", "blocks", "decreases", "attenuates", "reduces", "prevents", "reverses", "represses"],
-    regulation: ["regulates", "modifies", "targets", "expresses", "interacts_with", "affects", "controls", "mediates"],
-    treatment: ["treats", "prevents", "cures", "ameliorates", "alleviates", "causes", "triggers", "leads_to", "therapeutic", "relieves"],
+    inhibition: ["inhibits", "suppresses", "downregulates", "blocks", "decreases", "attenuates", "reduces", "prevents", "reverses", "represses", "antagonizes"],
+    regulation: ["regulates", "modifies", "targets", "expresses", "interacts_with", "affects", "controls", "mediates", "phosphorylates", "methylates", "acetylates", "ubiquitinates", "metabolizes", "synthesizes", "degrades", "catalyzes", "transcribes", "translates", "carries"],
+    treatment: ["treats", "prevents", "cures", "ameliorates", "alleviates", "causes", "triggers", "leads_to", "results_in", "therapeutic", "relieves"],
     interaction: ["associated_with", "binds_to", "correlates_with", "co-occurs", "complex_with", "homolog_to", "interacts"],
-    cooccurrence: ["co_mention", "co-mention", "cooccurrence", "node", "community", "semantic"]
+    cooccurrence: ["co_mention", "co-mention", "cooccurrence", "node", "community", "semantic"],
+    neutral: ["no_effect"]
   };
   // Every relation belongs to exactly one category, so each chip hides all of
   // its edges. Lists overlapped (prevents, triggers) and missed relations:
@@ -3283,7 +3348,7 @@ function netmedexShowCausalNotice(anchorBtn, message) {
   const SYMMETRIC = new Set(["interacts_with", "associated_with", "co_occurs_with", "correlates_with",
     "binds_to", "complexes_with", "complex_with", "related_to", "co_occurs", "correlated_with",
     "homolog_to", "interacts"]);
-  const ORDER = ["cooccurrence", "inhibition", "activation", "treatment", "interaction", "regulation"];
+  const ORDER = ["neutral", "cooccurrence", "inhibition", "activation", "treatment", "interaction", "regulation"];
   const norm = (r) => String(r).toLowerCase().trim().replace(/[\s-]+/g, "_");
   const CATEGORY_OF = new Map();
   for (const cat of ORDER) {
@@ -3291,6 +3356,7 @@ function netmedexShowCausalNotice(anchorBtn, message) {
   }
   function categoryOf(rel) {
     const r = norm(rel);
+    if (r === "no_effect") return "neutral";
     if (SYMMETRIC.has(r)) return "interaction";
     return CATEGORY_OF.get(r) || "regulation";
   }
@@ -3342,7 +3408,7 @@ function netmedexShowCausalNotice(anchorBtn, message) {
       e.preventDefault();
       // Same categories as the chips: associations and co-mentions are non-causal.
       const nonCausalSet = {
-        has: (r) => ["interaction", "cooccurrence"].includes(categoryOf(r)),
+        has: (r) => ["interaction", "cooccurrence", "neutral"].includes(categoryOf(r)),
       };
 
       const container = document.getElementById("graph-visible-edge-types");
@@ -4061,6 +4127,8 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
   } else if (name === "pathway_lr") {
     // Sugiyama layered A -> B drawing with crossing reduction (assets/pathway_layout.js).
     const activePaths = Array.isArray(window._netmedexActivePaths) ? window._netmedexActivePaths : [];
+    const backbonePaths = activePaths.filter((p) => p && !p.is_bridge_addition && p.source !== "edge_bridge");
+    const layoutPaths = backbonePaths.length > 0 ? backbonePaths : activePaths;
     const roots = Array.isArray(window._netmedexActiveSubnetworkRoots)
       ? window._netmedexActiveSubnetworkRoots.map(String) : [];
     const ids = targetNodes.map((n) => String(n.id()));
@@ -4075,7 +4143,7 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
         const op = parseFloat(e.style("opacity"));
         return isNaN(op) || op > 0.15;
       }).map((e) => [String(e.source().id()), String(e.target().id())]),
-      paths: activePaths.map((p) => (p && Array.isArray(p.path) ? p.path.map(String) : [])),
+      paths: layoutPaths.map((p) => (p && Array.isArray(p.path) ? p.path.map(String) : [])),
       degree,
     });
     const bb = targetNodes.boundingBox();
@@ -4211,7 +4279,9 @@ function netmedexRelayoutSubnetwork(layoutName, repulsion) {
       layout.one("layoutstop", function () {
         cy._netmedexOwnLayout = false;
         try {
-          netmedexResolveNodeOverlaps(cy, targetNodes);
+          // pathway_lr already guarantees column spacing & dummy routing; shifting
+          // nodes afterwards would desync pathwayBends from their endpoint positions.
+          if (!pathwayBends) netmedexResolveNodeOverlaps(cy, targetNodes);
           if (pathwayBends) netmedexApplyPathBends(cy, pathwayBends);
           netmedexFocusCollection(cy, targetNodes, 90, 1.45);
         } catch (e) { }
@@ -4457,13 +4527,67 @@ document.addEventListener("click", function (e) {
       window._netmedexAutoLrTimer = null;
     }
     window._netmedexLastPathwayLrSig = null;
+    window._netmedexCurrentLayout = "fcose";
     setTimeout(function () {
       if (typeof netmedexRestoreArrange === "function" && window._netmedexArrange && window._netmedexArrange.saved) {
         netmedexRestoreArrange();
       }
-    }, 180);
+    }, 300);
   }
 });
+
+// Surface Undo confirmation visibly on the canvas even when #node-info-container is hidden.
+(function netmedexBindCanvasUndoToast() {
+  let toastTimer = null;
+  function showUndoToast(text) {
+    if (!text) return;
+    const host = document.getElementById("cytoscape-graph") || document.body;
+    let el = document.getElementById("netmedex-canvas-undo-toast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "netmedex-canvas-undo-toast";
+      el.setAttribute("role", "status");
+      el.style.cssText = [
+        "position:absolute",
+        "bottom:16px",
+        "left:50%",
+        "transform:translateX(-50%)",
+        "z-index:1100",
+        "background:rgba(15,23,42,0.9)",
+        "color:#f8fafc",
+        "padding:6px 14px",
+        "border-radius:999px",
+        "font-size:0.8rem",
+        "font-weight:500",
+        "box-shadow:0 4px 14px rgba(15,23,42,0.22)",
+        "pointer-events:none",
+        "display:none",
+      ].join(";");
+      host.appendChild(el);
+    }
+    el.textContent = text;
+    el.style.display = "block";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.style.display = "none"; }, 3600);
+  }
+  function attach() {
+    const statusEl = document.getElementById("expand-node-status");
+    if (!statusEl || statusEl._undoToastBound) return;
+    statusEl._undoToastBound = true;
+    let lastMsg = "";
+    new MutationObserver(function () {
+      const msg = (statusEl.textContent || "").trim();
+      if (!msg || msg === lastMsg) return;
+      lastMsg = msg;
+      if (/^(Removed |Nothing (?:unpinned )?to undo)/i.test(msg)) {
+        showUndoToast(msg);
+      }
+    }).observe(statusEl, { childList: true, characterData: true, subtree: true });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", attach);
+  else attach();
+  setInterval(attach, 2000);
+})();
 
 
 // Graph tab sections (<details class="graph-section">): remember which ones the
@@ -4722,7 +4846,14 @@ document.addEventListener("click", function (e) {
       });
       window._netmedexPreChatFocus = null;
       const nonce = nextNonce();
-      pendingByNonce.set(nonce, { line: snapCard, autoSync: false });
+      const timeoutTimer = setTimeout(function () {
+        const stale = pendingByNonce.get(nonce);
+        if (!stale) return;
+        pendingByNonce.delete(nonce);
+        if (stale.line) stale.line.classList.remove("pending");
+        toast("View restore timed out — please try again.", stale.line);
+      }, 15000);
+      pendingByNonce.set(nonce, { line: snapCard, autoSync: false, timer: timeoutTimer });
       snapCard.classList.add("pending");
       dash.set_props("restore-view-snapshot-request", {
         data: { nonce: nonce, state: state },
@@ -4784,7 +4915,14 @@ document.addEventListener("click", function (e) {
     const ext = cy.extent();
     const nonce = nextNonce();
     const isAutoSync = Boolean(payload && payload.auto_sync);
-    pendingByNonce.set(nonce, { line: anchor || null, autoSync: isAutoSync });
+    const timeoutTimer = setTimeout(function () {
+      const stale = pendingByNonce.get(nonce);
+      if (!stale) return;
+      pendingByNonce.delete(nonce);
+      if (stale.line) stale.line.classList.remove("pending");
+      if (!stale.autoSync) toast("Path request timed out — please try again.", stale.line);
+    }, 15000);
+    pendingByNonce.set(nonce, { line: anchor || null, autoSync: isAutoSync, timer: timeoutTimer });
     if (!payload || (!payload.merge && !isAutoSync)) {
       document.querySelectorAll(
         ".chat-path-line.active, .path-focus-btn.active, .entity-focus-btn.active, .chat-entity-chip.active, .chat-view-snapshot-card.active"
@@ -4817,6 +4955,7 @@ document.addEventListener("click", function (e) {
         return window.dash_clientside.no_update;
       }
       pendingByNonce.delete(result.nonce);
+      if (entry.timer) clearTimeout(entry.timer);
       const line = entry.line;
       if (line) line.classList.remove("pending");
       if (entry.autoSync) {

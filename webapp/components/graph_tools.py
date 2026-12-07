@@ -23,7 +23,7 @@ graph_layout = dcc.Dropdown(
     ],
     value="fcose",
     clearable=False,
-    style={"color": "#1f0737"},
+    style={"color": "#1f0737", "minWidth": "0"},
     className="text-dark flex-grow-1",
 )
 

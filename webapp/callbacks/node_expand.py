@@ -115,14 +115,27 @@ def callbacks(app):
         trigger = callback_context.triggered[0]["prop_id"].split(".")[0]
 
         if trigger in ("expand-node-undo-btn", "connect-undo-btn", "edge-bridge-undo-btn", "canvas-undo-btn"):
-            if not history:
-                return no_update, no_update, "Nothing to undo.", no_update, no_update
-            last = history[-1]
-            drop_nodes = set(last["nodes"])
-            drop_edges = set(last["edges"])
+            unpinned_indices = [
+                i for i, h in enumerate(history)
+                if not (isinstance(h, dict) and h.get("pinned") is True)
+            ]
+            if not unpinned_indices:
+                msg = "Nothing unpinned to undo." if history else "Nothing to undo."
+                return no_update, no_update, msg, no_update, no_update
+            idx = unpinned_indices[-1]
+            last = history[idx]
+            next_history = history[:idx] + history[idx + 1:]
+            still_referenced = {
+                str(cid)
+                for h in next_history
+                if isinstance(h, dict)
+                for cid in (h.get("nodes") or []) + (h.get("edges") or [])
+            }
+            drop_nodes = set(last.get("nodes") or []) - still_referenced
+            drop_edges = set(last.get("edges") or []) - still_referenced
             kept = [
                 el for el in elements
-                if el.get("data", {}).get("id") not in drop_nodes | drop_edges
+                if el.get("data", {}).get("id") not in (drop_nodes | drop_edges)
             ]
             pre_pos = last.get("pre_positions") if isinstance(last, dict) else None
             if pre_pos:
@@ -134,11 +147,11 @@ def callbacks(app):
                     if not (isinstance(p, dict) and any(str(x) in drop_nodes for x in (p.get("path") or [])))
                 ]
             restored_layout = (
-                {"name": "preset", "fit": True, "padding": 50, "animate": True, "animationDuration": 300}
+                {"name": "preset", "fit": False, "animate": True, "animationDuration": 280}
                 if pre_pos
                 else no_update
             )
-            return kept, restored_layout, f"Removed {len(drop_nodes)} nodes added from {last['label']}.", history[:-1], next_highlights
+            return kept, restored_layout, f"Removed {len(drop_nodes)} node(s) added from {last.get('label', 'last addition')}.", next_history, next_highlights
 
         if not tap_node or not tap_node.get("data"):
             return no_update, no_update, "Select a node first.", no_update, no_update

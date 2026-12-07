@@ -3,7 +3,7 @@
  */
 (function netmedexLayoutNextInit() {
   const WIDTH_KEY = "netmedex_sidebar_width_v2";
-  const MIN_WIDTH = 280;
+  const MIN_WIDTH = 320;
   const MAX_WIDTH = 560;
 
   function resizeCytoscape() {
@@ -77,6 +77,47 @@
     btn.classList.toggle("show", Boolean(graphVisible && (!modalOpen || modalMinimized)));
   }
 
+  function syncRailActiveTab() {
+    const activeLink = document.querySelector("#sidebar-panel-toggle .nav-link.active");
+    let activeTab = null;
+    if (activeLink) {
+      if (activeLink.classList.contains("tab-icon-search")) activeTab = "search";
+      else if (activeLink.classList.contains("tab-icon-graph")) activeTab = "graph";
+      else if (activeLink.classList.contains("tab-icon-chat")) activeTab = "chat";
+    }
+    if (!activeTab) return;
+    document.querySelectorAll(".rail-tab-btn[data-rail-tab]").forEach(function (btn) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-rail-tab") === activeTab);
+    });
+  }
+
+  function observeSidebarTabs() {
+    const toggle = document.getElementById("sidebar-panel-toggle");
+    if (toggle && !toggle._nmRailObs) {
+      toggle._nmRailObs = new MutationObserver(syncRailActiveTab);
+      toggle._nmRailObs.observe(toggle, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["class"],
+      });
+    }
+    syncRailActiveTab();
+  }
+
+  // Handle rail settings button in capture phase so outside-click handler on
+  // document does not immediately close & re-open the popover.
+  document.addEventListener(
+    "click",
+    function (e) {
+      if (!e.target.closest("#sidebar-rail-settings-btn")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const advBtn = document.getElementById("advanced-settings-btn");
+      if (advBtn) advBtn.click();
+    },
+    true
+  );
+
   function observeChatModal() {
     const modal = document.getElementById("chat-modal");
     const graphPanel = document.getElementById("cy-graph-container");
@@ -123,6 +164,7 @@
       document.querySelectorAll(".rail-tab-btn").forEach(function (b) {
         b.classList.toggle("is-active", b === railTabBtn);
       });
+      setTimeout(syncRailActiveTab, 60);
       return;
     }
 
@@ -154,6 +196,7 @@
     applySavedWidth();
     bindSidebarResizer();
     observeChatModal();
+    observeSidebarTabs();
   }
 
   if (document.readyState === "loading") {
@@ -165,5 +208,6 @@
   setInterval(function () {
     bindSidebarResizer();
     observeChatModal();
+    observeSidebarTabs();
   }, 2500);
 })();

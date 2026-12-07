@@ -34,6 +34,8 @@ function netmedexPathwayLrLayout(input) {
   // ---- 1. layers ---------------------------------------------------------------------------------
   const startIds = new Set();
   const endIds = new Set();
+  const startCount = new Map();
+  const endCount = new Map();
   const minHop = new Map();
   const ratio = new Map();
   const stepW = new Map(); // "u\tv" -> number of paths stepping u -> v
@@ -41,8 +43,14 @@ function netmedexPathwayLrLayout(input) {
   let seen = 0;
   for (const p of paths) {
     const L = p.length - 1;
-    if (nodeSet.has(p[0])) startIds.add(p[0]);
-    if (nodeSet.has(p[L])) endIds.add(p[L]);
+    if (nodeSet.has(p[0])) {
+      startIds.add(p[0]);
+      startCount.set(p[0], (startCount.get(p[0]) || 0) + 1);
+    }
+    if (nodeSet.has(p[L])) {
+      endIds.add(p[L]);
+      endCount.set(p[L], (endCount.get(p[L]) || 0) + 1);
+    }
     p.forEach((u, i) => {
       if (!nodeSet.has(u)) return;
       if (!firstSeen.has(u)) firstSeen.set(u, seen++);
@@ -58,9 +66,38 @@ function netmedexPathwayLrLayout(input) {
     });
   }
   nodes.forEach((n) => { if (!firstSeen.has(n)) firstSeen.set(n, seen++); });
+  // Disambiguate mutual start/end endpoints (e.g. A->B and B->A) before fallback so
+  // startIds and endIds stay disjoint and non-empty whenever >=2 nodes exist.
+  const bothEnds = Array.from(startIds).filter((n) => endIds.has(n));
+  bothEnds.sort((a, b) => (firstSeen.get(a) || 0) - (firstSeen.get(b) || 0));
+  for (const n of bothEnds) {
+    const sc = startCount.get(n) || 0;
+    const ec = endCount.get(n) || 0;
+    if (ec > sc && startIds.size > 1) {
+      startIds.delete(n);
+    } else if (sc === ec && endIds.size > 1) {
+      // Keep the earlier-seen node as Start and let later mutual endpoint anchor End.
+      endIds.delete(n);
+    } else if (startIds.size > 1) {
+      startIds.delete(n);
+    } else {
+      endIds.delete(n);
+    }
+  }
   if (startIds.size === 0) startIds.add(nodes[0]);
-  if (endIds.size === 0 && !startIds.has(nodes[nodes.length - 1])) endIds.add(nodes[nodes.length - 1]);
-  endIds.forEach((n) => { if (startIds.has(n)) endIds.delete(n); });
+  if (endIds.size === 0) {
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      if (!startIds.has(nodes[i])) {
+        endIds.add(nodes[i]);
+        break;
+      }
+    }
+    if (endIds.size === 0 && nodes.length >= 2) {
+      const last = nodes[nodes.length - 1];
+      startIds.delete(last);
+      endIds.add(last);
+    }
+  }
   const meanRatio = (n) => {
     if (startIds.has(n)) return 0;
     if (endIds.has(n)) return 1;
@@ -83,16 +120,74 @@ function netmedexPathwayLrLayout(input) {
       interSteps.push([v, u]);
     }
   });
+  // Break directed 3+-node cycles among intermediate steps via DFS back-edge removal
+  // so longest-path ranking converges without collapsing cyclic nodes into rank 8.
+  const interAdj = new Map();
+  for (const [u, v] of interSteps) {
+    if (!interAdj.has(u)) interAdj.set(u, []);
+    interAdj.get(u).push(v);
+  }
+  const interNodes = Array.from(new Set(interSteps.flat())).sort(
+    (a, b) => (meanRatio(a) - meanRatio(b)) || ((firstSeen.get(a) || 0) - (firstSeen.get(b) || 0)) || (a < b ? -1 : 1)
+  );
+  const dfsState = new Map(); // 0/undefined = unvisited, 1 = visiting, 2 = done
+  const dagSteps = [];
+  const visitDfs = (u) => {
+    dfsState.set(u, 1);
+    for (const v of (interAdj.get(u) || [])) {
+      const st = dfsState.get(v) || 0;
+      if (st === 1) continue; // drop cycle-closing back-edge
+      dagSteps.push([u, v]);
+      if (st === 0) visitDfs(v);
+    }
+    dfsState.set(u, 2);
+  };
+  for (const u of interNodes) {
+    if ((dfsState.get(u) || 0) === 0) visitDfs(u);
+  }
+  // If any intermediate node was not on a path (e.g. manual pathway_lr on non-path selection),
+  // spread nodes via undirected BFS distance from startIds instead of dumping all into rank 1.
+  if (paths.length === 0 || nodes.some((n) => !startIds.has(n) && !endIds.has(n) && !minHop.has(n))) {
+    const bfsAdj = new Map();
+    nodes.forEach((n) => bfsAdj.set(n, []));
+    for (const e of input.edges || []) {
+      const eu = String(e[0]);
+      const ev = String(e[1]);
+      if (eu !== ev && bfsAdj.has(eu) && bfsAdj.has(ev)) {
+        bfsAdj.get(eu).push(ev);
+        bfsAdj.get(ev).push(eu);
+      }
+    }
+    const q = [];
+    const dist = new Map();
+    startIds.forEach((s) => { dist.set(s, 0); q.push(s); });
+    for (let qi = 0; qi < q.length; qi++) {
+      const u = q[qi];
+      const du = dist.get(u);
+      for (const v of (bfsAdj.get(u) || [])) {
+        if (!dist.has(v)) {
+          dist.set(v, du + 1);
+          q.push(v);
+        }
+      }
+    }
+    nodes.forEach((n) => {
+      if (!startIds.has(n) && !endIds.has(n) && !minHop.has(n) && dist.has(n)) {
+        minHop.set(n, Math.max(1, Math.min(8, dist.get(n))));
+      }
+    });
+  }
   const rank = new Map();
   nodes.forEach((n) => {
     if (startIds.has(n)) rank.set(n, 0);
     else if (!endIds.has(n)) rank.set(n, Math.max(1, minHop.get(n) || 1));
   });
-  for (let pass = 0; pass < 8; pass++) {
+  const maxRankCap = Math.max(8, nodes.length);
+  for (let pass = 0; pass < Math.min(nodes.length, 16); pass++) {
     let changed = false;
-    for (const [u, v] of interSteps) {
+    for (const [u, v] of dagSteps) {
       const ru = rank.get(u);
-      if (rank.get(v) <= ru && ru + 1 <= 8) {
+      if (rank.get(v) <= ru && ru + 1 <= maxRankCap) {
         rank.set(v, ru + 1);
         changed = true;
       }
@@ -350,7 +445,9 @@ function netmedexPathwayLrLayout(input) {
   chains.forEach(({ u, v, ids }) => {
     bends.set(`${u}\t${v}`, ids.slice(1, -1).map((d) => ({ x: xOf(layerIdx(d)), y: y.get(d) - mid })));
   });
-  // Same-column edges: bend out to the right of the column, past the nodes in between.
+  // Same-column edges: bend out to the side of the column, staggered per slot so
+  // multiple same-layer arcs do not overlap on top of each other.
+  const sameLayerSlots = new Map();
   sameLayer.forEach(([u, v]) => {
     const col = order[layerOf.get(u)];
     const iu = col.indexOf(u);
@@ -367,7 +464,10 @@ function netmedexPathwayLrLayout(input) {
     const rightEdges = inner.reduce((a, id) => a + down.get(id).length, 0);
     const l = layerOf.get(u);
     const side = l === 0 ? -1 : (l === numLayers - 1 ? 1 : (leftEdges < rightEdges ? -1 : 1));
-    const bulge = Math.min(colSpacing * 0.42, 60 + 18 * (hi - lo));
+    const slotKey = `${l}\t${side}`;
+    const slot = sameLayerSlots.get(slotKey) || 0;
+    sameLayerSlots.set(slotKey, slot + 1);
+    const bulge = Math.min(colSpacing * 0.46, 56 + 18 * (hi - lo) + 24 * slot);
     bends.set(`${u}\t${v}`, [{ x: pu.x + side * bulge, y: (pu.y + pv.y) / 2 }]);
   });
   return { positions, bends, crossings: bestCross };

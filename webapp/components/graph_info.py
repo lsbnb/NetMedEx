@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from urllib.parse import quote
+
 import dash
 import dash_bootstrap_components as dbc
 from dash import dcc, html
@@ -7,14 +9,50 @@ from dash import dcc, html
 from webapp.components.utils import icon_download
 from webapp.utils import visibility
 
+_COMPACT_BOX_STYLE = {
+    "width": "auto",
+    "gridTemplateColumns": "20px auto",
+    "gap": "4px",
+    "justifyItems": "start",
+}
+
+
+def _svg_data_uri(inner: str) -> str:
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">{inner}</svg>'
+    return "data:image/svg+xml;utf8," + quote(svg)
+
 
 def create_legend_box(icon, text):
     return html.Div(
         [
-            html.Img(src=dash.get_asset_url(icon), width=25, height=25),
-            html.P(text),
+            html.Img(src=dash.get_asset_url(icon), width=18, height=18),
+            html.P(text, style={"fontSize": "11px"}),
         ],
         className="legend-box",
+        style=_COMPACT_BOX_STYLE,
+    )
+
+
+def create_inline_legend_box(svg_inner: str, text: str):
+    return html.Div(
+        [
+            html.Img(src=_svg_data_uri(svg_inner), width=18, height=18),
+            html.P(text, style={"fontSize": "11px"}),
+        ],
+        className="legend-box",
+        style=_COMPACT_BOX_STYLE,
+    )
+
+
+def _edge_key_item(svg_markup: str, label: str, title: str):
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 12">{svg_markup}</svg>'
+    return html.Span(
+        [
+            html.Img(src="data:image/svg+xml;utf8," + quote(svg), width=22, height=10, className="me-1"),
+            html.Span(label, style={"fontSize": "10.5px"}),
+        ],
+        className="d-inline-flex align-items-center",
+        title=title,
     )
 
 
@@ -169,20 +207,68 @@ node_info = html.Div(
 
 legend = html.Div(
     [
-        create_legend_box("icon_species.svg", "Species"),
-        create_legend_box("icon_chemical.svg", "Chemical"),
-        create_legend_box("icon_gene.svg", "Gene"),
-        create_legend_box("icon_disease.svg", "Disease"),
-        create_legend_box("icon_cellline.svg", "CellLine"),
-        create_legend_box("icon_dnamutation.svg", "DNAMutation"),
-        create_legend_box("icon_proteinmutation.svg", "ProteinMutation"),
-        create_legend_box("icon_snp.svg", "SNP"),
+        html.Div(
+            [
+                create_legend_box("icon_species.svg", "Species"),
+                create_legend_box("icon_chemical.svg", "Chemical"),
+                create_legend_box("icon_gene.svg", "Gene"),
+                create_legend_box("icon_disease.svg", "Disease"),
+                create_legend_box("icon_cellline.svg", "CellLine"),
+                create_legend_box("icon_dnamutation.svg", "DNAMutation"),
+                create_legend_box("icon_proteinmutation.svg", "ProteinMutation"),
+                create_legend_box("icon_snp.svg", "SNP"),
+                create_inline_legend_box(
+                    '<rect x="17.5" y="17.5" width="85" height="85" rx="23.84" fill="#E6AB02"/>',
+                    "Biol. Process",
+                ),
+                create_inline_legend_box(
+                    '<rect x="17.5" y="17.5" width="85" height="85" rx="23.84" fill="#B15928"/>',
+                    "Phenotype",
+                ),
+                create_inline_legend_box(
+                    '<polygon points="60,12 106,45 88,100 32,100 14,45" fill="#1B9E77"/>',
+                    "Pathway",
+                ),
+                create_inline_legend_box(
+                    '<polygon points="60,12 102,36 102,84 60,108 18,84 18,36" fill="#80B1D3"/>',
+                    "Cell Comp.",
+                ),
+            ],
+            style={
+                "display": "grid",
+                "gridTemplateColumns": "repeat(2, auto)",
+                "columnGap": "8px",
+                "rowGap": "2px",
+            },
+        ),
+        html.Div(
+            [
+                _edge_key_item(
+                    '<line x1="2" y1="6" x2="20" y2="6" stroke="#28a745" stroke-width="2.2"/>'
+                    '<polygon points="20,2 27,6 20,10" fill="#28a745"/>',
+                    "Act",
+                    "Activation / upregulation (green arrow)",
+                ),
+                _edge_key_item(
+                    '<line x1="2" y1="6" x2="23" y2="6" stroke="#dc3545" stroke-width="2.2"/>'
+                    '<line x1="23" y1="2" x2="23" y2="10" stroke="#dc3545" stroke-width="2.5"/>',
+                    "Inh",
+                    "Inhibition / suppression (red T-bar)",
+                ),
+                _edge_key_item(
+                    '<line x1="2" y1="6" x2="26" y2="6" stroke="#6c757d" stroke-width="2" stroke-dasharray="4,2"/>',
+                    "Co",
+                    "Literature co-mention (dashed gray)",
+                ),
+            ],
+            className="d-flex align-items-center justify-content-between gap-2 mt-1 pt-1 border-top",
+        ),
         # Shown while the canvas has a marked last addition (clientside_scripts_v10.js).
         html.Div(
             [html.Span(className="legend-new-swatch"), html.P("Newly added")],
             className="legend-box legend-new",
             id="legend-new-added",
-            title="Nodes and links from the last Expand / Connect / bridge / chat-path addition "
+            title="Nodes and links from the last unpinned Expand / Connect / bridge / chat-path addition "
             "(dashed). Undo removes them.",
         ),
         # One Undo for every way of adding to the network (Expand, Connect,

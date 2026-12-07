@@ -59,7 +59,7 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
 .sidebar.graph-mode {
     flex: 0 0 var(--sidebar-width, 400px) !important;
     width: var(--sidebar-width, 400px);
-    min-width: 280px;
+    min-width: 320px;
     max-width: 560px;
     background-color: #dfe6ee !important;
     color: var(--nm-ink) !important;
@@ -67,6 +67,10 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
     padding: 12px 14px 28px 14px !important;
     transition: flex 0.22s ease, width 0.22s ease, min-width 0.22s ease, padding 0.22s ease;
     position: relative;
+}
+
+.sidebar.is-resizing {
+    transition: none !important;
 }
 
 .sidebar :is(h1, h2, h3, h4, h5, h6, label, .form-label, .form-check-label, .rc-slider-mark-text) {
@@ -167,14 +171,14 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
     display: inline-flex !important;
     align-items: center;
     justify-content: center;
-    gap: 5px;
+    gap: 4px;
     width: 100%;
     white-space: nowrap !important;
     color: #334155 !important;
     border: none !important;
     border-radius: 7px !important;
-    padding: 6px 6px !important;
-    font-size: 0.88rem !important;
+    padding: 6px 2px !important;
+    font-size: 0.83rem !important;
     font-weight: 500;
     transition: background-color 0.15s ease, color 0.15s ease;
 }
@@ -260,8 +264,17 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
     margin-right: 0 !important;
 }
 
-#input-type-selection {
+#input-type-selection,
+.sidebar .Select,
+.sidebar .dash-dropdown {
     width: 100% !important;
+    min-width: 0;
+}
+
+.arrange-row .Select,
+.arrange-row .dash-dropdown {
+    flex: 1 1 150px !important;
+    min-width: 0;
 }
 
 .sidebar .form-control,
@@ -631,15 +644,21 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
 /* ---------- 1c. Drag-Resize & Collapsed 48px Icon Rail ---------- */
 
 .sidebar-resizer {
-    position: absolute;
+    position: fixed;
     top: 0;
-    right: -3px;
+    bottom: 0;
+    left: calc(var(--sidebar-width, 400px) - 3px);
+    right: auto;
     width: 6px;
-    height: 100%;
+    height: 100vh;
     cursor: ew-resize;
     z-index: 40;
     background: transparent;
     transition: background-color 0.15s ease;
+}
+
+.sidebar.sidebar-collapsed .sidebar-resizer {
+    display: none !important;
 }
 
 .sidebar-resizer:hover,
@@ -661,7 +680,20 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
     border-right: 1px solid var(--nm-card-border) !important;
 }
 
-.sidebar.sidebar-collapsed > *:not(#sidebar-mini-rail) {
+.sidebar.sidebar-collapsed > *:not(#sidebar-mini-rail):not(.sidebar-header-bar) {
+    display: none !important;
+}
+
+.sidebar.sidebar-collapsed > .sidebar-header-bar,
+.sidebar.sidebar-collapsed .sidebar-header-actions,
+.sidebar.sidebar-collapsed #advanced-settings {
+    display: contents !important;
+}
+
+.sidebar.sidebar-collapsed #sidebar-panel-toggle,
+.sidebar.sidebar-collapsed #sidebar-inline-collapse-btn,
+.sidebar.sidebar-collapsed #advanced-settings-btn,
+.sidebar.sidebar-collapsed #advanced-settings .info-outer {
     display: none !important;
 }
 
@@ -800,9 +832,23 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
 
 .sidebar .arrange-row {
     margin-bottom: 0 !important;
+    flex-wrap: wrap !important;
 }
 
 /* Submit & Reset bottom action card */
+.sidebar .search-run-block {
+    margin: 12px 0 0 0;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+    bottom: 12px;
+}
+
+.sidebar #search-section-network[open],
+.sidebar #search-panel .graph-section:last-of-type[open] {
+    margin-bottom: 12px;
+}
+
 .sidebar #progress-wrapper {
     background: #ffffff;
     border: 1px solid var(--nm-card-border);
@@ -879,7 +925,7 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
 }
 
 .sidebar .search-history-clear-btn.btn {
-    color: var(--nm-ink-muted);
+    color: var(--nm-muted);
 }
 
 .sidebar .advanced-box {
@@ -985,8 +1031,25 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
     position: relative;
     z-index: 20;
     min-height: 54px;
+    min-width: 0;
+    flex-shrink: 0;
+    flex-wrap: wrap;
     padding: 6px 16px !important;
     gap: 8px;
+}
+
+.graph-top-bar-tip {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1 1 0;
+}
+
+@media (max-width: 1200px) {
+    .graph-top-bar-tip {
+        display: none !important;
+    }
 }
 
 /* Single collapse/expand button lives inside the sidebar header («) and 48px rail (»).
@@ -1113,9 +1176,14 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
     font-size: 0.78rem;
     font-weight: 700;
     letter-spacing: 0.08em;
-    writing-mode: vertical-rl;
+    writing-mode: horizontal-tb;
     cursor: pointer;
     transition: background-color 0.2s ease, border-color 0.2s ease, padding 0.22s cubic-bezier(0.22, 1, 0.36, 1), gap 0.22s ease, box-shadow 0.22s ease;
+}
+
+.nexia-edge-label {
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
 }
 
 .chat-edge-restore-btn.show {
@@ -1126,9 +1194,8 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
     width: 30px;
     height: 30px;
     object-fit: contain;
-    writing-mode: horizontal-tb;
     margin: 2px 0;
-    transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), height 0.22s cubic-bezier(0.22, 1, 0.36, 1), transform 0.2s ease, filter 0.2s ease;
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), filter 0.2s ease;
 }
 
 /* Segmented dual-mode tabs inside View & Explore (Path Finder | Highlight Nodes) */
@@ -1173,21 +1240,18 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
 .chat-edge-restore-btn:hover {
     background: #ffffff;
     border-color: var(--nm-teal);
-    padding: 18px 14px;
-    gap: 10px;
+    padding: 16px 10px;
+    gap: 8px;
     box-shadow: -6px 8px 26px rgba(15, 118, 110, 0.22);
 }
 
 .chat-edge-restore-btn:hover .nexia-edge-icon {
-    width: 68px;
-    height: 68px;
+    transform: scale(1.18);
     filter: drop-shadow(0 4px 10px rgba(15, 23, 42, 0.22));
 }
 
 .chat-edge-restore-btn:active .nexia-edge-icon {
-    width: 72px;
-    height: 72px;
-    transform: scale(1.04);
+    transform: scale(1.24);
 }
 
 /* Readable Chat Typography, Light-Teal Key Takeaway & Clean Report Tables */
@@ -1221,6 +1285,7 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
     border: 1px solid var(--nm-border) !important;
     border-radius: 10px !important;
     background: #ffffff !important;
+    padding: 8px 10px !important;
 }
 
 .chat-message-assistant table {
@@ -1228,7 +1293,7 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
     width: 100%;
     border: 1px solid var(--nm-border);
     border-radius: 8px;
-    overflow: hidden;
+    overflow-x: auto;
     font-size: 0.9rem;
 }
 
