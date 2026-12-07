@@ -1959,6 +1959,23 @@ window.dash_clientside.clientside = {
           });
         }
 
+        // Nodes just added by Find Paths / Find Bridges / Expand (the last history batch, pinned
+        // or not) keep the green dashed "newly added" border on the path view too; the path
+        // role still shows as the halo.
+        {
+          const lastBatch = Array.isArray(expandHistory) && expandHistory.length
+            ? expandHistory[expandHistory.length - 1] : null;
+          const newOnPath = lastBatch ? (lastBatch.nodes || []).filter((id) => pathNodeIds.has(id)) : [];
+          if (newOnPath.length > 0) {
+            addChunkedIdRules(newOnPath, "node", {
+              "border-width": 5,
+              "border-style": "dashed",
+              "border-color": "#059669",
+              "border-opacity": 1,
+            });
+          }
+        }
+
         // Path edges: preserve each edge's Relationship Type color (green/red/blue/purple/orange/gray)
         // instead of painting every highlighted edge red, using thicker strokes + an underlay halo
         // (#fbbf24 amber for primary spotlight, #7c3aed violet for Find Bridges pills).
