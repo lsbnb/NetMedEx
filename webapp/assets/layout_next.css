@@ -651,7 +651,9 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
     right: auto;
     width: 6px;
     height: 100vh;
+    height: 100dvh;
     cursor: ew-resize;
+    touch-action: none;
     z-index: 40;
     background: transparent;
     transition: background-color 0.15s ease;
@@ -680,20 +682,7 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
     border-right: 1px solid var(--nm-card-border) !important;
 }
 
-.sidebar.sidebar-collapsed > *:not(#sidebar-mini-rail):not(.sidebar-header-bar) {
-    display: none !important;
-}
-
-.sidebar.sidebar-collapsed > .sidebar-header-bar,
-.sidebar.sidebar-collapsed .sidebar-header-actions,
-.sidebar.sidebar-collapsed #advanced-settings {
-    display: contents !important;
-}
-
-.sidebar.sidebar-collapsed #sidebar-panel-toggle,
-.sidebar.sidebar-collapsed #sidebar-inline-collapse-btn,
-.sidebar.sidebar-collapsed #advanced-settings-btn,
-.sidebar.sidebar-collapsed #advanced-settings .info-outer {
+.sidebar.sidebar-collapsed > *:not(#sidebar-mini-rail) {
     display: none !important;
 }
 
@@ -944,7 +933,10 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
     right: auto !important;
     width: min(520px, calc(100vw - var(--sidebar-width, 400px) - 32px)) !important;
     max-height: calc(100vh - 82px) !important;
+    max-height: calc(100dvh - 82px) !important;
     overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
     z-index: 1250 !important;
     background: #eef3f8 !important;
     color: var(--nm-ink) !important;
@@ -954,17 +946,58 @@ code, pre, .font-monospace, .pmid-ref, .graph-stat .fw-bold, .chat-stat-chip {
     box-shadow: 0 20px 50px rgba(15, 23, 42, 0.24), 0 0 0 1px rgba(15, 23, 42, 0.06) !important;
 }
 
-.sidebar.sidebar-collapsed #advanced-settings-collapse.settings-collapse {
+body.sidebar-is-collapsed #advanced-settings-collapse.settings-collapse {
     left: 62px !important;
     width: min(520px, calc(100vw - 80px)) !important;
 }
 
 @media (max-width: 960px) {
     #advanced-settings-collapse.settings-collapse,
-    .sidebar.sidebar-collapsed #advanced-settings-collapse.settings-collapse {
+    body.sidebar-is-collapsed #advanced-settings-collapse.settings-collapse {
         left: 50% !important;
         transform: translateX(-50%) !important;
-        width: min(520px, 94vw) !important;
+        top: 56px !important;
+        width: min(520px, calc(100vw - 24px)) !important;
+        max-height: calc(100vh - 76px) !important;
+        max-height: calc(100dvh - 76px) !important;
+    }
+
+    .sidebar,
+    .sidebar.graph-mode {
+        min-width: 280px;
+        width: min(var(--sidebar-width, 340px), 82vw);
+    }
+
+    .independent-floating-chat.is-assistant:not(.is-maximized) {
+        width: min(var(--chat-strip-width, 400px), calc(100vw - 68px));
+        max-width: calc(100vw - 68px);
+        right: 10px;
+    }
+
+    .independent-floating-chat:not(.is-maximized) {
+        max-width: calc(100vw - 20px);
+        right: 10px;
+    }
+}
+
+@media (pointer: coarse) {
+    .sidebar input,
+    .sidebar textarea,
+    .sidebar select,
+    .chat-input-area textarea,
+    .floating-chat-footer textarea,
+    .Select-input input,
+    #advanced-settings-collapse input,
+    #advanced-settings-collapse textarea,
+    #advanced-settings-collapse select {
+        font-size: 16px !important;
+    }
+
+    .rail-btn,
+    .floating-win-btn,
+    .sidebar-inline-collapse-btn {
+        min-width: 36px !important;
+        min-height: 36px !important;
     }
 }
 

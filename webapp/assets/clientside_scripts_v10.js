@@ -3105,11 +3105,25 @@ function netmedexFocusEntity(button) {
     legend._dragInitialised = true;
 
     let dragging = false;
+    let activePointerId = null;
     let offsetX = 0;
     let offsetY = 0;
 
-    legend.addEventListener('mousedown', function (e) {
+    function finishLegendDrag() {
+      if (!dragging) return;
+      dragging = false;
+      if (activePointerId !== null) {
+        try { legend.releasePointerCapture(activePointerId); } catch (err) {}
+      }
+      activePointerId = null;
+      legend.style.cursor = 'grab';
+    }
+
+    legend.addEventListener('pointerdown', function (e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       dragging = true;
+      activePointerId = e.pointerId;
+      try { legend.setPointerCapture(e.pointerId); } catch (err) {}
       legend.style.cursor = 'grabbing';
 
       const rect = legend.getBoundingClientRect();
@@ -3128,8 +3142,9 @@ function netmedexFocusEntity(button) {
       e.preventDefault();
     });
 
-    document.addEventListener('mousemove', function (e) {
+    document.addEventListener('pointermove', function (e) {
       if (!dragging) return;
+      if (activePointerId !== null && e.pointerId !== activePointerId) return;
       const parentRect = legend.offsetParent
         ? legend.offsetParent.getBoundingClientRect()
         : { top: 0, left: 0 };
@@ -3138,10 +3153,14 @@ function netmedexFocusEntity(button) {
       legend.style.top = (e.clientY - parentRect.top - offsetY) + 'px';
     });
 
-    document.addEventListener('mouseup', function () {
-      if (!dragging) return;
-      dragging = false;
-      legend.style.cursor = 'grab';
+    document.addEventListener('pointerup', function (e) {
+      if (activePointerId !== null && e.pointerId !== activePointerId) return;
+      finishLegendDrag();
+    });
+
+    document.addEventListener('pointercancel', function (e) {
+      if (activePointerId !== null && e.pointerId !== activePointerId) return;
+      finishLegendDrag();
     });
   }
 
@@ -3223,23 +3242,30 @@ function netmedexFocusEntity(button) {
    */
   function handleAdvancedSettingsOutsideClick(event) {
     const aBtn = document.getElementById('advanced-settings-btn');
+    const railBtn = document.getElementById('sidebar-rail-settings-btn');
     const aCollapse = document.getElementById('advanced-settings-collapse');
 
     // Check if the panel is currently displayed
     if (aBtn && aCollapse && aCollapse.style.display !== 'none') {
-      // ⚠️ FIX: Ignore clicks on portal elements (like dropdown menus)
-      // Standard Dash/React-Select menus and other overlays are often appended to body
+      if (!event.target || !document.contains(event.target)) return;
+
+      // Ignore clicks on portal elements (like dropdown menus)
       const isPortalClick = event.target.closest('.Select-menu-outer') ||
         event.target.closest('.VirtualizedSelect__menu') ||
         event.target.closest('.rc-slider-tooltip') ||
         event.target.closest('.Select-option') ||
-        event.target.closest('.VirtualizedSelectOption');
+        event.target.closest('.VirtualizedSelectOption') ||
+        event.target.closest('.dropdown-menu') ||
+        event.target.closest('[class*="-menu"]');
 
       if (isPortalClick) return;
 
-      // If click is outside both button and panel
-      if (!aCollapse.contains(event.target) && !aBtn.contains(event.target)) {
-        // Find close button or click main button to toggle
+      // If click is outside panel and settings trigger buttons
+      if (
+        !aCollapse.contains(event.target) &&
+        !aBtn.contains(event.target) &&
+        !(railBtn && railBtn.contains(event.target))
+      ) {
         const closeBtn = document.getElementById('close-advanced-settings-btn');
         if (closeBtn) {
           closeBtn.click();
@@ -3563,13 +3589,28 @@ function netmedexShowCausalNotice(anchorBtn, message) {
   let startLeft = 0;
   let startTop = 0;
   let activeDialog = null;
+  let dragPointerId = null;
 
   function getModalDialog() {
     return document.getElementById("chat-modal");
   }
 
+  function finishModalDrag() {
+    if (isDragging && activeDialog) {
+      isDragging = false;
+      dragPointerId = null;
+      activeDialog.classList.remove("is-dragging");
+      if (hasMoved) {
+        justDragged = true;
+        setTimeout(function () { justDragged = false; }, 60);
+      }
+      hasMoved = false;
+    }
+  }
+
   // Handle Dragging via Header (works in both AI Assistant and free-floating modes)
-  document.addEventListener("mousedown", function (e) {
+  document.addEventListener("pointerdown", function (e) {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     const header = e.target.closest("#chat-modal-header, .floating-chat-header");
     if (!header) return;
 
@@ -3584,6 +3625,7 @@ function netmedexShowCausalNotice(anchorBtn, message) {
 
     const rect = activeDialog.getBoundingClientRect();
     isDragging = true;
+    dragPointerId = e.pointerId;
     hasMoved = false;
     startX = e.clientX;
     startY = e.clientY;
@@ -3593,8 +3635,9 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     e.preventDefault();
   });
 
-  document.addEventListener("mousemove", function (e) {
+  document.addEventListener("pointermove", function (e) {
     if (!isDragging || !activeDialog) return;
+    if (dragPointerId !== null && e.pointerId !== dragPointerId) return;
 
     const dx = e.clientX - startX;
     const dy = e.clientY - startY;
@@ -3624,16 +3667,14 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     activeDialog.style.top = newTop + "px";
   });
 
-  document.addEventListener("mouseup", function () {
-    if (isDragging && activeDialog) {
-      isDragging = false;
-      activeDialog.classList.remove("is-dragging");
-      if (hasMoved) {
-        justDragged = true;
-        setTimeout(function () { justDragged = false; }, 60);
-      }
-      hasMoved = false;
-    }
+  document.addEventListener("pointerup", function (e) {
+    if (dragPointerId !== null && e.pointerId !== dragPointerId) return;
+    finishModalDrag();
+  });
+
+  document.addEventListener("pointercancel", function (e) {
+    if (dragPointerId !== null && e.pointerId !== dragPointerId) return;
+    finishModalDrag();
   });
 
   // AI assistant (top right of the network) vs free floating window; the
@@ -3674,26 +3715,11 @@ function netmedexShowCausalNotice(anchorBtn, message) {
 
   // Drag the strip's left edge to resize it.
   let resizing = null;
-  document.addEventListener("mousedown", function (e) {
-    if (!e.target.closest(".chat-strip-resizer")) return;
-    const dialog = getModalDialog();
-    if (!dialog || !dialog.classList.contains("is-assistant")) return;
-    resizing = { dialog: dialog, right: dialog.getBoundingClientRect().right };
-    document.body.classList.add("chat-strip-resizing");
-    e.preventDefault();
-  });
-  document.addEventListener("mousemove", function (e) {
+  function finishStripResize() {
     if (!resizing) return;
-    const max = Math.floor(window.innerWidth * 0.7);
-    const width = Math.max(320, Math.min(max, Math.round(resizing.right - e.clientX)));
-    resizing.width = width;
-    applyStripWidth(resizing.dialog, width);
-    if (resizing.dialog.style.left && resizing.dialog.style.left !== "auto") {
-      resizing.dialog.style.left = Math.max(0, Math.round(resizing.right - width)) + "px";
+    if (resizing.pointerId !== null && resizing.handle) {
+      try { resizing.handle.releasePointerCapture(resizing.pointerId); } catch (err) {}
     }
-  });
-  document.addEventListener("mouseup", function () {
-    if (!resizing) return;
     document.body.classList.remove("chat-strip-resizing");
     if (resizing.width) {
       try {
@@ -3704,6 +3730,43 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     }
     resizing = null;
     refitGraph();
+  }
+  document.addEventListener("pointerdown", function (e) {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const handle = e.target.closest(".chat-strip-resizer");
+    if (!handle) return;
+    const dialog = getModalDialog();
+    if (!dialog || !dialog.classList.contains("is-assistant")) return;
+    try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+    resizing = {
+      dialog: dialog,
+      handle: handle,
+      pointerId: e.pointerId,
+      right: dialog.getBoundingClientRect().right,
+    };
+    document.body.classList.add("chat-strip-resizing");
+    e.preventDefault();
+  });
+  document.addEventListener("pointermove", function (e) {
+    if (!resizing) return;
+    if (resizing.pointerId !== null && e.pointerId !== resizing.pointerId) return;
+    const max = Math.floor(window.innerWidth * 0.7);
+    const width = Math.max(320, Math.min(max, Math.round(resizing.right - e.clientX)));
+    resizing.width = width;
+    applyStripWidth(resizing.dialog, width);
+    if (resizing.dialog.style.left && resizing.dialog.style.left !== "auto") {
+      resizing.dialog.style.left = Math.max(0, Math.round(resizing.right - width)) + "px";
+    }
+  });
+  document.addEventListener("pointerup", function (e) {
+    if (!resizing) return;
+    if (resizing.pointerId !== null && e.pointerId !== resizing.pointerId) return;
+    finishStripResize();
+  });
+  document.addEventListener("pointercancel", function (e) {
+    if (!resizing) return;
+    if (resizing.pointerId !== null && e.pointerId !== resizing.pointerId) return;
+    finishStripResize();
   });
 
   function applyLayout(dialog, layout) {

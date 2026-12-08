@@ -192,6 +192,21 @@ def _with_path_specificity_rules(system_content: str) -> str:
     return system_content
 
 
+# Opt-in prompt rule for the shared-sentence marker (NETMEDEX_ENABLE_SHARED_SENTENCE=1): explains
+# the {SAME-SENTENCE: ...} tags GraphRetriever adds to the graph context. Off by default with
+# the marker until measured (evaluation/nov2026/PREREGISTRATION_LADDER_ZH.md).
+_SHARED_SENTENCE_ANCHOR = '2. **Never convert co-occurrence into regulation.** Entities appearing in the same paper are NOT necessarily causal.'
+_SHARED_SENTENCE_RULE = ('\n   **Shared-sentence hops count once.** Hops tagged `{SAME-SENTENCE: Sn; k edges from this one sentence}` were all extracted from a single sentence of one paper, so they are ONE observation, not k independent findings. Report such a group as one statement citing that PMID once (e.g. "one study reports A, B and C together in this context [PMID:x]"), never as mutual corroboration or as a multi-hop chain where each hop adds evidence, and never let the number of edges in the graph stand in for the amount of evidence. If that sentence states an association or an in-silico prediction, every hop in the group inherits that status and belongs in Layer 1 as an association or in Layer 2 — never in a Layer 3 `Causal Path`. Do NOT show the internal `SAME-SENTENCE` / `Sn` labels to the user; express it in plain words instead.')
+
+
+def _with_shared_sentence_rule(system_content: str) -> str:
+    if system_content.count(_SHARED_SENTENCE_ANCHOR) == 1:
+        system_content = system_content.replace(
+            _SHARED_SENTENCE_ANCHOR, _SHARED_SENTENCE_ANCHOR + _SHARED_SENTENCE_RULE
+        )
+    return system_content
+
+
 class ChatSession:
     """Manages a conversation with RAG-augmented context"""
 
@@ -2217,6 +2232,13 @@ Each question MUST:
         retriever = getattr(self, "graph_retriever", None)
         return bool(retriever is not None and getattr(retriever, "_specificity_enabled", lambda: False)())
 
+    def _shared_sentence_enabled(self) -> bool:
+        retriever = getattr(self, "graph_retriever", None)
+        return bool(
+            retriever is not None
+            and getattr(retriever, "_shared_sentence_enabled", lambda: False)()
+        )
+
     def _bridge_pmids(self, twohop_paths: list[dict]) -> list[str]:
         """Quoted papers behind retrieval-safe cross-paper bridges, in path order."""
         if not self._path_specificity_enabled():
@@ -2327,6 +2349,8 @@ Each question MUST:
             system_content = self.system_prompt
             if self._path_specificity_enabled():
                 system_content = _with_path_specificity_rules(system_content)
+        if self._shared_sentence_enabled():
+            system_content = _with_shared_sentence_rule(system_content)
         # Populate {TOPIC} and {LANGUAGE}
         system_content = system_content.replace("{TOPIC}", self.topic)
         system_content = system_content.replace("{LANGUAGE}", session_language)

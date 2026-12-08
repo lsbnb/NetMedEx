@@ -89,3 +89,51 @@ def test_session_scope_signature_recorded_only_for_matching_scope(tmp_path, monk
 
     cc._mark_session_scope(graph)
     assert cc._sessions[graph].get("scope_signature")
+
+
+def test_advanced_settings_panel_mounted_outside_sidebar_and_wired_to_rail():
+    from webapp.app import content
+    from webapp.components.sidebar import sidebar
+    from webapp.wsgi import app as dash_app
+
+    def _collect_ids(comp):
+        found = set()
+        if getattr(comp, "id", None):
+            found.add(comp.id)
+        children = getattr(comp, "children", None)
+        if isinstance(children, (list, tuple)):
+            for child in children:
+                found.update(_collect_ids(child))
+        elif children is not None and not isinstance(children, (str, bytes)):
+            found.update(_collect_ids(children))
+        return found
+
+    sidebar_ids = _collect_ids(sidebar)
+    top_ids = _collect_ids(content)
+    assert "advanced-settings-btn" in sidebar_ids
+    assert "sidebar-rail-settings-btn" in sidebar_ids
+    assert "advanced-settings-collapse" not in sidebar_ids
+    assert "advanced-settings-collapse" in top_ids
+
+    cb_key = next(k for k in dash_app.callback_map if "advanced-settings-collapse.style" in k)
+    input_ids = {inp["id"] for inp in dash_app.callback_map[cb_key]["inputs"]}
+    assert {"advanced-settings-btn", "sidebar-rail-settings-btn", "close-advanced-settings-btn"} <= input_ids
+
+
+def test_relation_verifier_syncs_on_local_provider_and_pipeline_ignores_stale_cloud_model():
+    from pathlib import Path
+    from webapp.wsgi import app as dash_app
+
+    matching = [
+        {inp["id"] for inp in meta["inputs"]}
+        for k, meta in dash_app.callback_map.items()
+        if "relation-verifier-model.options" in k and "relation-verifier-model.value" in k
+    ]
+    assert any(
+        "relation-verifier-provider" in ids and "llm-provider-selector" in ids
+        for ids in matching
+    )
+
+    pipeline_src = (Path(__file__).resolve().parents[1] / "webapp" / "callbacks" / "pipeline.py").read_text(encoding="utf-8")
+    assert "_stale_cloud_prefixes" in pipeline_src
+    assert 'normalized_main_provider == "local"' in pipeline_src

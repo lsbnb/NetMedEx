@@ -89,6 +89,7 @@ app = Dash(
 app.title = "NetMedEx"
 app._favicon = "NetMedEx_ico.ico"
 
+from webapp.components.advanced_settings import advanced_settings_panel
 from webapp.components.graph import graph
 from webapp.components.sidebar import sidebar
 from webapp.components.chat import chat_modal
@@ -101,7 +102,14 @@ preload_graph_trigger = dcc.Store(
 )
 
 content = html.Div(
-    [current_session_path, preload_graph_trigger, sidebar, graph, chat_modal],
+    [
+        current_session_path,
+        preload_graph_trigger,
+        sidebar,
+        graph,
+        chat_modal,
+        advanced_settings_panel,
+    ],
     className="d-flex flex-row position-relative h-100",
 )
 

@@ -1331,8 +1331,8 @@ def callbacks(app):
         Output("chat-override-model", "options", allow_duplicate=True),
         Output("chat-override-model", "value", allow_duplicate=True),
         Input("chat-override-provider", "value"),
+        Input("llm-provider-selector", "value"),
         [
-            State("llm-provider-selector", "value"),
             State("openai-model-selector", "value"),
             State("openai-custom-model-input", "value"),
             State("google-model-selector", "value"),
@@ -1371,8 +1371,8 @@ def callbacks(app):
         Output("relation-verifier-model", "options", allow_duplicate=True),
         Output("relation-verifier-model", "value", allow_duplicate=True),
         Input("relation-verifier-provider", "value"),
+        Input("llm-provider-selector", "value"),
         [
-            State("llm-provider-selector", "value"),
             State("openai-model-selector", "value"),
             State("openai-custom-model-input", "value"),
             State("google-model-selector", "value"),

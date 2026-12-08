@@ -71,6 +71,19 @@ class GraphRetriever:
 
     DEFAULT_CLAIM_CONFIDENCE_THRESHOLD = 0.8
 
+    # --- Shared-sentence (same-source) accounting ---------------------------------------
+    # PubTator emits one relation per entity pair found in a sentence, so a single sentence
+    # naming k entities becomes up to k*(k-1)/2 separate graph edges. Rendered as k*(k-1)/2
+    # independent-looking hops with the same PMID, the prompt overstates how much evidence
+    # exists: observed on the AD/miRNA pool where "Circulating levels of let-7g-5p, miR-107,
+    # and miR-144-3p were associated with overall diet quality..." (PMID:37686720) produced
+    # six hops from one in-silico association sentence. Distinct edges whose selected quote is
+    # the same sentence are grouped and tagged so the model counts them once. The placeholder
+    # carries the edge key too: one edge repeated across several ranked paths is the same hop,
+    # not extra edges from the sentence, and must not inflate the group size.
+    SENTENCE_GROUP_PLACEHOLDER = "{{SENTREF:%s:%s}}"
+    _SENTENCE_PLACEHOLDER_RE = re.compile(r" ?\{\{SENTREF:([0-9a-f]+):([0-9a-f]+)\}\}")
+
     # --- Path specificity, cross-paper bridges and evidence weighting --------------------
     # Measured on the BioASQ v2 graphs (48 questions, 2026-11-27): 75% of traversal start
     # nodes were "background" entities mentioned in >= 25% of the articles (e.g. "eating
@@ -116,6 +129,59 @@ class GraphRetriever:
         if os.getenv("NETMEDEX_DISABLE_PATH_SPECIFICITY", "").strip().lower() in on:
             return False
         return os.getenv("NETMEDEX_ENABLE_PATH_SPECIFICITY", "").strip().lower() in on
+
+    @staticmethod
+    def _shared_sentence_enabled() -> bool:
+        """Off by default (opt in with NETMEDEX_ENABLE_SHARED_SENTENCE=1) until measured:
+        the analogous {SUPPORT: N papers} marker lowered citation support on BioASQ v2
+        (product_bridge_test, 2026-11-28), so this one is held to the same standard
+        (evaluation/nov2026/PREREGISTRATION_LADDER_ZH.md)."""
+        on = {"1", "true", "yes"}
+        return os.getenv("NETMEDEX_ENABLE_SHARED_SENTENCE", "").strip().lower() in on
+
+    @staticmethod
+    def _sentence_fingerprint(pmid: str | None, quote: str | None) -> str | None:
+        """Stable key for "this hop was read off this sentence of this paper".
+
+        Fingerprints the stored quote (not the 320-char rendering in the prompt), normalising
+        whitespace, case and punctuation so that cosmetic differences between two edges
+        extracted from the same sentence still collapse onto one key. Returns None when the
+        hop carries no quote, leaving it ungrouped rather than grouping all quote-less hops.
+        """
+        if not pmid or not quote:
+            return None
+        normalized = re.sub(r"[^a-z0-9]+", " ", str(quote).lower()).strip()
+        if not normalized:
+            return None
+        # Truncation-tolerant: compare the opening of the sentence, which the 320-char cap
+        # always preserves, instead of the whole stored quote.
+        return generate_stable_id(f"{pmid}|{normalized[:200]}")[:10]
+
+    def _resolve_sentence_groups(self, text: str) -> str:
+        """Replace per-hop sentence placeholders with ``{SAME-SENTENCE: ...}`` markers.
+
+        Two-pass by necessity: whether a hop shares its source sentence is only known once
+        every path in the context has been rendered, so ``_format_path`` writes a placeholder
+        and this collapses them afterwards. A group of one is not shared evidence, so its
+        placeholder is simply removed.
+        """
+        edges_by_sentence: dict[str, set[str]] = {}
+        for sentence_key, edge_key in self._SENTENCE_PLACEHOLDER_RE.findall(text):
+            edges_by_sentence.setdefault(sentence_key, set()).add(edge_key)
+        labels: dict[str, str] = {}
+        for sentence_key, edge_keys in edges_by_sentence.items():
+            if len(edge_keys) > 1:
+                labels[sentence_key] = f"S{len(labels) + 1}"
+
+        def _replace(match: re.Match) -> str:
+            sentence_key = match.group(1)
+            label = labels.get(sentence_key)
+            if label is None:
+                return ""
+            n_edges = len(edges_by_sentence[sentence_key])
+            return f" {{SAME-SENTENCE: {label}; {n_edges} edges from this one sentence}}"
+
+        return self._SENTENCE_PLACEHOLDER_RE.sub(_replace, text)
 
     def _document_frequencies(self) -> dict[str, float]:
         """Share of the graph's articles mentioning each node (empty for small graphs)."""
@@ -551,7 +617,8 @@ class GraphRetriever:
                 context_lines.append("")
                 context_lines.append(macro_community_context)
 
-        return "\n".join(context_lines), (structured_paths if candidate_records else [])
+        context_text = self._resolve_sentence_groups("\n".join(context_lines))
+        return context_text, (structured_paths if candidate_records else [])
 
     @staticmethod
     def _select_gated_candidate_paths(
@@ -2010,6 +2077,14 @@ class GraphRetriever:
             )
             if evidence:
                 description += f' {{EVIDENCE: "{evidence}"}}'
+            fingerprint = (
+                self._sentence_fingerprint(support["selected_pmid"], support["selected_quote"])
+                if self._shared_sentence_enabled()
+                else None
+            )
+            if fingerprint:
+                edge_key = generate_stable_id("\t".join(sorted((str(u), str(v)))))[:10]
+                description += " " + self.SENTENCE_GROUP_PLACEHOLDER % (fingerprint, edge_key)
             if self._specificity_enabled():
                 # How many independent papers report this hop: a multi-paper consensus
                 # versus a single, unreplicated finding.

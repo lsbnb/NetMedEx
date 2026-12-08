@@ -791,7 +791,25 @@ def callbacks(app):
                         if relation_verifier_model == "custom"
                         else relation_verifier_model
                     )
-                    if resolved_verifier_model and resolved_verifier_model != llm_for_graph.model:
+                    _stale_cloud_prefixes = (
+                        "gpt-4",
+                        "gpt-5",
+                        "o1",
+                        "o3",
+                        "o4",
+                        "claude-",
+                        "gemini-",
+                        "openai/",
+                    )
+                    _verifier_m_lower = str(resolved_verifier_model or "").strip().lower()
+                    if normalized_main_provider == "local" and _verifier_m_lower.startswith(
+                        _stale_cloud_prefixes
+                    ):
+                        logger.warning(
+                            f"Ignoring stale cloud verifier model '{resolved_verifier_model}' for local provider; reusing main model '{llm_for_graph.model}'."
+                        )
+                        verifier_llm_for_graph = llm_for_graph
+                    elif resolved_verifier_model and resolved_verifier_model != llm_for_graph.model:
                         candidate_verifier = LLMClient()
                         candidate_verifier.initialize_client(
                             provider=normalized_main_provider,

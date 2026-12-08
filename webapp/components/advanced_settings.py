@@ -1103,6 +1103,88 @@ llm_config = html.Div(
 )
 
 
+advanced_settings_panel = html.Div(
+    [
+        html.Div(
+            [
+                html.H4("Advanced Settings", className="mb-0 fw-semibold"),
+                html.Button(
+                    type="button",
+                    className="btn-close",
+                    id="close-advanced-settings-btn",
+                    **{"aria-label": "Close"},
+                ),
+            ],
+            className="d-flex justify-content-between align-items-center mb-2",
+        ),
+        dbc.Tabs(
+            [
+                dbc.Tab(
+                    html.Div(llm_config, className="pt-2"),
+                    label="LLM & Model",
+                    tab_id="tab-llm",
+                ),
+                dbc.Tab(
+                    html.Div(
+                        [
+                            html.Div(
+                                [
+                                    html.Div(
+                                        "Literature & Graph Limits",
+                                        className="settings-section-title",
+                                    ),
+                                    max_articles,
+                                    max_edges,
+                                    network_profile,
+                                ],
+                                className="settings-section-card",
+                            ),
+                            html.Div(
+                                [
+                                    html.Div(
+                                        "Quality & Grounding",
+                                        className="settings-section-title",
+                                    ),
+                                    normalization_toggle,
+                                    relation_verification_toggle,
+                                    strict_pmid_grounding,
+                                ],
+                                className="settings-section-card",
+                            ),
+                            html.Div(
+                                [
+                                    html.Div(
+                                        "Chat Model Override",
+                                        className="settings-section-title",
+                                    ),
+                                    chat_model_override,
+                                ],
+                                className="settings-section-card",
+                            ),
+                        ],
+                        className="pt-2",
+                    ),
+                    label="Search & Graph",
+                    tab_id="tab-graph",
+                ),
+            ],
+            id="advanced-settings-tabs",
+            active_tab="tab-llm",
+            className="settings-tabs mb-2",
+        ),
+        dbc.Button(
+            "Close",
+            id="close-advanced-settings-btn-bottom",
+            color="secondary",
+            outline=True,
+            className="w-100 mt-3",
+        ),
+    ],
+    id="advanced-settings-collapse",
+    className="settings-collapse",
+    style=display.none,
+)
+
 advanced_settings = html.Div(
     [
         dbc.Button(
@@ -1121,87 +1203,6 @@ advanced_settings = html.Div(
                 "data-x": "0px",
                 "data-y": "0px",
             },
-        ),
-        html.Div(
-            [
-                html.Div(
-                    [
-                        html.H4("Advanced Settings", className="mb-0 fw-semibold"),
-                        html.Button(
-                            type="button",
-                            className="btn-close",
-                            id="close-advanced-settings-btn",
-                            **{"aria-label": "Close"},
-                        ),
-                    ],
-                    className="d-flex justify-content-between align-items-center mb-2",
-                ),
-                dbc.Tabs(
-                    [
-                        dbc.Tab(
-                            html.Div(llm_config, className="pt-2"),
-                            label="LLM & Model",
-                            tab_id="tab-llm",
-                        ),
-                        dbc.Tab(
-                            html.Div(
-                                [
-                                    html.Div(
-                                        [
-                                            html.Div(
-                                                "Literature & Graph Limits",
-                                                className="settings-section-title",
-                                            ),
-                                            max_articles,
-                                            max_edges,
-                                            network_profile,
-                                        ],
-                                        className="settings-section-card",
-                                    ),
-                                    html.Div(
-                                        [
-                                            html.Div(
-                                                "Quality & Grounding",
-                                                className="settings-section-title",
-                                            ),
-                                            normalization_toggle,
-                                            relation_verification_toggle,
-                                            strict_pmid_grounding,
-                                        ],
-                                        className="settings-section-card",
-                                    ),
-                                    html.Div(
-                                        [
-                                            html.Div(
-                                                "Chat Model Override",
-                                                className="settings-section-title",
-                                            ),
-                                            chat_model_override,
-                                        ],
-                                        className="settings-section-card",
-                                    ),
-                                ],
-                                className="pt-2",
-                            ),
-                            label="Search & Graph",
-                            tab_id="tab-graph",
-                        ),
-                    ],
-                    id="advanced-settings-tabs",
-                    active_tab="tab-llm",
-                    className="settings-tabs mb-2",
-                ),
-                dbc.Button(
-                    "Close",
-                    id="close-advanced-settings-btn-bottom",
-                    color="secondary",
-                    outline=True,
-                    className="w-100 mt-3",
-                ),
-            ],
-            id="advanced-settings-collapse",
-            className="settings-collapse",
-            style=display.none,
         ),
     ],
     id="advanced-settings",
