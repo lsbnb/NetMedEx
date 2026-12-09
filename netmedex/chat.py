@@ -68,6 +68,33 @@ def _is_view_synthesis_request(*texts: str) -> bool:
     return any(t and _VIEW_SYNTHESIS_RE.search(str(t)) for t in texts)
 
 
+_PATH_REFERENCE_RE = re.compile(
+    r"路徑|路径|這條|这条|那條|那条|這幾條|这几条|\bpaths?\b|\bchains?\b|経路|パス|경로",
+    re.IGNORECASE,
+)
+
+
+def _refers_to_selected_paths(*texts: str) -> bool:
+    """The question points at the screen or at "these paths"."""
+    return _refers_to_displayed_graph(*texts) or any(
+        t and _PATH_REFERENCE_RE.search(str(t)) for t in texts
+    )
+
+
+def _mentions_path_entity(names: list[str], *texts: str) -> bool:
+    """Any node name of a selected path appears in the question (whole word, case-insensitive)."""
+    haystack = " ".join(str(t) for t in texts if t).lower()
+    if not haystack:
+        return False
+    for name in names:
+        nm = str(name or "").strip().lower()
+        if len(nm) < 3:
+            continue
+        if re.search(rf"(?<![a-z0-9]){re.escape(nm)}(?![a-z0-9])", haystack):
+            return True
+    return False
+
+
 def _is_reasoning_model(model: str) -> bool:
     """Models whose hidden reasoning tokens share the output limit."""
     try:
@@ -1214,15 +1241,137 @@ Each question MUST:
             if prefer_visible
             else ("selected", "spotlight", "focused", "visible")
         )
+        path_nodes: set = set()
+        if isinstance(view_nodes, dict) and view_nodes.get("selected_paths"):
+            resolve = getattr(self.graph_retriever, "resolve_selected_path_nodes", None)
+            if callable(resolve):
+                for nodes in resolve(view_nodes.get("selected_paths")):
+                    path_nodes.update(n for n in nodes if n is not None)
         for key in keys:
             ids = [n for n in dict.fromkeys(view_nodes.get(key) or []) if n in graph]
             if ids:
                 if len(ids) > self.MAX_DISPLAYED_CONTEXT_NODES:
+                    # Nodes on a path the user picked in Path Finder are kept first;
+                    # the remaining slots go by degree.
                     sub = graph.subgraph(ids)
-                    ids = sorted(ids, key=lambda n: (-sub.degree(n), -graph.degree(n), str(n)))
+                    ids = sorted(
+                        ids,
+                        key=lambda n: (n not in path_nodes, -sub.degree(n), -graph.degree(n), str(n)),
+                    )
                     ids = ids[: self.MAX_DISPLAYED_CONTEXT_NODES]
                 return ids
         return []
+
+    # Abstracts appended (after the untouched Top-K) for hops of user-selected paths.
+    MAX_SELECTED_PATH_PAPERS = 6
+
+    def _selected_paths_for_turn(
+        self,
+        view_nodes: dict | None,
+        is_view_synthesis: bool,
+        relevant_nodes: list | None,
+        *texts: str,
+    ) -> list[dict]:
+        """Describe the Path Finder paths on screen when this question is about them:
+        (a) view synthesis, (b) the question refers to the screen or to paths, or
+        (c) it names an entity on one of the paths. Otherwise nothing, so paths left
+        on screen do not steer unrelated questions."""
+        if not isinstance(view_nodes, dict) or not self.graph_retriever:
+            return []
+        paths = view_nodes.get("selected_paths")
+        describe = getattr(self.graph_retriever, "describe_selected_paths", None)
+        if not isinstance(paths, list) or not paths or not callable(describe):
+            return []
+        described = describe(paths)
+        if not described:
+            return []
+        on_path = {n for p in described for n in p["nodes"] if n is not None}
+        names = [nm for p in described for nm in p["names"]]
+        relevant = (
+            is_view_synthesis
+            or _refers_to_selected_paths(*texts)
+            or bool(relevant_nodes and on_path.intersection(relevant_nodes))
+            or _mentions_path_entity(names, *texts)
+        )
+        if not relevant:
+            return []
+        self._annotate_global_endpoint_counts(described)
+        return described
+
+    def _annotate_global_endpoint_counts(self, described: list[dict]) -> None:
+        """Add all-PubMed co-mention counts for the endpoints of multi-hop paths that the
+        graph does not link directly ("not linked here" is rarely "never studied")."""
+        from netmedex import pubtator_global
+
+        graph = self.graph_retriever.graph
+        pairs = []
+        for path in described:
+            a, c = path["nodes"][0], path["nodes"][-1]
+            if a is None or c is None or a == c or len(path["hops"]) < 2 or graph.has_edge(a, c):
+                continue
+            pairs.append((a, c))
+        if not pairs:
+            return
+        try:
+            counts = pubtator_global.endpoint_counts(graph, pairs)
+        except Exception as exc:  # noqa: BLE001 - optional enrichment
+            logger.info("Global endpoint lookup skipped: %s", exc)
+            return
+        for path in described:
+            key = (path["nodes"][0], path["nodes"][-1])
+            if key in counts:
+                path["global_endpoints"] = counts[key]
+
+    def _append_selected_path_papers(
+        self,
+        results: list[tuple[str, float | None]],
+        described_paths: list[dict],
+        supplement_notes: dict[str, str] | None = None,
+    ) -> tuple[list[tuple[str, float | None]], dict[str, str]]:
+        """Append, after the untouched ranking, one abstract for each selected-path hop
+        that no abstract in ``results`` supports yet (path order, at most
+        MAX_SELECTED_PATH_PAPERS). Each appended abstract is labelled with the hop(s)
+        it supports."""
+        notes = dict(supplement_notes or {})
+        if not described_paths:
+            return results, notes
+        docs = getattr(self.rag, "documents", {}) or {}
+        in_context = {str(p) for p, _ in results}
+        added: list[str] = []
+        hop_labels: dict[str, list[str]] = {}
+        for j, path in enumerate(described_paths, start=1):
+            for hop in path["hops"]:
+                if hop["missing"]:
+                    continue
+                label = (
+                    f"Hop {hop['index']} of selected path {j}: "
+                    f"{hop['u_name']} —[{hop['relation']}]→ {hop['v_name']}"
+                )
+                hop_pmids = [str(p) for p in hop["pmids"]]
+                if hop["pmid"]:
+                    hop_labels.setdefault(str(hop["pmid"]), []).append(label)
+                if in_context.intersection(hop_pmids):
+                    continue
+                if len(added) >= self.MAX_SELECTED_PATH_PAPERS:
+                    continue
+                candidates = ([str(hop["pmid"])] if hop["pmid"] else []) + hop_pmids
+                pick = next((p for p in candidates if p in docs), None)
+                if pick is None:
+                    continue
+                added.append(pick)
+                in_context.add(pick)
+                if pick != str(hop["pmid"]):
+                    hop_labels.setdefault(pick, []).append(label)
+        # Label every appended paper that backs a selected hop (including ones another
+        # supplement already appended), so the model can tie each abstract to its hop.
+        appended = [str(p) for p, score in results if score is None] + added
+        for pmid in appended:
+            labels = list(dict.fromkeys(hop_labels.get(pmid, [])))
+            if labels:
+                notes[pmid] = "; ".join(labels)
+        if added:
+            logger.info("Selected paths: appended %d hop paper(s): %s", len(added), added)
+        return results + [(p, None) for p in added], notes
 
     _CJK_LANGUAGES = {"Traditional Chinese", "Simplified Chinese", "Chinese", "Japanese", "Korean"}
     _LATIN_LANGUAGES = {"Spanish", "French", "German", "Portuguese", "Italian", "Dutch"}
@@ -1843,6 +1992,8 @@ Each question MUST:
             # with edge_method="semantic" (in which case switching again won't help).
             suggest_semantic_edge_method = False
             rag_query = search_query
+            selected_paths: list[dict] = []
+            selected_paths_block = ""
             displayed_edge_pmids: list[str] = []
             supplement_notes: dict[str, str] = {}
             used_displayed_network = False
@@ -1857,6 +2008,14 @@ Each question MUST:
                     else self.graph_retriever.find_relevant_nodes(search_query)
                 )
                 graph_query = search_query
+                selected_paths = self._selected_paths_for_turn(
+                    view_nodes, is_view_synthesis, relevant_nodes, user_message, search_query
+                )
+                if selected_paths:
+                    selected_paths_block = self.graph_retriever.format_selected_paths_block(
+                        selected_paths
+                    )
+                    logger.info("Using %d user-selected path(s) from Path Finder", len(selected_paths))
                 if focus_nodes is None:
                     shown = self._displayed_subnetwork(view_nodes, prefer_visible=is_view_synthesis)
                     if shown and is_view_synthesis:
@@ -1923,7 +2082,7 @@ Each question MUST:
                                 else None
                             )
                             path_block = ""
-                            if isinstance(sp_paths, list) and sp_paths:
+                            if isinstance(sp_paths, list) and sp_paths and not selected_paths_block:
                                 formatted_sp = [
                                     " → ".join(str(x) for x in p if x)
                                     for p in sp_paths[:12]
@@ -1970,6 +2129,8 @@ Each question MUST:
                         except (TypeError, ValueError):
                             pass
                     graph_context, twohop_paths = get_ctx_fn(relevant_nodes, **ctx_kwargs)
+                    if selected_paths_block:
+                        graph_context = f"{selected_paths_block}\n{graph_context}"
                     if view_scope_header:
                         graph_context = f"{view_scope_header}\n{graph_context}"
                     logger.info(
@@ -1989,6 +2150,10 @@ Each question MUST:
                     )
                 else:
                     logger.info("No relevant nodes found in graph query")
+                    if selected_paths_block:
+                        graph_context = "\n".join(
+                            part for part in (view_scope_header, selected_paths_block) if part
+                        )
             elif is_meta:
                 logger.info(
                     "Meta-instruction detected: skipping retrieval, relying on conversation history"
@@ -2038,6 +2203,7 @@ Each question MUST:
                             search_k,
                             displayed_edge_pmids,
                             supplement_notes,
+                            selected_paths=selected_paths,
                         )
                     else:
                         text_context = "No literature abstracts are attached to the visible subnetwork."
@@ -2115,6 +2281,18 @@ Each question MUST:
                             preferred_pmids,
                             supplement_pmids,
                             supplement_notes=supplement_notes,
+                            selected_paths=selected_paths,
+                        )
+                    elif selected_paths:
+                        # Same Top-K as get_context(), then the selected-path hop papers.
+                        results = list(
+                            self.rag.search(rag_query, top_k=search_k, preferred_pmids=preferred_pmids)
+                        )
+                        results, path_notes = self._append_selected_path_papers(
+                            results, selected_paths
+                        )
+                        text_context, pmids_used = self.rag.format_context(
+                            results, supplement_notes=path_notes
                         )
                     else:
                         text_context, pmids_used = self.rag.get_context(
@@ -2259,6 +2437,7 @@ Each question MUST:
         search_k: int,
         displayed_edge_pmids: list[str],
         supplement_notes: dict[str, str] | None = None,
+        selected_paths: list[dict] | None = None,
     ) -> tuple[str, list[str]]:
         """Retrieve abstracts strictly from PMIDs supporting edges in the visible view."""
         displayed_edge_set = {str(p) for p in displayed_edge_pmids if p}
@@ -2285,6 +2464,10 @@ Each question MUST:
             len(view_results),
             len(displayed_edge_set),
         )
+        if selected_paths:
+            view_results, supplement_notes = self._append_selected_path_papers(
+                view_results, selected_paths, supplement_notes
+            )
         if supplement_notes:
             return self.rag.format_context(view_results, supplement_notes=supplement_notes)
         return self.rag.format_context(view_results)
@@ -2296,6 +2479,7 @@ Each question MUST:
         preferred_pmids: set[str],
         bridge_pmids: list[str],
         supplement_notes: dict[str, str] | None = None,
+        selected_paths: list[dict] | None = None,
     ) -> tuple[str, list[str]]:
         """Slot-reserved fusion: preserve the independent Top-K pure text ranking
         (BM25 + Dense + RRF) untouched, then append up to MAX_BRIDGE_PAPERS
@@ -2317,6 +2501,10 @@ Each question MUST:
                 len(ranked),
                 len(missing),
                 missing,
+            )
+        if selected_paths:
+            results, supplement_notes = self._append_selected_path_papers(
+                results, selected_paths, supplement_notes
             )
         if supplement_notes:
             return self.rag.format_context(results, supplement_notes=supplement_notes)

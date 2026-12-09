@@ -1080,6 +1080,32 @@ a:hover {
     transition: border-color 0.2s, box-shadow 0.2s;
 }
 
+.chat-selected-paths-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin: 0 0 6px 8px;
+    padding: 2px 4px 2px 10px;
+    border: 1px solid #a7f3d0;
+    border-radius: 12px;
+    background-color: #ecfdf5;
+    color: #065f46;
+}
+
+.chat-selected-paths-hint-close {
+    border: none;
+    background: transparent;
+    color: #065f46;
+    font-size: 1rem;
+    line-height: 1;
+    padding: 0 6px;
+    cursor: pointer;
+}
+
+.chat-selected-paths-hint-close:hover {
+    color: #b91c1c;
+}
+
 .chat-input-area .input-group:focus-within {
     border-color: #10a37f;
     box-shadow: 0 0 0 3px rgba(16, 163, 127, 0.1);

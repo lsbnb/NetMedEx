@@ -2105,6 +2105,269 @@ class GraphRetriever:
 
         return " | ".join(descriptions)
 
+    # ------------------------------------------------------------------
+    # Paths the user picked in Path Finder (docs/DESIGN_PATHS_TO_NEXIA_ZH.md)
+    # ------------------------------------------------------------------
+    MAX_SELECTED_PATHS = 10
+    SELECTED_PATH_QUOTE_CHARS = 320
+
+    SELECTED_PATH_RULES = (
+        "USER-SELECTED PATH RULES:\n"
+        "1. Discuss every path in USER-SELECTED PATHS, in order, written as "
+        "`A —[relation]→ B —[relation]→ C` with the exact node names so each line stays clickable.\n"
+        "2. Cite the PMID given for each hop. If a hop has no quote or is marked missing, "
+        "say that this hop has no supporting sentence.\n"
+        "3. Say in plain words what kind of path it is: one paper reports the whole chain; "
+        "or the chain joins findings from different papers, which makes it a hypothesis to test "
+        "rather than an established mechanism. Hops read off the same sentence count as one finding.\n"
+        "4. Name the weakest hop and why. A chain is never stronger than its weakest hop: "
+        "if any hop is an association, the whole chain is an association.\n"
+        "5. Do not add hops, entities or directions that the block does not give.\n"
+        "6. If a path has an 'Endpoints across all of PubMed' line, report it in one sentence: "
+        "endpoints already studied together are a known pairing, not a new discovery (this "
+        "collection only lacks the direct link); only endpoints never mentioned together may be "
+        "called an unexplored pair.\n"
+    )
+
+    def _resolve_node_id(self, raw_id: object):
+        """Graph node for an id sent by the browser (always a string there)."""
+        if raw_id in self.graph:
+            return raw_id
+        by_str = getattr(self, "_node_by_str", None)
+        if by_str is None or len(by_str) != self.graph.number_of_nodes():
+            by_str = {str(n): n for n in self.graph.nodes}
+            self._node_by_str = by_str
+        return by_str.get(str(raw_id))
+
+    def resolve_selected_path_nodes(self, paths: list | None) -> list[list]:
+        """Graph node ids of each selected path (unresolvable ids are kept as None)."""
+        resolved: list[list] = []
+        for item in (paths or [])[: self.MAX_SELECTED_PATHS]:
+            raw = item.get("raw") if isinstance(item, dict) else item
+            if not isinstance(raw, list | tuple) or len(raw) < 2:
+                continue
+            resolved.append([self._resolve_node_id(r) for r in raw])
+        return resolved
+
+    def describe_selected_paths(self, paths: list | None) -> list[dict]:
+        """Hop-by-hop evidence for paths the user picked in Path Finder.
+
+        Every flag is computed from graph data, not judged by the model:
+        ``single_paper_pmids`` (papers reporting every hop), ``cross_paper`` (no paper
+        covers all hops), ``same_sentence`` (hops read off one sentence of one paper),
+        ``weakest_hop`` and per-hop ``missing`` (edge or node no longer in the graph,
+        e.g. after Undo).
+        """
+        described: list[dict] = []
+        for item in (paths or [])[: self.MAX_SELECTED_PATHS]:
+            raw = item.get("raw") if isinstance(item, dict) else item
+            names_in = item.get("names") if isinstance(item, dict) else None
+            if not isinstance(raw, list | tuple) or len(raw) < 2:
+                continue
+            nodes = [self._resolve_node_id(r) for r in raw]
+
+            def node_name(i: int) -> str:
+                node = nodes[i]
+                if node is not None:
+                    return str(self.graph.nodes[node].get("name", node))
+                if isinstance(names_in, list) and i < len(names_in) and names_in[i]:
+                    return str(names_in[i])
+                return str(raw[i])
+
+            hops: list[dict] = []
+            for i in range(len(nodes) - 1):
+                u, v = nodes[i], nodes[i + 1]
+                hop = {
+                    "index": i + 1,
+                    "u": u,
+                    "v": v,
+                    "u_name": node_name(i),
+                    "v_name": node_name(i + 1),
+                    "reversed": False,
+                }
+                if u is None or v is None or not self.graph.has_edge(u, v):
+                    hop.update(
+                        missing=True,
+                        relation=None,
+                        directional=False,
+                        pmid=None,
+                        quote=None,
+                        confidence=None,
+                        pmids=[],
+                        conflicts=[],
+                        sentence_key=None,
+                    )
+                    hops.append(hop)
+                    continue
+                edge_data = self.graph[u][v]
+                support = self._select_edge_support(edge_data, self.claim_confidence_threshold)
+                source = edge_source_node(self.graph, u, v, edge_data)
+                if support["directional"] and source is not None and str(source) != str(u):
+                    hop["u_name"], hop["v_name"] = hop["v_name"], hop["u_name"]
+                    hop["reversed"] = True
+                hop.update(
+                    missing=False,
+                    relation=support["selected_relation"],
+                    directional=bool(support["directional"]),
+                    pmid=support["selected_pmid"],
+                    quote=support["selected_quote"],
+                    confidence=support["selected_confidence"],
+                    pmids=sorted(self._edge_papers(u, v)),
+                    conflicts=list(support["conflicting_evidence"] or []),
+                    sentence_key=self._sentence_fingerprint(
+                        support["selected_pmid"], support["selected_quote"]
+                    ),
+                )
+                hops.append(hop)
+
+            present = [h for h in hops if not h["missing"]]
+            common: set[str] | None = None
+            for h in present:
+                papers = set(h["pmids"])
+                common = papers if common is None else common & papers
+            all_present = len(present) == len(hops)
+            single_paper_pmids = sorted(common) if (all_present and common) else []
+            cross_paper = bool(all_present and len(hops) >= 2 and not single_paper_pmids)
+
+            groups: dict[str, list[int]] = {}
+            for h in present:
+                if h["sentence_key"]:
+                    groups.setdefault(h["sentence_key"], []).append(h["index"])
+            same_sentence = [
+                {"hops": idx, "pmid": next(h["pmid"] for h in present if h["index"] == idx[0])}
+                for idx in groups.values()
+                if len(idx) > 1
+            ]
+
+            weakest = None
+            if len(hops) >= 2:
+                def weakness(h: dict) -> tuple:
+                    conf = h["confidence"]
+                    return (
+                        0 if h["missing"] else 1,
+                        1 if h["quote"] else 0,
+                        1 if h["directional"] else 0,
+                        conf if conf is not None else -1.0,
+                    )
+
+                w = min(hops, key=weakness)  # first hop wins ties
+                if w["missing"]:
+                    reason = "no edge in the current graph"
+                elif not w["quote"]:
+                    reason = "no supporting sentence stored"
+                elif not w["directional"]:
+                    reason = "association only"
+                elif w["confidence"] is not None:
+                    reason = f"lowest extraction confidence ({w['confidence']:.2f})"
+                else:
+                    reason = "no extraction confidence"
+                weakest = {"hop": w["index"], "reason": reason}
+
+            described.append(
+                {
+                    "names": [node_name(i) for i in range(len(nodes))],
+                    "nodes": nodes,
+                    "hops": hops,
+                    "single_paper_pmids": single_paper_pmids,
+                    "cross_paper": cross_paper,
+                    "same_sentence": same_sentence,
+                    "weakest_hop": weakest,
+                    "source": item.get("source") if isinstance(item, dict) else None,
+                }
+            )
+        return described
+
+    def format_selected_paths_block(self, described: list[dict], include_rules: bool = True) -> str:
+        """Render ``describe_selected_paths`` output as the USER-SELECTED PATHS prompt block."""
+        if not described:
+            return ""
+        lines = ["USER-SELECTED PATHS (chosen by the user in Path Finder; discuss each one):"]
+        # Paths often share hops; print each quote once and point back to it.
+        first_quote: dict[str, tuple[int, int]] = {}
+        first_edge: dict[frozenset, tuple[int, int]] = {}
+
+        def where(j_ref: int, i_ref: int, j_now: int) -> str:
+            return f"Hop {i_ref}" if j_ref == j_now else f"P{j_ref} Hop {i_ref}"
+
+        for j, path in enumerate(described, start=1):
+            hops = path["hops"]
+            n_missing = sum(1 for h in hops if h["missing"])
+            if n_missing:
+                kind = f"incomplete: {n_missing} hop(s) no longer in the graph"
+            elif path["single_paper_pmids"]:
+                shown = ", ".join(f"PMID:{p}" for p in path["single_paper_pmids"][:3])
+                kind = f"single-paper chain: {shown} reports every hop"
+            elif len(hops) >= 2:
+                kind = "cross-paper chain: no single paper reports every hop"
+            else:
+                kind = "single hop"
+            lines.append(f"P{j} [{len(hops)} hop{'s' if len(hops) != 1 else ''}; {kind}]")
+            glob = path.get("global_endpoints")
+            if glob:
+                a_name, c_name = path["names"][0], path["names"][-1]
+                if glob["co_mentions"] == 0:
+                    lines.append(
+                        f"  Endpoints across all of PubMed (PubTator3): {a_name} and {c_name} "
+                        "are never mentioned together (an unexplored pair)."
+                    )
+                else:
+                    lines.append(
+                        f"  Endpoints across all of PubMed (PubTator3): {a_name} and {c_name} "
+                        f"appear together in {glob['co_mentions']} papers "
+                        f"({glob['relations']} with an extracted relation), so this is a known pairing; "
+                        "this collection only lacks a direct link."
+                    )
+            for h in hops:
+                prefix = f"  Hop {h['index']}: "
+                if h["missing"]:
+                    lines.append(
+                        f"{prefix}{h['u_name']} --[no edge in the current graph]--> {h['v_name']} "
+                        "{EVIDENCE: none}"
+                    )
+                    continue
+                tag = "DIRECTIONAL" if h["directional"] else "SYMMETRIC"
+                pmid = f" [PMID:{h['pmid']}]" if h["pmid"] else ""
+                line = f"{prefix}{h['u_name']} --[{h['relation']}, {tag}]--> {h['v_name']}{pmid}"
+                if h["reversed"]:
+                    line += " (recorded direction, opposite to the path order)"
+                key = h["sentence_key"]
+                edge = frozenset((str(h["u"]), str(h["v"])))
+                if edge in first_edge:
+                    line += f" {{EVIDENCE: (same hop as {where(*first_edge[edge], j)})}}"
+                elif key and key in first_quote:
+                    line += f" {{EVIDENCE: (same sentence as {where(*first_quote[key], j)})}}"
+                elif h["quote"]:
+                    quote = str(h["quote"])[: self.SELECTED_PATH_QUOTE_CHARS].replace('"', "'")
+                    line += f' {{EVIDENCE: "{quote}"}}'
+                else:
+                    line += " {EVIDENCE: none (no supporting sentence stored)}"
+                first_edge.setdefault(edge, (j, h["index"]))
+                if key:
+                    first_quote.setdefault(key, (j, h["index"]))
+                others = [p for p in h["pmids"] if p != h["pmid"]]
+                if others:
+                    more = f", +{len(others) - 5} more" if len(others) > 5 else ""
+                    line += " {ALSO: " + ", ".join(f"PMID:{p}" for p in others[:5]) + more + "}"
+                if h["conflicts"]:
+                    conflict = " vs ".join(
+                        f"PMID:{c['pmid']} {c['relation']}({c['polarity']})" for c in h["conflicts"]
+                    )
+                    line += f" {{CONFLICT: {conflict}}}"
+                lines.append(line)
+            for group in path["same_sentence"]:
+                hop_list = " and ".join(f"Hop {i}" for i in group["hops"])
+                lines.append(
+                    f"  Same sentence: {hop_list} are read off one sentence of "
+                    f"PMID:{group['pmid']} (one finding)."
+                )
+            if path["weakest_hop"]:
+                w = path["weakest_hop"]
+                lines.append(f"  Weakest hop: Hop {w['hop']} ({w['reason']}).")
+        block = "\n".join(lines) + "\n"
+        if include_rules:
+            block += self.SELECTED_PATH_RULES
+        return block
+
     @staticmethod
     def _empty_edge_support() -> dict:
         """Return the stable schema used when an expected graph edge is absent."""

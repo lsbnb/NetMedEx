@@ -5083,6 +5083,25 @@ document.addEventListener("click", function (e) {
           .filter(Boolean)
           .slice(0, 15)
       : [];
+    // Path Finder paths with graph node ids, so Chat can read each hop's evidence
+    // (docs/DESIGN_PATHS_TO_NEXIA_ZH.md). Same filter as spotlight_paths.
+    const allSelectedPaths = hasDimmingPathSpotlight
+      ? nonChatPaths
+          .filter((p) => Array.isArray(p.raw) && p.raw.length >= 2)
+          .slice(0, 10)
+          .map((p) => ({
+            raw: p.raw.map(String),
+            names: Array.isArray(p.names) ? p.names.map(String) : [],
+            source: String(p.source || ""),
+          }))
+      : [];
+    const pathsKey = allSelectedPaths.map((p) => p.raw.join(">")).join("|");
+    if (window._netmedexSelectedPathsMutedKey && window._netmedexSelectedPathsMutedKey !== pathsKey) {
+      window._netmedexSelectedPathsMutedKey = null;  // new paths on screen: un-mute
+    }
+    const pathsMuted = !!pathsKey && window._netmedexSelectedPathsMutedKey === pathsKey;
+    const selectedPaths = pathsMuted ? [] : allSelectedPaths;
+    netmedexRenderSelectedPathsHint(allSelectedPaths.length, pathsMuted, pathsKey);
     let focused = visible.filter((n) => focusedIds.has(String(n.id())));
     if (selected.length) focused = focused.union(selected);
     if (focused.length >= visible.length) focused = cy.collection();
@@ -5091,6 +5110,7 @@ document.addEventListener("click", function (e) {
       selected: selected.map(raw),
       spotlight: spotlight.map(raw),
       spotlight_paths: spotlightPaths,
+      selected_paths: selectedPaths,
       focused: focused.map(raw),
     };
     const key =
@@ -5102,12 +5122,76 @@ document.addEventListener("click", function (e) {
       "|" +
       data.focused.join(",") +
       "|" +
-      data.visible.slice(0, 50).join(",");
+      data.visible.slice(0, 50).join(",") +
+      "|" +
+      (pathsMuted ? "muted:" : "") +
+      pathsKey;
     if (key === last) return;
     last = key;
     window._netmedexVisibleSubnetwork = data;  // for debugging
     dash.set_props("chat-visible-subnetwork", { data: data });
   }
+  // "NEXIA will use N highlighted paths" above the chat input; x skips them for the
+  // next message (re-enabled after sending, or when the paths on screen change).
+  function netmedexRenderSelectedPathsHint(count, muted, pathsKey) {
+    const box = document.getElementById("chat-input-box");
+    const targets = [
+      { area: box ? box.closest(".chat-input-area") : null, id: "chat-selected-paths-hint" },
+      { area: document.getElementById("chat-modal-footer"), id: "modal-chat-selected-paths-hint" },
+    ];
+    for (const target of targets) {
+      const area = target.area;
+      if (!area) continue;
+      let hint = document.getElementById(target.id);
+      if (!count || muted) {
+        if (hint) hint.remove();
+        continue;
+      }
+      if (!hint) {
+        hint = document.createElement("div");
+        hint.id = target.id;
+        hint.className = "chat-selected-paths-hint small";
+        area.insertBefore(hint, area.firstChild);
+      }
+      hint.textContent = "";
+      const icon = document.createElement("i");
+      icon.className = "bi bi-signpost-split me-1";
+      const label = document.createElement("span");
+      label.textContent =
+        "NEXIA will use the " + count + " highlighted path" + (count === 1 ? "" : "s") + " on screen";
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "chat-selected-paths-hint-close";
+      close.title = "Don't use these paths for the next message";
+      close.setAttribute("aria-label", close.title);
+      close.textContent = "\u00d7";
+      close.addEventListener("click", function () {
+        window._netmedexSelectedPathsMutedKey = pathsKey;
+        publish();
+      });
+      hint.appendChild(icon);
+      hint.appendChild(label);
+      hint.appendChild(close);
+    }
+  }
+  function unmuteSelectedPathsAfterSend() {
+    if (!window._netmedexSelectedPathsMutedKey) return;
+    // The send callback reads the store first; re-enable for the following message.
+    setTimeout(function () {
+      window._netmedexSelectedPathsMutedKey = null;
+      publish();
+    }, 1500);
+  }
+  document.addEventListener("click", function (ev) {
+    const t = ev.target;
+    if (t && t.closest && t.closest("#chat-send-btn, #modal-chat-send-btn")) unmuteSelectedPathsAfterSend();
+  }, true);
+  document.addEventListener("keydown", function (ev) {
+    const t = ev.target;
+    if (ev.key === "Enter" && !ev.shiftKey && t && (t.id === "chat-input-box" || t.id === "modal-chat-input")) {
+      unmuteSelectedPathsAfterSend();
+    }
+  }, true);
   window.netmedexPublishVisibleSubnetworkNow = publish;
   window.netmedexPublishVisibleSubnetwork = function () {
     clearTimeout(timer);
