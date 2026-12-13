@@ -1148,15 +1148,19 @@ class PubTatorGraphBuilder:
             return []
 
     def _add_nodes(self, nodes: Mapping[str, PubTatorNode]):
+        # Remember skipped mentions so _add_edges does not recreate them as bare nodes.
+        skipped = self.__dict__.setdefault("_skipped_node_ids", set())
         for node_id, data in nodes.items():
             # Source validation: ensure node has valid PMID
             if not hasattr(data, "pmid") or not data.pmid or str(data.pmid).strip() == "":
                 logger.warning(f"Skipping invalid node {node_id}: missing or empty PMID")
+                skipped.add(node_id)
                 continue
 
             # Source validation: ensure node has required basic attributes
             if not hasattr(data, "name") or not data.name:
                 logger.warning(f"Skipping invalid node {node_id}: missing name")
+                skipped.add(node_id)
                 continue
 
             # PubTator3's upstream NER occasionally annotates a bare numeric fragment (e.g. a
@@ -1168,10 +1172,12 @@ class PubTatorGraphBuilder:
                     f"Skipping invalid node {node_id}: numeric-only name {data.name!r} "
                     "(likely an upstream NER annotation artifact)"
                 )
+                skipped.add(node_id)
                 continue
 
             if not hasattr(data, "type") or not data.type:
                 logger.warning(f"Skipping invalid node {node_id}: missing type")
+                skipped.add(node_id)
                 continue
 
             from netmedex.normalization import standardize_node_name
@@ -1249,7 +1255,16 @@ class PubTatorGraphBuilder:
                 )[str(article.pmid)] = context
 
     def _add_edges(self, edges: Sequence[PubTatorEdge]):
+        skipped = getattr(self, "_skipped_node_ids", set())
         for edge in edges:
+            # _add_nodes may skip an entity (e.g. numeric-only name "293"). Adding
+            # its edge would let networkx create a bare node without attributes,
+            # which crashes later when the same entity is mentioned normally.
+            if any(
+                nid in skipped and not self.graph.has_node(nid)
+                for nid in (edge.node1_id, edge.node2_id)
+            ):
+                continue
             mechanism_event = build_mechanism_event(
                 source_id=edge.source_id,
                 target_id=(
