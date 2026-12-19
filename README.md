@@ -6,9 +6,9 @@ NetMedEx turns PubTator3 annotations into an interactive network. Pick two conce
 
 [Quick start](#quick-start) · [Path Finder](#find-paths-between-two-concepts) · [Network topology](#explore-network-topology) · [NEXIA](#work-with-nexia) · [Architecture](#architecture) · [Command line](#command-line) · [Changelog](CHANGELOG.md)
 
-![Path Finder result on the left, the metformin–autophagy–breast cancer path in the center, and a draft question about that path in NEXIA on the right](docs/img/readme/linked.png)
+![Path Finder with metformin and the breast cancer pathway as endpoints, a full network of 41 nodes and 154 edges, and a NEXIA example answer citing five PMIDs](docs/img/readme/linked.png)
 
-*One path, two evidence checks. Which papers mention each pair of concepts? Does any paper establish the direction of either step? The green notice above the NEXIA input confirms that one highlighted path is included.*
+*The full network from 100 articles contains 41 nodes and 154 co-mention edges. In the example reply, select **autophagy** under **Highlight Entity in Network** to locate it between metformin and the breast cancer pathway. Use Path Finder to compare other routes.*
 
 ## Quick start
 
