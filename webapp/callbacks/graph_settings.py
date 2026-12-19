@@ -135,7 +135,6 @@ def callbacks(app):
     @app.callback(
         Output("search-panel", "style"),
         Output("graph-settings-panel", "style"),
-        Output("chat-panel-container", "style"),
         Output("sidebar-container", "className"),
         Input("sidebar-panel-toggle", "active_tab"),
     )
@@ -148,15 +147,11 @@ def callbacks(app):
             return (
                 hidden_panel_style,
                 visible_panel_style,
-                hidden_panel_style,
                 "sidebar graph-mode",
             )
-        elif toggle_value == "chat":
-            return hidden_panel_style, hidden_panel_style, visible_panel_style, "sidebar chat-mode"
-
         # Explicitly handle 'search' case
-        if toggle_value == "search":
-            return visible_panel_style, hidden_panel_style, hidden_panel_style, "sidebar"
+        if toggle_value in ("search", "chat"):
+            return visible_panel_style, hidden_panel_style, "sidebar"
 
         return no_update
 

@@ -51,18 +51,54 @@ PLAIN_TITLES = {
                4: "Résumé complet", 5: "Questions de suivi"},
 }
 UI_LABELS = {
-    "English": {"summary": "Key takeaway", "inferred": "Inference — not stated directly by any single paper",
-                "quotes": "Original quotes", "refs": "References"},
-    "Traditional Chinese": {"summary": "重點摘要", "inferred": "推論內容，非單一文獻直接證實",
-                            "quotes": "原文引句", "refs": "參考文獻"},
-    "Japanese": {"summary": "要点サマリー", "inferred": "推論内容（単一論文の直接的記述ではありません）",
-                 "quotes": "原文引用", "refs": "参考文献"},
-    "Korean": {"summary": "핵심 요약", "inferred": "추론 내용(단일 논문에서 직접 확인되지 않음)",
-               "quotes": "원문 인용", "refs": "참고 문헌"},
-    "Spanish": {"summary": "Conclusión clave", "inferred": "Inferencia: no afirmada directamente por un solo estudio",
-                "quotes": "Citas originales", "refs": "Referencias"},
-    "French": {"summary": "Point clé", "inferred": "Inférence — non affirmée directement par un seul article",
-               "quotes": "Citations originales", "refs": "Références"},
+    "English": {
+        "summary": "Key takeaway",
+        "inferred": "Inference — not stated directly by any single paper",
+        "inferred_l2": "Association inference — undirected or indirect",
+        "inferred_l3": "Causal hypothesis — directional chain, needs validation",
+        "quotes": "Original quotes",
+        "refs": "References",
+    },
+    "Traditional Chinese": {
+        "summary": "重點摘要",
+        "inferred": "推論內容，非單一文獻直接證實",
+        "inferred_l2": "關聯推論 — 無方向或間接連結",
+        "inferred_l3": "機制假說 — 方向性鏈路，待實驗驗證",
+        "quotes": "原文引句",
+        "refs": "參考文獻",
+    },
+    "Japanese": {
+        "summary": "要点サマリー",
+        "inferred": "推論内容（単一論文の直接的記述ではありません）",
+        "inferred_l2": "関連推論 — 無向または間接リンク",
+        "inferred_l3": "機序仮説 — 方向性チェーン（要検証）",
+        "quotes": "原文引用",
+        "refs": "参考文献",
+    },
+    "Korean": {
+        "summary": "핵심 요약",
+        "inferred": "추론 내용(단일 논문에서 직접 확인되지 않음)",
+        "inferred_l2": "연관 추론 — 무방향 또는 간접 연결",
+        "inferred_l3": "기전 가설 — 방향성 경로(검증 필요)",
+        "quotes": "원문 인용",
+        "refs": "참고 문헌",
+    },
+    "Spanish": {
+        "summary": "Conclusión clave",
+        "inferred": "Inferencia: no afirmada directamente por un solo estudio",
+        "inferred_l2": "Inferencia de asociación — no dirigida o indirecta",
+        "inferred_l3": "Hipótesis causal — cadena dirigida, requiere validación",
+        "quotes": "Citas originales",
+        "refs": "Referencias",
+    },
+    "French": {
+        "summary": "Point clé",
+        "inferred": "Inférence — non affirmée directement par un seul article",
+        "inferred_l2": "Inférence d'association — non dirigée ou indirecte",
+        "inferred_l3": "Hypothèse causale — chaîne dirigée, à valider",
+        "quotes": "Citations originales",
+        "refs": "Références",
+    },
 }
 
 
@@ -204,13 +240,18 @@ def pull_quotes(body: str) -> tuple[str, list[dict]]:
     kept: list[str] = []
     finding, cites = "", ""
     for line in body.split("\n"):
+        if line.lstrip().startswith("#### "):
+            finding = re.sub(r"[#*_`]", "", line).strip()
+            cites = " ".join(f"[PMID:{a or b}]" for a, b in _PMID_ONLY.findall(line))
         if _TOP_BULLET.match(line) and not _SUB_BULLET_LABEL.match(line):
             indent = len(line) - len(line.lstrip())
             if line.lstrip().startswith("•") or indent <= 1:
                 finding = re.sub(r"[*_`]", "", line.lstrip(" \t•-*")).strip()
-                cites = ""
+                cites = " ".join(f"[PMID:{a or b}]" for a, b in _PMID_ONLY.findall(line))
         if _EVIDENCE_LINE.search(line):
-            cites = " ".join(f"[PMID:{a or b}]" for a, b in _PMID_ONLY.findall(line))
+            found_cites = " ".join(f"[PMID:{a or b}]" for a, b in _PMID_ONLY.findall(line))
+            if found_cites:
+                cites = found_cites
         m = _QUOTE_LINE.match(line)
         if m:
             q = m.group(1).strip()

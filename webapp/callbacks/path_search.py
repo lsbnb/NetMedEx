@@ -1,32 +1,41 @@
 """Directional multi-hop path search (A -> B) in the Graph tab.
 
 Allows researchers to explicitly specify a Start node (A) and an End node (B),
-choose a hop limit (2-4 hops) and whether to strictly follow directional relation
+choose a hop limit (3-5 hops) and whether to strictly follow directional relation
 arrows, and discover ranked multi-hop paths across the full session graph.
 Missing nodes/edges are added to the Cytoscape canvas and highlighted via the
 shared ``twohop-highlight-paths`` / ``.path-focus-btn`` spotlight mechanism.
 """
 from __future__ import annotations
 
+import json
 import math
 import re
-import time
 
-from dash import Input, Output, State, callback_context, html, no_update
+from dash import Input, Output, State, callback_context, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 
 from netmedex.cytoscape_js import _extract_primary_relation
 from netmedex.edge_direction import edge_source_node
-from netmedex.question_focus import is_generic_node
+from netmedex.path_corpus import configured_corpus
+from netmedex.path_discovery import (
+    Route,
+    Specificity,
+    article_id,
+    directional_events,
+    hub_cost,
+    retain_candidates,
+    select_paths,
+    shortlist,
+)
+from netmedex.question_focus import is_generic_intermediate, is_generic_node, is_generic_species
 from netmedex.relation_types import is_directional_relation
 from netmedex.utils import is_lncrna_node, is_mirna_node, is_snp_node
-from webapp.callbacks.graph_update import get_layout_config
 from webapp.callbacks.graph_utils import get_anchor_nodes, load_graph_cached
 from webapp.callbacks.node_connect import (
     HUB_PENALTY,
     MAX_EXPAND_HISTORY,
     MAX_SEARCH_OPTIONS,
-    NEVER_INTERMEDIATE_TYPES,
     _apply_restored_positions,
     _build_highlight_paths_and_pills,
     _extract_shown_positions,
@@ -39,7 +48,7 @@ from webapp.utils import SessionPathError, resolve_session_savepath
 MAX_DFS_EXPANSIONS = 15000
 MAX_RESULT_PATHS = 10
 GROUP_VALUE_PREFIX = "__group__:"
-MAX_GROUP_ENDPOINTS = 60
+MAX_CANDIDATES_PER_DEPTH = 1000
 _GROUP_FAMILY_TERMS = {
     "mirna", "mirnas", "microrna", "micrornas",
     "lncrna", "lncrnas",
@@ -48,9 +57,14 @@ _GROUP_FAMILY_TERMS = {
 }
 
 
-def _hop_direction(G, u, v) -> str:
+def _hop_direction(G, u, v, events=None) -> str:
     """Return 'forward' (u -> v), 'backward' (v -> u), or 'undirected'."""
     data = G.edges[u, v]
+    forward, backward = events if events is not None else directional_events(data, u, v)
+    if forward:
+        return "forward"
+    if backward:
+        return "backward"
     relation, _ = _extract_primary_relation(data) if data.get("relations") else ("", 0.0)
     if relation and is_directional_relation(relation):
         src = edge_source_node(G, u, v, data)
@@ -68,21 +82,22 @@ def _edge_bib_metrics(G, u, v) -> tuple[int, int]:
         return 0, 0
     data = G.edges[u, v]
     pmids = list((data.get("relations") or {}).keys()) or list(data.get("pmids") or [])
-    total_cites = 0
+    citations = {}
     max_yr = 0
     for p in pmids:
-        m = meta_all.get(p) or meta_all.get(str(p))
+        paper = article_id(p)
+        m = meta_all.get(p) or meta_all.get(str(p)) or meta_all.get(paper)
         if not isinstance(m, dict):
             continue
         c = m.get("citation_count")
-        if isinstance(c, (int, float)) and c > 0:
-            total_cites += int(c)
+        if isinstance(c, int | float) and c > 0:
+            citations[paper] = max(citations.get(paper, 0), int(c))
         ym = re.search(r"(\d{4})", str(m.get("date") or ""))
         if ym:
             yr = int(ym.group(1))
             if yr > max_yr:
                 max_yr = yr
-    return total_cites, max_yr
+    return sum(citations.values()), max_yr
 
 
 def _hop_cost(
@@ -90,19 +105,18 @@ def _hop_cost(
     u,
     v,
     direction: str,
-    is_intermediate_v: bool,
     rank_mode: str = "balanced",
     latest_year: int = 0,
 ) -> float:
-    """Lower is better: rewards paper support & forward direction, penalizes hubs.
+    """Lower is better: rewards paper support & forward direction before context adjustments.
 
     ``rank_mode`` adjusts preference:
-    - ``"balanced"``: standard support + direction + hub penalty
+    - ``"balanced"``: standard support + direction
     - ``"impact"``: strongly favors high-citation edges
     - ``"recent"``: strongly favors recently published edges
     """
     data = G.edges[u, v]
-    support = len(data.get("relations") or {}) or 1
+    support = len({article_id(p) for p in data.get("relations") or ()}) or 1
     cost = 1.0 + 1.0 / support
     if direction == "forward":
         cost -= 0.25
@@ -110,31 +124,31 @@ def _hop_cost(
         cost += 0.20
     else:  # backward (only reached when strict_direction=False)
         cost += 0.75
-    if is_intermediate_v:
-        cost += HUB_PENALTY * math.log1p(G.degree(v))
 
     # Evidence consensus weighting: reward Original Research / Clinical Study support
     # and mildly penalize Review-Only edges so experimental consensus ranks higher.
     pmid_meta = (G.graph.get("pmid_metadata") or {}) if hasattr(G, "graph") else {}
     if pmid_meta:
-        edge_pmids = set(str(p) for p in (data.get("relations") or {})) | set(
+        edge_pmids = {str(p) for p in (data.get("relations") or {})} | {
             str(p) for p in (data.get("pmids") or [])
-        )
-        orig_cnt = 0
-        rev_cnt = 0
+        }
+        original = set()
+        review = set()
         for p in edge_pmids:
-            m = pmid_meta.get(p)
+            paper = article_id(p)
+            m = pmid_meta.get(p) or pmid_meta.get(paper)
             if not isinstance(m, dict):
                 continue
             if m.get("is_review") is True or str(m.get("study_category") or "").lower() == "review":
-                rev_cnt += 1
+                review.add(paper)
             elif m.get("study_category"):
-                orig_cnt += 1
+                original.add(paper)
+        orig_cnt = len(original - review)
         if orig_cnt >= 2:
             cost -= 0.18
         elif orig_cnt == 1:
             cost -= 0.08
-        elif rev_cnt > 0:
+        elif review:
             cost += 0.15
 
     if rank_mode in ("impact", "recent"):
@@ -243,12 +257,11 @@ def _match_group_expression(G, expr: str) -> list:
     matched = [
         n
         for n, d in G.nodes(data=True)
-        if d.get("type") not in NEVER_INTERMEDIATE_TYPES
-        and not is_generic_node(d, n)
+        if not is_generic_node(d, n)
         and _node_matches_group_expr(d, n, raw)
     ]
     matched.sort(key=lambda n: (-G.degree(n), str(n)))
-    return matched[:MAX_GROUP_ENDPOINTS]
+    return matched
 
 
 def resolve_endpoint_nodes(G, spec: str | None) -> tuple[list, str]:
@@ -264,6 +277,35 @@ def resolve_endpoint_nodes(G, spec: str | None) -> tuple[list, str]:
     return nodes, f"{expr} ({len(nodes)})"
 
 
+def _normalize_via_filters(
+    via_filter: str | None = None,
+    via_filters: list[str] | tuple[str, ...] | None = None,
+) -> list[str]:
+    """Normalize single and/or multiple Via filter specs into a clean ordered list."""
+    raw_items: list[str] = []
+    if via_filter is not None:
+        raw_items.append(via_filter)
+    if via_filters:
+        raw_items.extend(via_filters)
+    cleaned: list[str] = []
+    for item in raw_items:
+        s = str(item).strip() if item is not None else ""
+        if s and s != "__noop__":
+            cleaned.append(s)
+    return cleaned
+
+
+def _format_via_display(G, raw: str) -> str:
+    """Format a single Via spec for human-readable status messages."""
+    if not raw:
+        return ""
+    if raw.startswith(GROUP_VALUE_PREFIX):
+        return raw[len(GROUP_VALUE_PREFIX) :].strip()
+    if raw in G:
+        return str(G.nodes[raw].get("name", raw))
+    return raw
+
+
 def find_multi_endpoint_paths(
     G,
     sources: list | set,
@@ -273,24 +315,84 @@ def find_multi_endpoint_paths(
     top_k: int = MAX_RESULT_PATHS,
     via_filter: str | None = None,
     rank_mode: str = "balanced",
+    via_filters: list[str] | tuple[str, ...] | None = None,
+    via_ordered: bool = True,
+    coverage: dict | None = None,
+    excluded_intermediates=(),
+    observe=None,
+    alternatives: dict | None = None,
+    suggestions: list | None = None,
+    text_evidence: bool = True,
+    exploration: list | None = None,
+    supplemental: dict | None = None,
+    exclude_generic: bool = False,
 ) -> list[dict]:
     """Find top-k ranked simple paths from any node in ``sources`` to any node in ``targets``.
 
-    Uses a single-pass multi-source/multi-target layered frontier so group queries
-    (e.g. ``@gene:mi -> hepatocellular carcinoma``) execute in milliseconds without
-    $|S| \\times |T|$ blowup, while preventing group-to-group intermediate hopping.
+    The UI enables exclude_generic. Historical replays retain the previous default.
+    Optional observe(stage, path_tuple) receives completed, retained and displayed paths.
+    Pass an empty suggestions list to receive additional molecular candidates
+    separately from top_k. Pass exploration=[] for up to six further hypotheses.
+    Neither list contributes to the displayed-path count.
+    Share a bounded, multi-strategy frontier across endpoints at each depth.
+    Supports 1 or more ``via_filters`` with either ordered (``Via 1 -> Via 2``)
+    or unordered (``Any order``) intermediate matching and remaining-hop pruning.
     """
-    source_list = [s for s in sources if s in G]
+    if exploration is not None:
+        exploration.clear()
+    if suggestions is not None:
+        suggestions.clear()
+    if alternatives is not None:
+        alternatives.clear()
+    report = coverage if coverage is not None else {}
+    report.clear()
+    report.update(
+        exclude_generic=exclude_generic,
+        generic_skipped=0,
+        documents=0,
+        suggested=0,
+        expanded=0,
+        skipped=0,
+        candidates=0,
+        retained=0,
+        displayed=0,
+        quoted=0,
+        shared=0,
+        depths=[],
+    )
+    source_list = sorted({s for s in sources if s in G}, key=str)
     target_set = {t for t in targets if t in G}
     source_set = set(source_list)
     if not source_list or not target_set or (len(source_set) == 1 and source_set == target_set):
         return []
 
     max_hops = max(1, min(int(max_hops or 3), 5))
-    via_clean = (via_filter or "").strip()
+    active_vias = _normalize_via_filters(via_filter, via_filters)
+    num_vias = len(active_vias)
+    if num_vias > 0 and max_hops < num_vias + 1:
+        return []
+
+    via_sets = [{n for n in G.nodes() if _matches_via_filter(G, n, vf)} for vf in active_vias]
+    if any(not vs for vs in via_sets):
+        return []
+    protected = get_anchor_nodes(G)
+    for vf, nodes in zip(active_vias, via_sets, strict=True):
+        if not vf.startswith(("@", GROUP_VALUE_PREFIX)) and vf.lower() not in _GROUP_FAMILY_TERMS:
+            protected.update(nodes)
+    stats = Specificity(G)
+    report["documents"] = stats.size
+    # Lower bounds only. Ignoring arrows here cannot prune a valid directed path.
+    distance = dict.fromkeys(target_set, 0)
+    layer = target_set
+    for depth in range(1, max_hops + 1):
+        layer = {v for u in layer for v in G.neighbors(u) if v not in distance}
+        distance.update(dict.fromkeys(layer, depth))
+        if not layer:
+            break
+
     mode = rank_mode if rank_mode in ("balanced", "impact", "recent") else "balanced"
     is_multi = len(source_set) > 1 or len(target_set) > 1
-    expansion_budget = MAX_DFS_EXPANSIONS * 2 if (via_clean or is_multi) else MAX_DFS_EXPANSIONS
+    expansion_budget = MAX_DFS_EXPANSIONS * 2 if (num_vias > 0 or is_multi) else MAX_DFS_EXPANSIONS
 
     latest_year = 0
     if mode == "recent" and hasattr(G, "graph"):
@@ -300,83 +402,197 @@ def find_multi_endpoint_paths(
                 if ym:
                     latest_year = max(latest_year, int(ym.group(1)))
 
-    # Pre-sort each node's neighbors by support/degree so bounded frontier explores
-    # strong, specific biological links before generic hubs.
-    def _ordered_neighbors(node):
-        nbrs = []
-        for v in G.neighbors(node):
-            is_tgt = v in target_set
-            if not is_tgt:
-                if G.nodes[v].get("type") in NEVER_INTERMEDIATE_TYPES:
+    neighbor_cache = {}
+    generic_skipped = set()
+    generic_check = is_generic_intermediate if exclude_generic else is_generic_species
+
+    def _neighbors(u, remaining):
+        # At the last hop inspect only endpoints. Avoid scoring every adjacent
+        # edge of every frontier node just to discard it on distance.
+        key = (u, remaining)
+        if key in neighbor_cache:
+            return neighbor_cache[key]
+        neighbors = []
+        adjacent = G.neighbors(u)
+        if not remaining and len(target_set) < G.degree(u):
+            adjacent = (v for v in target_set if G.has_edge(u, v))
+        for v in adjacent:
+            if distance.get(v, max_hops + 1) > remaining or (
+                v in source_set and v not in target_set
+            ):
+                continue
+            intermediate = v not in target_set
+            if intermediate:
+                if v in excluded_intermediates:
                     continue
-                if is_generic_node(G.nodes[v], v) and not (
-                    via_clean and _matches_via_filter(G, v, via_clean)
-                ):
+                if generic_check(G.nodes[v], v):
+                    generic_skipped.add(v)
                     continue
-            direction = _hop_direction(G, node, v)
+            data = G.edges[u, v]
+            events = directional_events(data, u, v)
+            direction = _hop_direction(G, u, v, events)
             if strict_direction and direction == "backward":
                 continue
-            c = _hop_cost(
-                G,
-                node,
-                v,
-                direction,
-                is_intermediate_v=(not is_tgt),
-                rank_mode=mode,
-                latest_year=latest_year,
+            forward = direction == "forward"
+            papers = frozenset(p for _, p in events[0])
+            quoted = bool(papers)
+            penalty = (
+                hub_cost(G, v, protected, quoted, forward, HUB_PENALTY) if intermediate else 0
             )
-            nbrs.append((c, v, direction))
-        nbrs.sort(key=lambda item: item[0])
-        return nbrs
+            rarity = stats.idf(v) if intermediate else 0
+            base = _hop_cost(G, u, v, direction, mode, latest_year)
+            base -= 0.65 * quoted + 0.35 * stats.npmi(u, v) + 0.25 * rarity
+            neighbors.append((v, base, penalty, rarity, papers, forward))
+        neighbors.sort(key=lambda row: str(row[0]))
+        neighbor_cache[key] = neighbors
+        return neighbors
 
-    neighbor_cache: dict = {}
-    results: list[dict] = []
+    results = []
+    ordered_mode = via_ordered or num_vias <= 1
+    done_state = 0 if num_vias == 0 else (num_vias if ordered_mode else (1 << num_vias) - 1)
 
-    def _neighbors(u):
-        if u not in neighbor_cache:
-            neighbor_cache[u] = _ordered_neighbors(u)
-        return neighbor_cache[u]
+    def _satisfied_count(state: int) -> int:
+        return state if ordered_mode else state.bit_count()
 
     # Explore hop-by-hop (depth 0 .. max_hops-1) so deeper hop limits (2..5)
     # systematically search longer chains in one pass across all group endpoints.
-    per_depth_budget = max(500, expansion_budget // max_hops)
-    frontier: list[tuple] = [(s, [s], 0.0, True) for s in source_list]
+    base_budget = max(1, expansion_budget // max_hops)
+    frontier = [Route((s,)) for s in source_list if s in distance]
 
+    def trim(routes, limit):
+        if len(routes) > limit:
+            report["skipped"] += len(routes) - limit
+            return shortlist(routes, limit, _satisfied_count)
+        return routes
+
+    base_limit = max(top_k, MAX_CANDIDATES_PER_DEPTH)
+    skipped_before = 0
     for depth in range(max_hops):
         if not frontier:
             break
-        frontier.sort(key=lambda st: (not st[3], st[2]))
-        next_frontier: list[tuple] = []
-        expansions = 0
-        for u, path, cost, all_forward in frontier:
-            if expansions >= per_depth_budget:
-                break
-            expansions += 1
-            for hop_c, v, direction in _neighbors(u):
-                if v in path:
+        # Carry unused shares forward without increasing the total search cap.
+        per_depth_budget = base_budget * (depth + 1) - report["expanded"]
+        candidate_limit = base_limit * (depth + 1) - len(results)
+        before = report["candidates"]
+        next_frontier = []
+        completed = []
+        remaining_hops = max_hops - (depth + 1)
+        active = trim(list(dict.fromkeys(frontier)), per_depth_budget)
+        skipped_here = report["skipped"] - skipped_before
+        skipped_before = report["skipped"]
+        for route in active:
+            report["expanded"] += 1
+            path, via_state = route.path, route.state
+            for v, *weights in _neighbors(path[-1], remaining_hops):
+                if v in path or distance[v] > remaining_hops:
                     continue
-                new_cost = cost + hop_c
-                new_forward = all_forward and (direction == "forward")
-                if v in target_set and v != path[0]:
-                    full_path = path + [v]
-                    if via_clean:
-                        mids = full_path[1:-1]
-                        if not mids or not any(_matches_via_filter(G, m, via_clean) for m in mids):
-                            continue
-                    results.append({
-                        "path": full_path,
-                        "cost": new_cost,
-                        "all_forward": new_forward,
-                        "hop_count": depth + 1,
-                    })
-                elif depth + 1 < max_hops:
-                    # Never hop through another group endpoint (e.g. miR-A -> miR-B -> HCC).
-                    if v in target_set or (len(source_set) > 1 and v in source_set):
-                        continue
-                    next_frontier.append((v, path + [v], new_cost, new_forward))
+                if v in target_set:
+                    if via_state == done_state:
+                        report["candidates"] += 1
+                        completed.append(route.extend(v, via_state, *weights))
+                        if observe is not None:
+                            observe("completed", completed[-1].path)
+                        if len(completed) >= 4 * candidate_limit:
+                            completed = retain_candidates(completed, candidate_limit, _satisfied_count)
+                elif remaining_hops:
+                    if num_vias == 0:
+                        next_states = [0]
+                    elif ordered_mode:
+                        ns = (
+                            via_state + 1
+                            if (via_state < num_vias and v in via_sets[via_state])
+                            else via_state
+                        )
+                        next_states = [ns] if remaining_hops >= (num_vias - ns) + 1 else []
+                    else:
+                        hits = [
+                            i
+                            for i in range(num_vias)
+                            if not (via_state & (1 << i)) and v in via_sets[i]
+                        ]
+                        candidates = [via_state | (1 << i) for i in hits] if hits else [via_state]
+                        next_states = [
+                            nm
+                            for nm in candidates
+                            if remaining_hops >= (num_vias - nm.bit_count()) + 1
+                        ]
+                    for ns in next_states:
+                        next_frontier.append(route.extend(v, ns, *weights))
+            if len(next_frontier) > 4 * (per_depth_budget + base_budget):
+                next_frontier = trim(next_frontier, per_depth_budget + base_budget)
+        retained = retain_candidates(completed, candidate_limit, _satisfied_count)
+        if observe is not None:
+            for route in retained:
+                observe("retained", route.path)
+        results.extend(retained)
+        report["depths"].append(
+            {
+                "hops": depth + 1,
+                "expanded": len(active),
+                "budget": per_depth_budget,
+                "skipped": skipped_here,
+                "completed": report["candidates"] - before,
+                "retained": len(retained),
+                "limit": candidate_limit,
+            }
+        )
         frontier = next_frontier
 
-    return _select_diverse_hops(results, max_hops=max_hops, top_k=top_k, is_multi=is_multi)
+    selected = select_paths(
+        results, top_k, is_multi, suggestions=suggestions, text_evidence=text_evidence,
+        exploration=exploration,
+        supplemental=supplemental,
+        bridge_graph=G if mode == "balanced" and strict_direction else None,
+    )
+    if alternatives is not None:
+        visible = {n for item in selected for n in item["path"][1:-1]}
+        for route in sorted(results, key=lambda r: r.rank):
+            for n in route.path[1:-1]:
+                if n not in visible:
+                    alternatives.setdefault(n, route.path)
+    if observe is not None:
+        for item in selected:
+            observe("displayed", tuple(item["path"]))
+    report.update(
+        generic_skipped=len(generic_skipped),
+        retained=len(results),
+        displayed=len(selected),
+        suggested=len(suggestions or []),
+        explored=len(exploration or []),
+        supplemental_used=sum(bool(r["exploration"]["supplemental"]) for r in exploration or []),
+        text_supported=sum("text_support" in r for r in selected + (suggestions or [])),
+        shared=sum(bool(r["shared_pmids"]) and r["hop_count"] > 1 for r in selected),
+        quoted=sum(r["quoted_hops"] == r["hop_count"] for r in selected),
+    )
+    return selected
+
+
+def coverage_text(report, hops):
+    text = (
+        f"Coverage · ≤{hops} hops · {report['expanded']} partial paths expanded · "
+        f"{report['candidates']} candidates · {report['retained']} retained · "
+        f"{report['displayed']} shown · {report['quoted']} with aligned quotes on every step. "
+        f"{report['shared']} multi-step paths with a common PMID. "
+        "Groups omit generic terms."
+    )
+    if report.get("exclude_generic"):
+        count = report["generic_skipped"]
+        noun = "node" if count == 1 else "nodes"
+        text += f" Generic intermediates excluded ({count} distinct {noun} skipped)."
+    else:
+        text += " Generic hosts excluded."
+    if report.get("explored"):
+        text += f" {report['explored']} separate exploratory hypotheses."
+    if report.get("text_supported"):
+        text += (f" {report['text_supported']} paths including additional candidates have "
+                 "cross-paper co-mentions. Direction is unverified.")
+    if report["documents"] < 2:
+        text += " Insufficient article data for NPMI and IDF."
+    if report["skipped"]:
+        text += f" ⚠ Search budget reached, {report['skipped']} partial paths skipped. Additional paths may exist."
+    if report["retained"] < report["candidates"]:
+        text += " ⚠ Candidate limit reached before diversity ranking."
+    return text
 
 
 def find_directional_paths(
@@ -388,112 +604,36 @@ def find_directional_paths(
     top_k: int = MAX_RESULT_PATHS,
     via_filter: str | None = None,
     rank_mode: str = "balanced",
+    via_filters: list[str] | tuple[str, ...] | None = None,
+    via_ordered: bool = True,
+    coverage: dict | None = None,
+    observe=None,
+    suggestions: list | None = None,
+    text_evidence: bool = True,
+    exploration: list | None = None,
+    supplemental: dict | None = None,
+    exclude_generic: bool = False,
 ) -> list[dict]:
     """Find top-k ranked simple paths from ``source`` to ``target`` up to ``max_hops``."""
     return find_multi_endpoint_paths(
         G,
         [source],
         [target],
+        exclude_generic=exclude_generic,
         max_hops=max_hops,
         strict_direction=strict_direction,
         top_k=top_k,
         via_filter=via_filter,
         rank_mode=rank_mode,
+        via_filters=via_filters,
+        via_ordered=via_ordered,
+        coverage=coverage,
+        observe=observe,
+        suggestions=suggestions,
+        text_evidence=text_evidence,
+        exploration=exploration,
+        supplemental=supplemental,
     )
-
-
-def _select_diverse_hops(
-    results: list[dict], *, max_hops: int, top_k: int, is_multi: bool = False
-) -> list[dict]:
-    """Select top-k paths while ensuring longer hops and multi-start diversity.
-
-    For single endpoints with ``max_hops >= 3``, guarantees 3..max_hops representation.
-    For multi-endpoint groups, prevents 1-hop links and a single high-degree source from
-    monopolizing all slots when ``max_hops >= 2``.
-    """
-    if not results:
-        return []
-    if len(results) <= top_k or (not is_multi and max_hops <= 2):
-        ordered = sorted(results, key=lambda r: (not r["all_forward"], r["cost"], r["hop_count"]))
-        return ordered[:top_k]
-
-    by_hop: dict[int, list[dict]] = {}
-    for r in results:
-        by_hop.setdefault(int(r["hop_count"]), []).append(r)
-    for h, bucket in by_hop.items():
-        bucket.sort(key=lambda r: (not r["all_forward"], r["cost"] / max(h, 1), r["cost"]))
-
-    min_reserved_hop = 2 if is_multi else 3
-    longer_hops = [h for h in range(max_hops, min_reserved_hop - 1, -1) if by_hop.get(h)]
-    if not longer_hops:
-        ordered = sorted(results, key=lambda r: (not r["all_forward"], r["cost"], r["hop_count"]))
-        return ordered[:top_k]
-
-    chosen: list[dict] = []
-    chosen_keys: set[tuple] = set()
-    src_counts: dict = {}
-    max_per_source = 2 if is_multi else top_k
-    longer_quota = max(5, top_k // 2) if is_multi else max(4, top_k // 2)
-
-    def _can_pick(item: dict, *, enforce_src_cap: bool) -> bool:
-        pk = tuple(item["path"])
-        if pk in chosen_keys:
-            return False
-        if enforce_src_cap and src_counts.get(item["path"][0], 0) >= max_per_source:
-            return False
-        return True
-
-    def _record(item: dict) -> None:
-        chosen_keys.add(tuple(item["path"]))
-        chosen.append(item)
-        src = item["path"][0]
-        src_counts[src] = src_counts.get(src, 0) + 1
-
-    def _take(bucket: list[dict], limit: int, *, enforce_src_cap: bool = False) -> int:
-        taken = 0
-        for item in bucket:
-            if len(chosen) >= top_k or taken >= limit:
-                break
-            if not _can_pick(item, enforce_src_cap=enforce_src_cap):
-                continue
-            _record(item)
-            taken += 1
-        return taken
-
-    # Guarantee at least 2 slots for the deepest requested hop length (if present)
-    if max_hops in by_hop:
-        _take(by_hop[max_hops], min(2, longer_quota), enforce_src_cap=is_multi)
-
-    # Distribute remaining longer-hop quota round-robin across min_reserved_hop..max_hops
-    cursors = {h: 0 for h in longer_hops}
-    while len(chosen) < longer_quota:
-        progressed = False
-        for h in longer_hops:
-            if len(chosen) >= longer_quota:
-                break
-            bucket = by_hop[h]
-            while cursors[h] < len(bucket):
-                cand = bucket[cursors[h]]
-                cursors[h] += 1
-                if _can_pick(cand, enforce_src_cap=is_multi):
-                    _record(cand)
-                    progressed = True
-                    break
-        if not progressed:
-            break
-
-    # Fill remaining slots with shorter paths first (respecting source cap for groups),
-    # then relax the source cap so top_k is filled if fewer distinct sources exist.
-    shorter = [r for h in sorted(h for h in by_hop if h < min_reserved_hop) for r in by_hop[h]]
-    shorter.sort(key=lambda r: (not r["all_forward"], r["cost"], r["hop_count"]))
-    _take(shorter, top_k - len(chosen), enforce_src_cap=is_multi)
-
-    if len(chosen) < top_k:
-        rest = sorted(results, key=lambda r: (not r["all_forward"], r["cost"], r["hop_count"]))
-        _take(rest, top_k - len(chosen), enforce_src_cap=False)
-
-    chosen.sort(key=lambda r: (not r["all_forward"], r["hop_count"], r["cost"]))
-    return chosen
 
 
 def _default_node_options(G, shown_ids: set | None = None, limit: int = MAX_SEARCH_OPTIONS) -> list[dict]:
@@ -509,7 +649,7 @@ def _default_node_options(G, shown_ids: set | None = None, limit: int = MAX_SEAR
             })
     rows = []
     for n, d in G.nodes(data=True):
-        if d.get("type") in NEVER_INTERMEDIATE_TYPES:
+        if is_generic_species(d, n):
             continue
         if n not in anchors and is_generic_node(d, n):
             continue
@@ -535,7 +675,7 @@ def _available_type_group_options(G, query: str) -> list[dict]:
     prefix = raw[1:].strip().lower()
     counts: dict[str, int] = {}
     for n, d in G.nodes(data=True):
-        if d.get("type") in NEVER_INTERMEDIATE_TYPES or is_generic_node(d, n):
+        if is_generic_node(d, n):
             continue
         ntype = str(d.get("type", "")).strip()
         if not ntype:
@@ -797,7 +937,123 @@ def pin_ephemeral_path_search(history: list[dict] | None) -> tuple[list[dict], i
     return updated, pinned_nodes
 
 
+def _exploration_panel(graph, records, elements, shown_ids):
+    children = [
+        html.Strong(f"Exploratory hypotheses ({len(records)})"),
+        html.Div("Outside both ranked lists. Co-mentions do not establish direction or causality. "
+                 "Check species and context before combining evidence."),
+    ]
+    def citations(label, papers):
+        return html.Div([
+            f"{label} ({len(papers)}) ",
+            *[html.A(f"PMID {pid}", href=f"https://pubmed.ncbi.nlm.nih.gov/{pid}/",
+                     className="me-2", target="_blank", rel="noopener noreferrer")
+              for pid in papers[:8]],
+            html.Span("More PMIDs · " + ", ".join(papers[8:])) if len(papers) > 8 else None,
+        ])
+
+    for record in records:
+        info = record["exploration"]
+        path = record["path"]
+        _, pills = _build_highlight_paths_and_pills(
+            graph, [path], elements, shown_ids, all_active=False, include_all=False,
+            path_evidence={tuple(path): record},
+        )
+        node = info["node"]
+        details = [html.Div(f"{graph.nodes[node].get('name', node)} · {node}")]
+        for label, key in [(info["side"] + " edge", "papers"), ("End edge", "opposite"),
+                           ("Name or alias in title on " + info["side"].lower() + " side", "titles")]:
+            if info[key]:
+                details.append(citations(label, info[key]))
+        if info.get("supplemental"):
+            details.append(citations("Additional papers for the " + info["side"].lower()
+                                     + " edge only", info["supplemental"]))
+        if info["other_ids"]:
+            details.append(html.Div("Same name, separate IDs · " + ", ".join(info["other_ids"])))
+            for peer, papers in info["peer_support"].items():
+                details.append(citations(f"Opposite endpoint group with separate ID {peer}", papers))
+        children.append(html.Div([
+            html.Strong(info["reason"]), pills,
+            html.Details([html.Summary("Evidence and identifiers"), *details]),
+        ], className="mt-2"))
+    return html.Div(children, className="small border-top mt-2 pt-2")
+
+
+def _alternative_picker(graph, alternatives):
+    options = []
+    for n, path in alternatives.items():
+        node = graph.nodes[n]
+        label = f"{node.get('name', n)} · {node.get('type', '')} · {n}"
+        options.append({"label": label, "value": json.dumps([n, path])})
+    return html.Details(
+        [
+            html.Summary(f"Other intermediates ({len(options)})"),
+            html.Div(
+                "Choose an intermediate to see its best retained path. Click the path to highlight it. "
+                "Co-mentions alone do not establish regulation."
+            ),
+            dcc.Dropdown(
+                id="path-other-intermediate",
+                options=options,
+                placeholder="Search names, types or IDs…",
+                optionHeight=52,
+            ),
+            html.Div(id="path-other-preview"),
+        ],
+        className="small mt-2",
+    )
+
+
+def _preview_alternative(graph, value, elements):
+    """Use only graph data for evidence. The browser sends the selected route IDs."""
+    try:
+        node, path = json.loads(value)
+        if (
+            not isinstance(path, list)
+            or not 3 <= len(path) <= 6
+            or node not in path[1:-1]
+            or len(set(path)) != len(path)
+            or not all(graph.has_edge(u, v) for u, v in zip(path[:-1], path[1:], strict=True))
+        ):
+            return None
+    except (ValueError, TypeError):
+        return None
+    papers = [
+        {p for _, p in directional_events(graph.edges[u, v], u, v)[0]}
+        for u, v in zip(path[:-1], path[1:], strict=True)
+    ]
+    record = {
+        "quoted_hops": sum(bool(s) for s in papers),
+        "shared_pmids": sorted(set.intersection(*papers)),
+    }
+    shown = {
+        str(d["raw_node_id"]): d["id"]
+        for el in elements or []
+        if "raw_node_id" in (d := el.get("data", {})) and "id" in d
+    }
+    _, pills = _build_highlight_paths_and_pills(
+        graph, [path], elements or [], shown, all_active=False, path_evidence={tuple(path): record}
+    )
+    return pills
+
+
 def callbacks(app):
+    @app.callback(
+        Output("path-other-preview", "children"),
+        Input("path-other-intermediate", "value"),
+        State("current-session-path", "data"),
+        State("cy", "elements"),
+        prevent_initial_call=True,
+    )
+    def preview_other_intermediate(value, session_data, elements):
+        if not value:
+            return None
+        try:
+            graph = load_graph_cached(resolve_session_savepath(session_data)["graph"])
+        except (SessionPathError, OSError):
+            return "Graph unavailable. Run Find Paths again."
+        return _preview_alternative(graph, value, elements)
+
     app.clientside_callback(
         """
         function(mode) {
@@ -818,9 +1074,14 @@ def callbacks(app):
         Output("path-source-select", "options", allow_duplicate=True),
         Output("path-target-select", "options", allow_duplicate=True),
         Output("path-via-filter", "options", allow_duplicate=True),
+        Output("path-via-filter-2", "options", allow_duplicate=True),
         Output("path-source-select", "value", allow_duplicate=True),
         Output("path-target-select", "value", allow_duplicate=True),
         Output("path-via-filter", "value", allow_duplicate=True),
+        Output("path-via-filter-2", "value", allow_duplicate=True),
+        Output("path-via2-container", "style", allow_duplicate=True),
+        Output("path-via-add-btn", "disabled", allow_duplicate=True),
+        Output("path-via-order", "value", allow_duplicate=True),
         Output("path-search-status", "children", allow_duplicate=True),
         Output("path-keep-btn", "disabled", allow_duplicate=True),
         Output("path-keep-btn", "style", allow_duplicate=True),
@@ -833,18 +1094,28 @@ def callbacks(app):
     def init_path_dropdowns(session_data, elements):
         pin_default = [html.I(className="bi bi-pin-angle me-1"), "Pin"]
         if not session_data:
-            return [], [], [], None, None, None, "", True, {"display": "none"}, "outline-success", pin_default
+            return (
+                [], [], [], [],
+                None, None, None, None,
+                {"display": "none"}, False, "ordered",
+                "", True, {"display": "none"}, "outline-success", pin_default,
+            )
         try:
             G = load_graph_cached(resolve_session_savepath(session_data)["graph"])
         except (SessionPathError, OSError):
-            return (no_update,) * 11
+            return (no_update,) * 16
         shown_ids = {
             str(el["data"].get("raw_node_id", ""))
             for el in (elements or [])
             if "raw_node_id" in el.get("data", {})
         }
         opts = _default_node_options(G, shown_ids=shown_ids)
-        return opts, opts, opts, None, None, None, "", True, {"display": "none"}, "outline-success", pin_default
+        return (
+            opts, opts, opts, opts,
+            None, None, None, None,
+            {"display": "none"}, False, "ordered",
+            "", True, {"display": "none"}, "outline-success", pin_default,
+        )
 
     @app.callback(
         Output("path-source-select", "options", allow_duplicate=True),
@@ -889,6 +1160,40 @@ def callbacks(app):
         return _suggest_single_node(search_value, value, options, elements, session_data)
 
     @app.callback(
+        Output("path-via-filter-2", "options", allow_duplicate=True),
+        Input("path-via-filter-2", "search_value"),
+        State("path-via-filter-2", "value"),
+        State("path-via-filter-2", "options"),
+        State("cy", "elements"),
+        State("current-session-path", "data"),
+        prevent_initial_call=True,
+    )
+    def suggest_via_2(search_value, value, options, elements, session_data):
+        if not search_value:
+            return no_update
+        return _suggest_single_node(search_value, value, options, elements, session_data)
+
+    @app.callback(
+        Output("path-via2-container", "style", allow_duplicate=True),
+        Output("path-via-add-btn", "disabled", allow_duplicate=True),
+        Output("path-via-filter-2", "value", allow_duplicate=True),
+        Output("path-via-order", "value", allow_duplicate=True),
+        Output("path-max-hops", "value", allow_duplicate=True),
+        Input("path-via-add-btn", "n_clicks"),
+        Input("path-via-remove-btn", "n_clicks"),
+        State("path-max-hops", "value"),
+        prevent_initial_call=True,
+    )
+    def toggle_via_2_row(_add_clicks, _remove_clicks, max_hops):
+        trig = callback_context.triggered[0]["prop_id"].split(".")[0] if callback_context.triggered else ""
+        if trig == "path-via-add-btn":
+            next_hops = 3 if int(max_hops or 3) < 3 else no_update
+            return {"display": "block"}, True, no_update, no_update, next_hops
+        if trig == "path-via-remove-btn":
+            return {"display": "none"}, False, None, "ordered", no_update
+        raise PreventUpdate
+
+    @app.callback(
         Output("path-source-select", "value", allow_duplicate=True),
         Output("path-target-select", "value", allow_duplicate=True),
         Output("path-source-select", "options", allow_duplicate=True),
@@ -915,6 +1220,10 @@ def callbacks(app):
         Output("path-source-select", "value", allow_duplicate=True),
         Output("path-target-select", "value", allow_duplicate=True),
         Output("path-via-filter", "value", allow_duplicate=True),
+        Output("path-via-filter-2", "value", allow_duplicate=True),
+        Output("path-via2-container", "style", allow_duplicate=True),
+        Output("path-via-add-btn", "disabled", allow_duplicate=True),
+        Output("path-via-order", "value", allow_duplicate=True),
         Output("path-search-status", "children", allow_duplicate=True),
         Output("twohop-highlight-paths", "data", allow_duplicate=True),
         Output("cy", "elements", allow_duplicate=True),
@@ -949,6 +1258,10 @@ def callbacks(app):
             None,
             None,
             None,
+            None,
+            {"display": "none"},
+            False,
+            "ordered",
             status,
             [],
             next_els if next_els is not None else no_update,
@@ -1003,10 +1316,13 @@ def callbacks(app):
         Input("path-find-btn", "n_clicks"),
         Input("path-max-hops", "value"),
         Input("path-strict-direction", "value"),
+        Input("path-exclude-generic", "value"),
         Input("path-rank-mode", "value"),
+        Input("path-via-order", "value"),
         State("path-source-select", "value"),
         State("path-target-select", "value"),
         State("path-via-filter", "value"),
+        State("path-via-filter-2", "value"),
         State("cy", "elements"),
         State("current-session-path", "data"),
         State("graph-layout", "value"),
@@ -1018,10 +1334,13 @@ def callbacks(app):
         _n,
         max_hops,
         strict_direction,
+        exclude_generic,
         rank_mode,
+        via_order,
         source,
         target,
         via_filter,
+        via_filter_2,
         elements,
         session_data,
         layout_name,
@@ -1029,6 +1348,9 @@ def callbacks(app):
         history,
     ):
         trig = callback_context.triggered[0]["prop_id"].split(".")[0] if callback_context.triggered else ""
+        active_vias = _normalize_via_filters(via_filters=[via_filter, via_filter_2])
+        if trig == "path-via-order" and len(active_vias) < 2:
+            raise PreventUpdate
         if not source or source == "__noop__" or not target or target == "__noop__":
             if trig != "path-find-btn":
                 raise PreventUpdate
@@ -1047,29 +1369,60 @@ def callbacks(app):
             return (no_update, no_update, "⚠️ No matching non-generic nodes found for the selected Start/End.") + (no_update,) * 7
 
         hops = int(max_hops or 3)
+        if len(active_vias) >= 2 and hops < len(active_vias) + 1:
+            return (
+                no_update,
+                no_update,
+                f"⚠️ Passing through {len(active_vias)} Via filters requires at least {len(active_vias) + 1} hops "
+                f"(currently {hops} hops). Please increase Max hops.",
+            ) + (no_update,) * 7
+
         strict = bool(strict_direction) if strict_direction is not None else True
-        via_clean = "" if (not via_filter or via_filter == "__noop__") else str(via_filter).strip()
-        if not via_clean:
-            via_display = ""
-        elif via_clean.startswith(GROUP_VALUE_PREFIX):
-            via_display = via_clean[len(GROUP_VALUE_PREFIX) :].strip()
-        elif via_clean in G:
-            via_display = str(G.nodes[via_clean].get("name", via_clean))
+        exclude_generic = exclude_generic is not False
+        via_ordered = via_order != "any"
+        via_displays = [_format_via_display(G, v) for v in active_vias]
+        if not via_displays:
+            via_note = ""
+        elif len(via_displays) == 1:
+            via_note = f' via "{via_displays[0]}"'
+        elif via_ordered:
+            via_note = f' via "{via_displays[0]}" → "{via_displays[1]}"'
         else:
-            via_display = via_clean
+            via_note = f' via "{via_displays[0]}" & "{via_displays[1]}" (any order)'
+
         r_mode = rank_mode or "balanced"
         is_group_query = len(sources) > 1 or len(targets) > 1
 
+        coverage = {}
+        alternatives = {}
+        suggestions = []
+        exploration = []
+        supplemental, corpus_warning = None, ""
+        if strict and r_mode == "balanced" and G.graph.get("edge_method") == "co-occurrence":
+            supplemental, corpus_warning = configured_corpus()
         found = find_multi_endpoint_paths(
             G,
             sources,
             targets,
+            alternatives=alternatives,
+            suggestions=suggestions,
+            exploration=exploration,
+            supplemental=supplemental,
             max_hops=hops,
             strict_direction=strict,
             top_k=MAX_RESULT_PATHS,
-            via_filter=via_clean,
+            via_filters=active_vias,
+            via_ordered=via_ordered,
+            exclude_generic=exclude_generic,
             rank_mode=r_mode,
+            coverage=coverage,
         )
+        report = coverage_text(coverage, hops)
+        if corpus_warning:
+            report += " " + corpus_warning
+        if supplemental:
+            count = coverage.get("supplemental_used", 0)
+            report += f" {count} exploratory paths have additional endpoint PMIDs outside the session."
         if not found:
             hint = ""
             if strict:
@@ -1080,17 +1433,36 @@ def callbacks(app):
                     max_hops=hops,
                     strict_direction=False,
                     top_k=1,
-                    via_filter=via_clean,
+                    via_filters=active_vias,
+                    via_ordered=via_ordered,
+                    exclude_generic=exclude_generic,
                     rank_mode=r_mode,
                 )
                 if relaxed:
                     hint = " (Tip: undirected/reverse paths exist — try turning off 'Follow arrows' or swapping A ↔ B.)"
-            via_note = f' via "{via_display}"' if via_display else ""
+            if not hint and len(active_vias) >= 2 and via_ordered:
+                reordered = find_multi_endpoint_paths(
+                    G,
+                    sources,
+                    targets,
+                    max_hops=hops,
+                    strict_direction=strict,
+                    top_k=1,
+                    via_filters=active_vias,
+                    via_ordered=False,
+                    exclude_generic=exclude_generic,
+                    rank_mode=r_mode,
+                )
+                if reordered:
+                    hint = " (Tip: paths exist in the reverse Via order — try switching Via order to 'Any order'.)"
+            if not hint and exclude_generic and coverage["generic_skipped"]:
+                hint = " Try turning off ‘Exclude generic intermediates’ to allow broad terms."
+            cleaned, kept, _, _ = revert_ephemeral_path_search(elements, history)
             return (
-                no_update,
-                no_update,
-                f"No paths found{via_note} from {src_label} → {tgt_label} within {hops} hops.{hint}",
-                no_update,
+                cleaned if cleaned is not None else no_update,
+                {"name": "preset", "fit": False, "animate": False} if cleaned is not None else no_update,
+                f"No paths found{via_note} from {src_label} → {tgt_label} within {hops} hops.{hint} {report}",
+                kept if kept != list(history or []) else no_update,
                 [],
                 no_update,
                 True,
@@ -1151,7 +1523,8 @@ def callbacks(app):
         layout = {"name": "preset", "fit": False, "animate": False} if new_nodes_count > 0 else no_update
 
         highlight_paths, pills_div = _build_highlight_paths_and_pills(
-            G, raw_paths, all_elements, shown_ids, all_active=True
+            G, raw_paths, all_elements, shown_ids, all_active=True,
+            path_evidence={tuple(r["path"]): r for r in found},
         )
         for item in highlight_paths:
             if isinstance(item, dict):
@@ -1162,7 +1535,7 @@ def callbacks(app):
             h = int(r.get("hop_count") or len(r["path"]) - 1)
             hop_counts[h] = hop_counts.get(h, 0) + 1
         hop_breakdown = ", ".join(f"{h}-hop: {hop_counts[h]}" for h in sorted(hop_counts))
-        mode_tag = "directed" if strict else "undirected"
+        mode_tag = "arrow-respecting" if strict else "direction-relaxed"
         has_temp = bool(new_elements)
         if new_nodes_count > 0:
             added_note = f" · +{new_nodes_count} temp node(s), +{new_edges_count} edge(s) (click Pin to keep after Clear)"
@@ -1170,7 +1543,6 @@ def callbacks(app):
             added_note = f" · +{new_edges_count} temp edge(s) (click Pin to keep after Clear)"
         else:
             added_note = " · (all nodes already in view)"
-        via_note = f' via "{via_display}"' if via_display else ""
         ep_note = ""
         if is_group_query:
             n_hits_s = len({p[0] for p in raw_paths})
@@ -1180,9 +1552,34 @@ def callbacks(app):
             f"✓ Found {len(found)} {mode_tag} path(s){via_note} ({pure_count} strictly forward; {hop_breakdown}) "
             f"from {src_label} → {tgt_label}{ep_note}{added_note}:"
         )
-        status_children = [html.Div(summary, className="fw-semibold")]
+        status_children = [html.Div(summary, className="fw-semibold"),
+                           html.Div(report, className="small mt-1")]
+        status_children.append(html.Details([
+            html.Summary("Search by hop count"),
+            *[html.Div(
+                f"{d['hops']} hop(s) · {d['expanded']}/{d['budget']} expanded · "
+                f"{d['skipped']} skipped · {d['completed']} completed · "
+                f"{d['retained']} retained (limit {d['limit']})"
+            ) for d in coverage["depths"]],
+        ], className="small mt-1"))
         if pills_div is not None:
             status_children.append(pills_div)
+        if suggestions:
+            _, extra_pills = _build_highlight_paths_and_pills(
+                G, [item["path"] for item in suggestions], all_elements, shown_ids,
+                all_active=False, include_all=False,
+                path_evidence={tuple(item["path"]): item for item in suggestions},
+            )
+            status_children.append(html.Div([
+                html.Strong(f"Additional molecular candidates ({len(suggestions)})"),
+                html.Div("Outside the top results. Paper counts refer to the indicated endpoint "
+                         "and its neighbor. Co-mention does not establish regulation."),
+                extra_pills,
+            ], className="small border-top mt-2 pt-2"))
+        if exploration:
+            status_children.append(_exploration_panel(G, exploration, all_elements, shown_ids))
+        if alternatives:
+            status_children.append(_alternative_picker(G, alternatives))
 
         if has_temp:
             keep_style = {"display": "inline-flex", "alignItems": "center"}

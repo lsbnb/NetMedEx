@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import dash_bootstrap_components as dbc
-from dash import Input, Output, dcc, html
+from dash import Input, Output, State, dcc, html
 
 from webapp.utils import display
 
 
-def generate_query_component(hidden=False, ai_enabled=False):
+def generate_query_component(hidden=False, ai_enabled=False, value=None):
     if ai_enabled:
         placeholder = (
             "Ask a question (e.g., 'How does Icariin regulate osteoblasts?') for AI translation..."
@@ -18,6 +18,7 @@ def generate_query_component(hidden=False, ai_enabled=False):
             html.H5("Query"),
             dbc.Textarea(
                 placeholder=placeholder,
+                value=value,
                 id="data-input",
                 style={"width": "100%", "minHeight": "120px", "resize": "vertical"},
                 className="form-control",
@@ -98,11 +99,12 @@ def callbacks(app):
         Output("input-type", "children"),
         Input("input-type-selection", "value"),
         Input("ai-search-toggle", "value"),
+        State("data-input", "value"),
     )
-    def update_input_type(input_type, ai_enabled):
+    def update_input_type(input_type, ai_enabled, current_value):
         if input_type == "query":
             return [
-                generate_query_component(hidden=False, ai_enabled=ai_enabled),
+                generate_query_component(hidden=False, ai_enabled=ai_enabled, value=current_value),
                 generate_pmid_file_component(hidden=True),
             ]
         elif input_type == "gene_list":

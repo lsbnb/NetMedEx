@@ -837,6 +837,8 @@ window.dash_clientside.clientside = {
     timelineMode,
     yearRange,
     recencyColorToggle,
+    selectedNodeData,
+    changesOnly,
     current_stylesheet,
     expandHistory
   ) {
@@ -850,6 +852,7 @@ window.dash_clientside.clientside = {
       timelineMode = "all";
       yearRange = null;
       recencyColorToggle = false;
+      selectedNodeData = null;
     } else if (arguments.length === 7) {
       current_stylesheet = arguments[6];
       edgeLabelToggle = ["show_edge_labels"];
@@ -858,6 +861,7 @@ window.dash_clientside.clientside = {
       timelineMode = "all";
       yearRange = null;
       recencyColorToggle = false;
+      selectedNodeData = null;
     } else if (arguments.length === 8) {
       current_stylesheet = arguments[7];
       bridgeModeToggle = true;
@@ -865,23 +869,43 @@ window.dash_clientside.clientside = {
       timelineMode = "all";
       yearRange = null;
       recencyColorToggle = false;
+      selectedNodeData = null;
     } else if (arguments.length === 9) {
       current_stylesheet = arguments[8];
       isolateSubnetworkToggle = false;
       timelineMode = "all";
       yearRange = null;
       recencyColorToggle = false;
+      selectedNodeData = null;
     } else if (arguments.length === 11) {
       current_stylesheet = arguments[9];
       expandHistory = arguments[10];
       timelineMode = "all";
       yearRange = null;
       recencyColorToggle = false;
+      selectedNodeData = null;
     } else if (arguments.length === 13) {
       recencyColorToggle = arguments[10];
       current_stylesheet = arguments[11];
       expandHistory = arguments[12];
       yearRange = null;
+      selectedNodeData = null;
+    } else if (arguments.length === 15) {
+      current_stylesheet = arguments[13];
+      expandHistory = arguments[14];
+    } else if (arguments.length === 14) {
+      current_stylesheet = arguments[12];
+      expandHistory = arguments[13];
+      selectedNodeData = null;
+    }
+    const triggeredList = (window.dash_clientside && window.dash_clientside.callback_context && Array.isArray(window.dash_clientside.callback_context.triggered))
+      ? window.dash_clientside.callback_context.triggered
+      : [];
+    const triggeredBySelectionOnly =
+      triggeredList.length > 0 &&
+      triggeredList.every((t) => t && t.prop_id === "cy.selectedNodeData");
+    if (triggeredBySelectionOnly && !Boolean(isolateSubnetworkToggle)) {
+      return window.dash_clientside.no_update;
     }
     const enableTriadBridges = bridgeModeToggle !== false;
     const isolateSubnetwork = Boolean(isolateSubnetworkToggle);
@@ -896,7 +920,7 @@ window.dash_clientside.clientside = {
       const selector = rule.selector || "";
       const style = rule.style || {};
       // Signature of our dynamic rules (search highlight, confidence filter, etc.)
-      if (selector.includes('[id="') || selector.includes("is_inferred_gap")) return true;
+      if (selector.includes('[id="') || selector.includes("is_inferred_gap") || selector.includes("[expansion")) return true;
       // Edge label toggling & hover/selection rules
       if (selector === "edge.netmedex-edge-hover, edge:selected") return true;
       if (selector === "edge" && (style.label === "" || style.content === "" || style["text-background-opacity"] === 0)) return true;
@@ -1957,6 +1981,8 @@ window.dash_clientside.clientside = {
           "font-size": 16,
           "font-weight": "bold",
           "color": "#0f172a",
+          "text-valign": "bottom",
+          "text-margin-y": 8,
           "text-background-opacity": 1,
           "text-background-color": "#ffffff",
           "text-background-padding": 4,
@@ -2076,6 +2102,15 @@ window.dash_clientside.clientside = {
             byColor.get(c).push(eid);
           }
           for (const [semColor, groupedIds] of byColor.entries()) {
+            const edgeWidth = isDashed
+              ? (isBridgeOverlay ? 4 : 3.5)
+              : (isBridgeOverlay ? 7 : 6);
+            const underlayOpacity = isDashed
+              ? (isBridgeOverlay ? 0.14 : 0)
+              : (isBridgeOverlay ? 0.34 : 0.24);
+            const underlayPadding = isDashed
+              ? (isBridgeOverlay ? 3 : 0)
+              : (isBridgeOverlay ? 6 : 4);
             const style = {
               display: "element",
               events: "yes",
@@ -2083,14 +2118,14 @@ window.dash_clientside.clientside = {
               "target-arrow-color": semColor,
               "source-arrow-color": semColor,
               "underlay-color": isBridgeOverlay ? "#7c3aed" : "#fbbf24",
-              "underlay-opacity": isBridgeOverlay ? 0.34 : 0.24,
-              "underlay-padding": isBridgeOverlay ? 6 : 4,
-              "width": isBridgeOverlay ? 7 : 6,
-              "arrow-scale": 2.0,
+              "underlay-opacity": underlayOpacity,
+              "underlay-padding": underlayPadding,
+              "width": edgeWidth,
+              "arrow-scale": isDashed ? 1.5 : 2.0,
               "opacity": 1,
-              "line-opacity": 1,
+              "line-opacity": isDashed ? 0.85 : 1,
               "min-zoomed-font-size": 0,
-              "z-index": isBridgeOverlay ? 9999 : 9998,
+              "z-index": isBridgeOverlay ? 9999 : (isDashed ? 9997 : 9998),
               "label": "data(relation_display)",
               "font-size": 12,
               "font-weight": "bold",
@@ -2104,7 +2139,7 @@ window.dash_clientside.clientside = {
               "color": semColor,
               "line-style": isDashed ? "dashed" : "solid",
             };
-            if (isDashed) style["line-dash-pattern"] = [10, 5];
+            if (isDashed) style["line-dash-pattern"] = [8, 8];
             addChunkedIdRules(groupedIds, "edge", style);
           }
         };
@@ -2231,42 +2266,51 @@ window.dash_clientside.clientside = {
       ? focusedPathEdges
       : ((searchSubnetworkEdges && searchSubnetworkEdges.size > 0) ? searchSubnetworkEdges : null);
 
+    if (triggeredBySelectionOnly && activeFocusedNodes && activeFocusedNodes.size > 0) {
+      // Do not overwrite an existing Path Finder or Highlight Nodes isolation
+      // when the user clicks a node on the isolated path to view Node Info.
+      return window.dash_clientside.no_update;
+    }
+
     // Fallback: if Isolate is toggled ON with no search/path focus, isolate any
     // currently selected node(s) on the canvas along with their 1-hop neighborhood.
     if (isolateSubnetwork && (!activeFocusedNodes || activeFocusedNodes.size === 0)) {
       const cyInst = typeof netmedexChatGraph === "function" ? netmedexChatGraph() : null;
+      const selectedIdSet = new Set();
+      if (Array.isArray(selectedNodeData)) {
+        for (const sd of selectedNodeData) {
+          if (sd && sd.id && !sd.is_community) selectedIdSet.add(String(sd.id));
+        }
+      }
       if (cyInst) {
-        const selNodes = cyInst.$("node:selected").filter((n) => !n.data("is_community"));
-        if (selNodes && selNodes.length > 0) {
-          const selFocusNodes = new Set();
-          const selFocusEdges = new Set();
-          selNodes.forEach((n) => {
-            selFocusNodes.add(String(n.id()));
-            n.connectedEdges().forEach((e) => {
-              const eid = String(e.id());
-              if (!hideEdgeIds.has(eid)) {
-                selFocusEdges.add(eid);
-                selFocusNodes.add(String(e.source().id()));
-                selFocusNodes.add(String(e.target().id()));
-              }
-            });
+        cyInst.$("node:selected").forEach((n) => {
+          if (!n.data("is_community")) selectedIdSet.add(String(n.id()));
+        });
+      }
+      if (cyInst && selectedIdSet.size > 0) {
+        const selFocusNodes = new Set();
+        const selFocusEdges = new Set();
+        selectedIdSet.forEach((sid) => {
+          const n = cyInst.getElementById(sid);
+          if (!n || !n.length || n.data("is_community")) return;
+          selFocusNodes.add(sid);
+          n.connectedEdges().forEach((e) => {
+            const eid = String(e.id());
+            if (!hideEdgeIds.has(eid)) {
+              selFocusEdges.add(eid);
+              selFocusNodes.add(String(e.source().id()));
+              selFocusNodes.add(String(e.target().id()));
+            }
           });
-          if (selFocusNodes.size > 0) {
-            activeFocusedNodes = selFocusNodes;
-            activeFocusedEdges = selFocusEdges;
-          }
+        });
+        if (selFocusNodes.size > 0) {
+          activeFocusedNodes = selFocusNodes;
+          activeFocusedEdges = selFocusEdges;
         }
       }
     }
 
     const isolateStatusEl = document.getElementById("isolate-subnetwork-status");
-    if (isolateStatusEl) {
-      if (isolateSubnetwork && (!activeFocusedNodes || activeFocusedNodes.size === 0)) {
-        isolateStatusEl.textContent = "ℹ️ Search nodes, run a Path Search, or click a node on the canvas first to isolate.";
-      } else {
-        isolateStatusEl.textContent = "";
-      }
-    }
 
     window._netmedexFocusedNodeIds = activeFocusedNodes ? Array.from(activeFocusedNodes) : [];
     window._netmedexFocusedEdgeIds = activeFocusedEdges ? Array.from(activeFocusedEdges) : [];
@@ -2275,14 +2319,19 @@ window.dash_clientside.clientside = {
       const isolateHideNodes = [];
       const isolateHideEdges = [];
       const visibleParentIds = new Set();
+      let totalRealNodes = 0;
+      let hiddenRealNodesCount = 0;
 
       for (const node of nodeElements) {
         const d = node.data || {};
         if (!d.id || d.is_community) continue;
+        const alreadyHidden = hideNodeIds.has(d.id);
+        if (!alreadyHidden) totalRealNodes++;
         if (activeFocusedNodes.has(d.id)) {
           if (d.parent) visibleParentIds.add(d.parent);
         } else {
           isolateHideNodes.push(d.id);
+          if (!alreadyHidden) hiddenRealNodesCount++;
         }
       }
       for (const node of nodeElements) {
@@ -2304,8 +2353,14 @@ window.dash_clientside.clientside = {
       addChunkedIdRules(isolateHideNodes, "node", { display: "none" });
       addChunkedIdRules(isolateHideEdges, "edge", { display: "none" });
 
-      // Re-arrange once per focus set, ONLY if the user has not already explicitly
-      // arranged the graph (Arrange / Pathway Flow) — otherwise preserve their layout!
+      if (isolateStatusEl) {
+        const shownRealNodes = Math.max(0, totalRealNodes - hiddenRealNodesCount);
+        isolateStatusEl.className = "small text-success fw-semibold mb-1";
+        isolateStatusEl.textContent = `🔒 Isolated: showing ${shownRealNodes} of ${totalRealNodes} nodes (${hiddenRealNodesCount} hidden)`;
+      }
+
+      // Re-arrange once per focus set if the user has not already arranged
+      // (Arrange / Pathway Flow); if already arranged, frame the isolated nodes smoothly.
       const userArranged = Boolean(window._netmedexArrange && window._netmedexArrange.mode === "arrange-toggle-btn");
       const isolateKey = Array.from(activeFocusedNodes).sort().join("|");
       if (!userArranged && window._netmedexIsolateKey !== isolateKey) {
@@ -2315,14 +2370,41 @@ window.dash_clientside.clientside = {
             if (typeof netmedexArrange === "function") netmedexArrange("isolate");
           } catch (e) { }
         }, 140);
+      } else if (userArranged && window._netmedexIsolateKey !== isolateKey) {
+        window._netmedexIsolateKey = isolateKey;
+        setTimeout(function () {
+          try {
+            const cyInst = netmedexChatGraph();
+            if (cyInst) {
+              const isoCol = cyInst.nodes().filter((n) => !n.isParent() && activeFocusedNodes.has(String(n.id())));
+              if (isoCol.length > 0) netmedexFocusCollection(cyInst, isoCol, 65, 1.45);
+            }
+          } catch (e) { }
+        }, 120);
       }
-    } else if (window._netmedexIsolateKey) {
-      window._netmedexIsolateKey = null;
-      setTimeout(function () {
-        try {
-          if (typeof netmedexEndAutoArrange === "function") netmedexEndAutoArrange("isolate");
-        } catch (e) { }
-      }, 0);
+    } else {
+      if (isolateStatusEl) {
+        if (isolateSubnetwork && (!activeFocusedNodes || activeFocusedNodes.size === 0)) {
+          isolateStatusEl.className = "small text-warning mb-1";
+          isolateStatusEl.textContent = "ℹ️ Search nodes, run a Path Search, or click a node on the canvas to isolate.";
+        } else {
+          isolateStatusEl.className = "small text-warning mb-1";
+          isolateStatusEl.textContent = "";
+        }
+      }
+      if (window._netmedexIsolateKey) {
+        window._netmedexIsolateKey = null;
+        setTimeout(function () {
+          try {
+            if (window._netmedexArrange && window._netmedexArrange.mode === "isolate" && typeof netmedexEndAutoArrange === "function") {
+              netmedexEndAutoArrange("isolate");
+            } else {
+              const cyInst = netmedexChatGraph();
+              if (cyInst) netmedexFocusCollection(cyInst, cyInst.nodes(":visible"), 60, 1.45);
+            }
+          } catch (e) { }
+        }, 60);
+      }
     }
 
     // 5b) Visual encoding: Color & scale edges by publication recency & citation impact.
@@ -2358,6 +2440,21 @@ window.dash_clientside.clientside = {
           "source-arrow-color": color,
           "width": Number(scaledWidth.toFixed(1)),
         });
+      }
+    }
+
+    if ((elements || []).some(el => el.data && el.data.expansion)) {
+      addRule('node[expansion = "new"]', NETMEDEX_NEW_NODE_RING);
+      addRule('node[expansion = "shared"]', {"border-color":"#2563eb","border-width":4});
+      for (const [state, color] of [["new","#059669"], ["extended","#d97706"], ["conflict","#dc2626"]]) {
+        addRule('edge[expansion = "' + state + '"]', {
+          "line-color":color, "target-arrow-color":color, "source-arrow-color":color,
+          ...(state === "conflict" ? {"line-style":"dashed"} : {})
+        });
+      }
+      if (changesOnly === true) {
+        addRule('node[expansion_changed = 0]', {display:"none"});
+        addRule('edge[expansion = "original"]', {display:"none"});
       }
     }
 
@@ -2562,11 +2659,30 @@ document.addEventListener("click", function (e) {
     if (!q) return;
     const dash = window.dash_clientside;
     if (dash && typeof dash.set_props === "function") {
+      // Write first so the input-type callback receives the question as State.
       dash.set_props("data-input", { value: q });
+      dash.set_props("api-toggle-items", { value: "api" });
+      dash.set_props("input-type-selection", { value: "query" });
+      dash.set_props("ai-search-toggle", { value: true });
+      const graph = netmedexChatGraph();
+      const positions = Object.create(null);
+      if (graph && graph.nodes) {
+        graph.nodes(":visible").forEach(node => {
+          const id = node.data("raw_node_id");
+          const pos = node.position();
+          if (id && pos) positions[id] = [pos.x, pos.y];
+        });
+      }
+      dash.set_props("supplement-request", {data: {question:q, positions, nonce:Date.now()}});
       dash.set_props("sidebar-panel-toggle", { active_tab: "search" });
     }
-    const sidebar = document.getElementById("sidebar");
-    if (sidebar && sidebar.classList.contains("collapsed")) {
+    const assistant = document.getElementById("chat-modal");
+    if (assistant && !assistant.classList.contains("is-minimized") &&
+        (assistant.classList.contains("is-maximized") || window.innerWidth < 980)) {
+      document.getElementById("floating-chat-minimize-btn")?.click();
+    }
+    const sidebar = document.getElementById("sidebar-container");
+    if (sidebar && sidebar.classList.contains("sidebar-collapsed")) {
       const toggleBtn = document.getElementById("sidebar-toggle-btn");
       if (toggleBtn) toggleBtn.click();
     }
@@ -2622,7 +2738,7 @@ document.addEventListener("click", function (e) {
 
 // Prevent accidental reload from empty, fragment, or pseudo-reference links in chat markdown
 document.addEventListener("click", function (e) {
-  const link = e.target.closest("#chat-messages a, #modal-chat-content a");
+  const link = e.target.closest("#chat-messages a");
   if (!link) return;
   const href = link.getAttribute("href");
   if (!href || href === "#" || href.trim() === "" || href.startsWith("javascript:")) {
@@ -2640,7 +2756,7 @@ document.addEventListener("click", function (e) {
 
 // Chat Send Button & Suggested Questions Processing Feedback
 document.addEventListener("click", function (e) {
-  const btn = e.target.closest(".suggested-question-btn, #chat-send-btn, #modal-chat-send-btn");
+  const btn = e.target.closest(".suggested-question-btn, #chat-send-btn");
   if (!btn) return;
 
   // Handle suggested question pills: immediate visual feedback and debounce/disable
@@ -2674,15 +2790,6 @@ document.addEventListener("click", function (e) {
 
   btn.classList.add("processing");
 
-  const thinkingHTML = '<span class="chat-thinking-dots"><span></span><span></span><span></span></span>';
-  if (btn.id === "chat-send-btn" || btn.classList.contains("suggested-question-btn")) {
-    const status = document.getElementById("chat-processing-status");
-    if (status) status.innerHTML = thinkingHTML;
-  }
-  if (btn.id === "modal-chat-send-btn" || btn.classList.contains("suggested-question-btn")) {
-    const modalStatus = document.getElementById("modal-chat-processing-status");
-    if (modalStatus) modalStatus.innerHTML = thinkingHTML;
-  }
 });
 
 // This is the only writer for path-button toggles. No server callback races it.
@@ -2692,7 +2799,7 @@ document.addEventListener("click", function (event) {
   const isBridgeBtn = Boolean(
     button.closest("#edge-bridge-status") || button.getAttribute("data-bridge-addition") === "true"
   );
-  const isChatPathBtn = Boolean(button.closest("#chat-messages, #modal-chat-content"));
+  const isChatPathBtn = Boolean(button.closest("#chat-messages"));
   const pathKey = (p) => ((p && (p.path || p.names)) || []).map(String).join(">");
   const wasActive = button.classList.contains("active");
 
@@ -3005,6 +3112,15 @@ function netmedexFocusEntity(button) {
   }
   const cy = netmedexBindPathReset();
   if (!cy) return;
+  const targets = netmedexFindByName(cy, entityName).filter(function (n) {
+    return n.style("display") !== "none" && !n.hasClass("filtered-hidden");
+  });
+  if (!targets.length) {
+    if (typeof window.netmedexRequestPath === "function") {
+      window.netmedexRequestPath({ names: [entityName], merge: true, no_spotlight: true }, button);
+    }
+    return;
+  }
   // Snapshot any existing non-chat pathway spotlight + camera before focusing a Chat entity
   // so clicking the entity pill again cleanly restores the user's prior view.
   if (!window._netmedexPreChatFocus) {
@@ -3015,13 +3131,6 @@ function netmedexFocusEntity(button) {
       zoom: cy.zoom(),
       pan: { x: cy.pan("x"), y: cy.pan("y") },
     };
-  }
-  const targets = netmedexFindByName(cy, entityName);
-  if (!targets.length) {
-    if (typeof window.netmedexRequestPath === "function") {
-      window.netmedexRequestPath({ names: [entityName], merge: true, no_spotlight: true }, button);
-    }
-    return;
   }
   document.querySelectorAll(".path-focus-btn.active, .entity-focus-btn.active, .chat-path-line.active, .chat-entity-chip.active")
     .forEach((b) => { b.classList.remove("active"); b.setAttribute("aria-pressed", "false"); });
@@ -3040,7 +3149,7 @@ function netmedexFocusEntity(button) {
    * Chat component enhancements
    */
   function setupChatAutoScroll() {
-    ['chat-messages', 'modal-chat-content'].forEach((containerId) => {
+    ['chat-messages'].forEach((containerId) => {
       const chatContainer = document.getElementById(containerId);
       if (!chatContainer || chatContainer._scrollInitialized) return;
       chatContainer._scrollInitialized = true;
@@ -3073,13 +3182,9 @@ function netmedexFocusEntity(button) {
         if (!hasAssistantReply) return;
 
         const status = document.getElementById('chat-processing-status');
-        const modalStatus = document.getElementById('modal-chat-processing-status');
         if (status) status.textContent = '';
-        if (modalStatus) modalStatus.textContent = '';
         const sendBtn = document.getElementById('chat-send-btn');
-        const modalSendBtn = document.getElementById('modal-chat-send-btn');
         if (sendBtn) sendBtn.classList.remove('processing');
-        if (modalSendBtn) modalSendBtn.classList.remove('processing');
 
         // Clean up any remaining spinners and processing state on suggested question buttons
         document.querySelectorAll('.suggested-question-btn').forEach((btn) => {
@@ -3174,7 +3279,6 @@ function netmedexFocusEntity(button) {
   function setupChatInputBehavior() {
     const pairs = [
       { inputId: 'chat-input-box', buttonId: 'chat-send-btn' },
-      { inputId: 'modal-chat-input', buttonId: 'modal-chat-send-btn' },
     ];
 
     pairs.forEach(({ inputId, buttonId }) => {
@@ -3527,23 +3631,15 @@ function netmedexShowCausalNotice(anchorBtn, message) {
   function switchTab(tabName) {
     const searchPanel = document.getElementById("search-panel");
     const graphPanel = document.getElementById("graph-settings-panel");
-    const chatPanel = document.getElementById("chat-panel-container");
     const sidebarContainer = document.getElementById("sidebar-container");
 
     if (tabName === "graph") {
       if (searchPanel) searchPanel.style.cssText = hiddenStyle;
       if (graphPanel) graphPanel.style.cssText = visibleStyle;
-      if (chatPanel) chatPanel.style.cssText = hiddenStyle;
       if (sidebarContainer) sidebarContainer.className = "sidebar graph-mode";
-    } else if (tabName === "chat") {
-      if (searchPanel) searchPanel.style.cssText = hiddenStyle;
-      if (graphPanel) graphPanel.style.cssText = hiddenStyle;
-      if (chatPanel) chatPanel.style.cssText = visibleStyle;
-      if (sidebarContainer) sidebarContainer.className = "sidebar chat-mode";
     } else if (tabName === "search") {
       if (searchPanel) searchPanel.style.cssText = visibleStyle;
       if (graphPanel) graphPanel.style.cssText = hiddenStyle;
-      if (chatPanel) chatPanel.style.cssText = hiddenStyle;
       if (sidebarContainer) sidebarContainer.className = "sidebar";
     }
   }
@@ -3554,8 +3650,6 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     const text = (navLink.textContent || "").toLowerCase();
     if (text.includes("graph")) {
       switchTab("graph");
-    } else if (text.includes("chat")) {
-      switchTab("chat");
     } else if (text.includes("search")) {
       switchTab("search");
     }
@@ -3567,7 +3661,6 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     if (activeLink) {
       const text = (activeLink.textContent || "").toLowerCase();
       if (text.includes("graph")) switchTab("graph");
-      else if (text.includes("chat")) switchTab("chat");
       else if (text.includes("search")) switchTab("search");
     }
   }
@@ -3615,10 +3708,10 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     if (!header) return;
 
     // Ignore clicks on control buttons, inputs, links
-    if (e.target.closest("button, .btn, a, input, textarea")) return;
+    if (e.target.closest("button, .btn, a, input, textarea, summary")) return;
 
     activeDialog = getModalDialog();
-    if (!activeDialog || activeDialog.classList.contains("is-maximized")) {
+    if (!activeDialog || activeDialog.classList.contains("is-assistant") || activeDialog.classList.contains("is-maximized")) {
       activeDialog = null;
       return;
     }
@@ -3814,19 +3907,21 @@ function netmedexShowCausalNotice(anchorBtn, message) {
       return;
     }
     applyLayout(dialog, preferredLayout());
-    const content = document.getElementById("modal-chat-content") || dialog;
+    const content = document.getElementById("chat-messages") || dialog;
     labelTables(content);
     new MutationObserver(function () { labelTables(content); }).observe(content, {
       childList: true,
       subtree: true,
     });
-    new MutationObserver(refitGraph).observe(dialog, {
+    new MutationObserver(function(){ syncOpenClass(); refitGraph(); }).observe(dialog, {
       attributes: true,
       attributeFilter: ["style", "class"],
     });
     if (typeof ResizeObserver === "function") {
+      const panel = document.getElementById("graph-panel");
+      if (panel) new ResizeObserver(syncOpenClass).observe(panel);
       new ResizeObserver(function () {
-        if (dialog.classList.contains("is-assistant")) refitGraph();
+        if (dialog.classList.contains("is-assistant")) {syncOpenClass();refitGraph();}
       }).observe(dialog);
     }
   }
@@ -3844,10 +3939,12 @@ function netmedexShowCausalNotice(anchorBtn, message) {
   }
   function syncOpenClass() {
     const dialog = getModalDialog();
-    document.body.classList.toggle(
-      "chat-assistant-on",
-      Boolean(isOpen(dialog) && dialog.classList.contains("is-assistant"))
-    );
+    const docked = isOpen(dialog) && dialog.classList.contains("is-assistant") &&
+      !dialog.classList.contains("is-minimized") && !dialog.classList.contains("is-maximized");
+    const panel = document.getElementById("graph-panel");
+    const space = panel && dialog && panel.clientWidth - dialog.offsetWidth >= 320;
+    document.body.classList.toggle("chat-assistant-on", Boolean(docked && space));
+    if (docked) document.body.style.setProperty("--nexia-width", dialog.offsetWidth + "px");
   }
   setInterval(syncOpenClass, 1500);
   function setMinimized(dialog, on) {
@@ -3864,21 +3961,14 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     const minBtn = document.getElementById("floating-chat-minimize-btn");
     if (minBtn) minBtn.title = on ? "Restore Window" : "Minimize Window";
   }
-  // X on the resident assistant minimizes it instead of closing it.
-  document.addEventListener("click", function (e) {
-    if (!e.target.closest("#close-modal-btn")) return;
-    const dialog = getModalDialog();
-    if (!dialog || !dialog.classList.contains("is-assistant")) return;
-    e.stopPropagation();
-    e.preventDefault();
-    setMinimized(dialog, true);
-  }, true);
-  document.addEventListener("click", function (e) {
-    if (e.target.closest("#floating-chat-dock-btn") || e.target.closest("#expand-chat-btn")) {
-      setTimeout(syncOpenClass, 300);
+  document.addEventListener("click", function(e) {
+    const menu = document.querySelector(".nexia-menu");
+    if (menu && (!menu.contains(e.target) || e.target.closest("button"))) menu.open = false;
+    if (e.target.closest("#synthesize-from-view-btn, #expand-chat-btn")) {
+      const dialog = getModalDialog();
+      if (dialog && dialog.classList.contains("is-minimized")) setMinimized(dialog, false);
     }
   });
-
   // Minimize, Maximize & Popout Actions
   document.addEventListener("click", function (e) {
     const layoutBtn = e.target.closest("#floating-chat-layout-btn");
@@ -3929,20 +4019,9 @@ function netmedexShowCausalNotice(anchorBtn, message) {
       return;
     }
 
-    const dockBtn = e.target.closest("#floating-chat-dock-btn");
-    if (dockBtn) {
-      // Do not stop propagation so Dash receives the click and updates sidebar tab
-      const dialog = getModalDialog();
-      if (dialog) {
-        setMinimized(dialog, false);
-        dialog.style.display = "none";
-      }
-      return;
-    }
-
     // If user clicks the header while minimized, restore it (unless they just dragged it)
     const header = e.target.closest("#chat-modal-header, .floating-chat-header");
-    if (header && !e.target.closest("button, .btn, a, input, textarea")) {
+    if (header && !e.target.closest("button, .btn, a, input, textarea, summary")) {
       if (justDragged) return;
       const dialog = getModalDialog();
       if (dialog && dialog.classList.contains("is-minimized")) {
@@ -3953,20 +4032,6 @@ function netmedexShowCausalNotice(anchorBtn, message) {
     }
   });
 
-  // When Expand Chat is clicked, ensure the modal is restored to unminimized state
-  document.addEventListener("click", function (e) {
-    const expandBtn = e.target.closest("#expand-chat-btn");
-    if (expandBtn) {
-      setTimeout(function () {
-        const dialog = getModalDialog();
-        if (dialog) {
-          dialog.classList.remove("is-minimized");
-          const icon = document.getElementById("floating-chat-minimize-icon");
-          if (icon) icon.className = "bi bi-dash-lg";
-        }
-      }, 50);
-    }
-  });
 })();
 
 // Highlighted Subnetwork Detector
@@ -4765,8 +4830,11 @@ document.addEventListener("click", function (e) {
 // A click asks the server (chat_path_show.py) to match the names to graph
 // nodes, add any that are not in the current view, and highlight the path.
 (function netmedexChatPathLinks() {
-  const ARROW = /\s*(?:[—–-]+\s*\[[^\]\n]*\]\s*(?:→|->|⟶)|→|⟶|->)\s*/;
-  const BLOCKS = "li, p, h3, h4, h5";
+  const EXPLICIT_ARROW = /\s*(?:[—–―─－-]+\s*[\[\uFF3B\u3010][^\]\uFF3D\u3011\n]*[\]\uFF3D\u3011]\s*(?:→|->|⟶|[—–―─－-]+)|(?:←|<-|⟵)\s*[\[\uFF3B\u3010][^\]\uFF3D\u3011\n]*[\]\uFF3D\u3011]\s*[—–―─－-]+|→|⟶|->|←|⟵|<-|↔|⟷|<->)\s*/;
+  const FULL_ARROW = /\s*(?:[—–―─－-]+\s*[\[\uFF3B\u3010][^\]\uFF3D\u3011\n]*[\]\uFF3D\u3011]\s*(?:→|->|⟶|[—–―─－-]+)|(?:←|<-|⟵)\s*[\[\uFF3B\u3010][^\]\uFF3D\u3011\n]*[\]\uFF3D\u3011]\s*[—–―─－-]+|→|⟶|->|←|⟵|<-|↔|⟷|<->)\s*|\s+[—–―─－]\s+/;
+  const SPACED_DASH_RE = /\s+[—–―─－]\s+/g;
+  const PATH_LABEL_PREFIX_RE = /^(?:P\d+|Graph Path|圖譜路徑|Causal Path|因果路徑|Causal Chain|因果鏈|Path|路徑|グラフパス|因果パス|主要経路|経路|그래프 경로|인과 경로|경로)\s*[:：]/i;
+  const BLOCKS = "li, p, h3, h4, h5, td";
 
   // Text of the element itself, without nested lists, tables or code blocks.
   function ownText(el) {
@@ -4776,11 +4844,22 @@ document.addEventListener("click", function (e) {
   }
 
   const PROSE_PREFIX_RE = /^(?:推測原因|意義|假說|核心結論|備註|說明|結論|rationale|note|summary)\s*$/i;
-  const PROSE_SEGMENT_RE = /(?:缺乏|沒有|無直接|邊緣是|文獻支持|表明|可能|透過|通過|因此|因為|但是|然而|lack of|without direct|suggests that)/i;
+  const PROSE_SEGMENT_RE = /(?:缺乏|沒有|無直接|邊緣是|文獻支持|表明|可能|透過|通過|因此|因為|但是|然而|單篇研究|多篇研究|綜述文獻|lack of|without direct|suggests that|supported by|single-paper|cross-paper)/i;
 
-  function pathNames(text) {
-    if (!ARROW.test(text)) return null;
-    const parts = text.split(ARROW).map((s) => s.trim());
+  function pathNames(text, el) {
+    const raw = String(text || "").trim();
+    if (!raw) return null;
+    const hasExplicit = EXPLICIT_ARROW.test(raw);
+    const dashMatches = raw.match(SPACED_DASH_RE) || [];
+    if (
+      !hasExplicit &&
+      !(dashMatches.length >= 1 && PATH_LABEL_PREFIX_RE.test(raw)) &&
+      !(el && el.tagName === "TD" && dashMatches.length >= 2)
+    ) {
+      return null;
+    }
+    const splitter = dashMatches.length ? FULL_ARROW : EXPLICIT_ARROW;
+    const parts = raw.split(splitter).map((s) => s.trim());
     if (parts.length < 2) return null;
     const rawFirstColon = parts[0].split(/[:：]/);
     if (rawFirstColon.length > 1 && PROSE_PREFIX_RE.test(rawFirstColon[0].trim())) {
@@ -4788,23 +4867,28 @@ document.addEventListener("click", function (e) {
     }
     const names = parts.map(function (part, i) {
       let s = part;
-      if (i === 0) s = s.split(/[:：]/).pop();               // "因果路徑：A"
-      if (i === parts.length - 1) s = s.split(/[:：\[,;，；]/)[0]; // "B: [PMID:..], relation: x"
+      if (i === 0) {
+        s = s.split(/[:：]/).pop();               // "因果路徑：A" or "P4：A"
+        s = s.replace(/^P\d+\s*[.)]?\s*/i, "");
+      }
+      if (i === parts.length - 1) s = s.split(/[:：\[［【,;，；]/)[0]; // "B: [PMID:..], relation: x"
       s = s.replace(/^[•\-\s]+/, "").replace(/[*`]/g, "").trim();
       return s;
-      // A segment longer than ~40 characters is a sentence around an arrow, not a name.
-    }).filter((s) => s.length >= 2 && s.length <= 40 && !/^[A-Z]$/.test(s) && !PROSE_SEGMENT_RE.test(s));
+      // A segment longer than ~55 characters is a sentence around an arrow, not a name.
+    }).filter((s) => s.length >= 2 && s.length <= 55 && !/^[A-Z]$/.test(s) && !PROSE_SEGMENT_RE.test(s));
     return names.length === parts.length && names.length >= 2 ? names : null;
   }
 
   function scan() {
     document.querySelectorAll(
-      "#chat-messages .chat-message-assistant .message-text, #modal-chat-content .chat-message-assistant .message-text"
+      "#chat-messages .chat-message-assistant .message-text"
     ).forEach(function (root) {
       root.querySelectorAll(BLOCKS).forEach(function (el) {
         if (el.dataset.pathChecked) return;
+        const text = ownText(el);
+        if (!text || !text.trim()) return;
         el.dataset.pathChecked = "1";
-        const names = pathNames(ownText(el));
+        const names = pathNames(text, el);
         if (!names) return;
         el.classList.add("chat-path-line");
         el.dataset.pathNames = JSON.stringify(names);
@@ -4818,6 +4902,7 @@ document.addEventListener("click", function (e) {
     clearTimeout(scanTimer);
     scanTimer = setTimeout(scan, 150);
   }).observe(document.documentElement, { childList: true, subtree: true });
+  setTimeout(scan, 200);
 
   let toastTimer = null;
   function toast(text, anchor) {
@@ -4861,7 +4946,9 @@ document.addEventListener("click", function (e) {
     if (typeof netmedexFindByName !== "function") return null;
     const matched = [];
     for (const nm of names) {
-      const hits = netmedexFindByName(cy, nm);
+      const hits = netmedexFindByName(cy, nm).filter(function (n) {
+        return n.style("display") !== "none" && !n.hasClass("filtered-hidden");
+      });
       if (!hits || !hits.length) return null;
       matched.push(hits[0]);
     }
@@ -5057,36 +5144,115 @@ document.addEventListener("click", function (e) {
 (function netmedexTrackVisibleSubnetwork() {
   let timer = null;
   let last = "";
+  function collectCanvasSubnetwork(cy) {
+    const raw = (n) => n.data("raw_node_id");
+    const visibleNodes = cy.nodes().filter((n) => !n.isParent() && n.style("display") !== "none" && raw(n) != null);
+    const activePaths = Array.isArray(window._netmedexActivePaths) ? window._netmedexActivePaths : [];
+    const focusedIds = new Set((window._netmedexFocusedNodeIds || []).map(String));
+    const nonChatPaths = activePaths.filter(
+      (p) => p && p.source !== "chat_entity" && p.source !== "chat_text"
+    );
+    const dimmingPaths = activePaths.filter((p) => p && p.source !== "chat_entity");
+    const isChatEntityOnly =
+      activePaths.length > 0 && activePaths.every((p) => p && p.source === "chat_entity");
+    const hasNonChatDimming =
+      nonChatPaths.length > 0 && !nonChatPaths.every((p) => p && p.keep_context);
+    const hasAnyPathDimming =
+      dimmingPaths.length > 0 && !dimmingPaths.every((p) => p && p.keep_context);
+    const searchInputVal = String(((document.getElementById("graph-node-search") || {}).value) || "").trim();
+    const hasSearchSpotlight = searchInputVal.length > 0 && !/^@[a-z]+$/i.test(searchInputVal);
+    const unDimmedNodes = visibleNodes.filter((n) => {
+      const op = parseFloat(n.style("opacity"));
+      return isNaN(op) || op > 0.5;
+    });
+    const hasOpacityDimming =
+      !isChatEntityOnly && unDimmedNodes.length > 0 && unDimmedNodes.length < visibleNodes.length;
+
+    let spotlightNodes = cy.collection();
+    if (hasOpacityDimming) {
+      spotlightNodes = unDimmedNodes;
+    } else if (hasAnyPathDimming || hasSearchSpotlight) {
+      spotlightNodes = visibleNodes.filter((n) => focusedIds.has(String(n.id())));
+    }
+    if (spotlightNodes.length >= visibleNodes.length) {
+      spotlightNodes = cy.collection();
+    }
+
+    const hasSpotlight = spotlightNodes.length > 0;
+    const activeNodes = hasSpotlight ? spotlightNodes : visibleNodes;
+    const activeNodeIdSet = new Set(activeNodes.map((n) => String(n.id())));
+
+    const visibleEdgePairs = [];
+    const activeEdgePairs = [];
+    const seenVisiblePairs = new Set();
+    const seenActivePairs = new Set();
+    cy.edges().forEach(function (e) {
+      if (e.data("is_inferred_gap")) return;
+      if (e.style("display") === "none") return;
+      const srcNode = e.source();
+      const dstNode = e.target();
+      const srcRaw = raw(srcNode);
+      const dstRaw = raw(dstNode);
+      if (srcRaw == null || dstRaw == null) return;
+      const s = String(srcRaw);
+      const t = String(dstRaw);
+      const pk = s < t ? s + "|" + t : t + "|" + s;
+      if (!seenVisiblePairs.has(pk)) {
+        seenVisiblePairs.add(pk);
+        visibleEdgePairs.push([s, t]);
+      }
+      if (!hasSpotlight) {
+        if (!seenActivePairs.has(pk)) {
+          seenActivePairs.add(pk);
+          activeEdgePairs.push([s, t]);
+        }
+      } else if (
+        activeNodeIdSet.has(String(srcNode.id())) &&
+        activeNodeIdSet.has(String(dstNode.id()))
+      ) {
+        const op = parseFloat(e.style("opacity"));
+        if (isNaN(op) || op > 0.25) {
+          if (!seenActivePairs.has(pk)) {
+            seenActivePairs.add(pk);
+            activeEdgePairs.push([s, t]);
+          }
+        }
+      }
+    });
+
+    return {
+      visibleNodes,
+      activeNodes,
+      spotlightNodes,
+      hasSpotlight,
+      hasNonChatDimming,
+      hasAnyPathDimming,
+      nonChatPaths,
+      dimmingPaths,
+      visibleEdgePairs,
+      activeEdgePairs,
+      focusedIds,
+    };
+  }
   function publish() {
     const cy = netmedexChatGraph();
     const dash = window.dash_clientside;
     if (!cy || !dash || typeof dash.set_props !== "function") return;
     const raw = (n) => n.data("raw_node_id");
-    const visible = cy.nodes().filter((n) => !n.isParent() && n.style("display") !== "none" && raw(n) != null);
-    const focusedIds = new Set((window._netmedexFocusedNodeIds || []).map(String));
+    const sub = collectCanvasSubnetwork(cy);
+    const visible = sub.visibleNodes;
     const selected = cy.nodes(":selected").filter((n) => !n.isParent());
-    const activePaths = Array.isArray(window._netmedexActivePaths) ? window._netmedexActivePaths : [];
-    const nonChatPaths = activePaths.filter(
-      (p) => p && p.source !== "chat_entity" && p.source !== "chat_text"
-    );
-    const hasDimmingPathSpotlight =
-      nonChatPaths.length > 0 && !nonChatPaths.every((p) => p && p.keep_context);
-    const searchInputVal = String(((document.getElementById("graph-node-search") || {}).value) || "").trim();
-    const hasSearchSpotlight = searchInputVal.length > 0 && !/^@[a-z]+$/i.test(searchInputVal);
-    let spotlight = (hasDimmingPathSpotlight || hasSearchSpotlight)
-      ? visible.filter((n) => focusedIds.has(String(n.id())))
-      : cy.collection();
-    if (spotlight.length >= visible.length) spotlight = cy.collection();
-    const spotlightPaths = hasDimmingPathSpotlight
-      ? nonChatPaths
+    const spotlight = sub.spotlightNodes;
+    const spotlightPaths = sub.hasAnyPathDimming
+      ? sub.dimmingPaths
           .map((p) => (Array.isArray(p.names) && p.names.length >= 2 ? p.names.map(String) : null))
           .filter(Boolean)
           .slice(0, 15)
       : [];
     // Path Finder paths with graph node ids, so Chat can read each hop's evidence
-    // (docs/DESIGN_PATHS_TO_NEXIA_ZH.md). Same filter as spotlight_paths.
-    const allSelectedPaths = hasDimmingPathSpotlight
-      ? nonChatPaths
+    // (docs/DESIGN_PATHS_TO_NEXIA_ZH.md). Same filter as non-chat spotlight_paths.
+    const allSelectedPaths = sub.hasNonChatDimming
+      ? sub.nonChatPaths
           .filter((p) => Array.isArray(p.raw) && p.raw.length >= 2)
           .slice(0, 10)
           .map((p) => ({
@@ -5102,7 +5268,7 @@ document.addEventListener("click", function (e) {
     const pathsMuted = !!pathsKey && window._netmedexSelectedPathsMutedKey === pathsKey;
     const selectedPaths = pathsMuted ? [] : allSelectedPaths;
     netmedexRenderSelectedPathsHint(allSelectedPaths.length, pathsMuted, pathsKey);
-    let focused = visible.filter((n) => focusedIds.has(String(n.id())));
+    let focused = visible.filter((n) => sub.focusedIds.has(String(n.id())));
     if (selected.length) focused = focused.union(selected);
     if (focused.length >= visible.length) focused = cy.collection();
     const data = {
@@ -5111,6 +5277,7 @@ document.addEventListener("click", function (e) {
       spotlight: spotlight.map(raw),
       spotlight_paths: spotlightPaths,
       selected_paths: selectedPaths,
+      active_edge_pairs: sub.activeEdgePairs,
       focused: focused.map(raw),
     };
     const key =
@@ -5121,6 +5288,8 @@ document.addEventListener("click", function (e) {
       data.spotlight.join(",") +
       "|" +
       data.focused.join(",") +
+      "|" +
+      data.active_edge_pairs.length +
       "|" +
       data.visible.slice(0, 50).join(",") +
       "|" +
@@ -5137,7 +5306,6 @@ document.addEventListener("click", function (e) {
     const box = document.getElementById("chat-input-box");
     const targets = [
       { area: box ? box.closest(".chat-input-area") : null, id: "chat-selected-paths-hint" },
-      { area: document.getElementById("chat-modal-footer"), id: "modal-chat-selected-paths-hint" },
     ];
     for (const target of targets) {
       const area = target.area;
@@ -5184,11 +5352,11 @@ document.addEventListener("click", function (e) {
   }
   document.addEventListener("click", function (ev) {
     const t = ev.target;
-    if (t && t.closest && t.closest("#chat-send-btn, #modal-chat-send-btn")) unmuteSelectedPathsAfterSend();
+    if (t && t.closest && t.closest("#chat-send-btn")) unmuteSelectedPathsAfterSend();
   }, true);
   document.addEventListener("keydown", function (ev) {
     const t = ev.target;
-    if (ev.key === "Enter" && !ev.shiftKey && t && (t.id === "chat-input-box" || t.id === "modal-chat-input")) {
+    if (ev.key === "Enter" && !ev.shiftKey && t && (t.id === "chat-input-box")) {
       unmuteSelectedPathsAfterSend();
     }
   }, true);
@@ -5199,36 +5367,26 @@ document.addEventListener("click", function (e) {
   };
   function captureGraphViewSnapshot(cy) {
     if (!cy) return null;
-    const visibleNodes = cy.nodes().filter((n) => !n.isParent() && n.style("display") !== "none" && n.data("raw_node_id") != null);
-    if (!visibleNodes.length) return null;
+    const sub = collectCanvasSubnetwork(cy);
+    if (!sub.visibleNodes.length) return null;
     const positions = {};
     const visibleRawIds = [];
-    visibleNodes.forEach(function (n) {
+    sub.visibleNodes.forEach(function (n) {
       const raw = String(n.data("raw_node_id"));
       visibleRawIds.push(raw);
       positions[raw] = n.position();
     });
-    const visibleEdgePairs = [];
-    const seenPairs = new Set();
-    cy.edges().forEach(function (e) {
-      if (e.data("is_inferred_gap")) return;
-      if (e.style("display") === "none") return;
-      const src = e.source().data("raw_node_id");
-      const dst = e.target().data("raw_node_id");
-      if (src == null || dst == null) return;
-      const s = String(src), t = String(dst);
-      const pk = s < t ? s + "|" + t : t + "|" + s;
-      if (!seenPairs.has(pk)) {
-        seenPairs.add(pk);
-        visibleEdgePairs.push([s, t]);
-      }
+    const activeRawIds = [];
+    sub.activeNodes.forEach(function (n) {
+      activeRawIds.push(String(n.data("raw_node_id")));
     });
+    const exportFull = !sub.hasSpotlight;
     let thumbnail = null;
     try {
-      thumbnail = cy.jpg({ full: true, maxWidth: 360, maxHeight: 240, bg: "#f8fafc", quality: 0.82, output: "base64uri" });
+      thumbnail = cy.jpg({ full: exportFull, maxWidth: 360, maxHeight: 240, bg: "#f8fafc", quality: 0.82, output: "base64uri" });
     } catch (err) {
       try {
-        thumbnail = cy.png({ full: true, maxWidth: 360, maxHeight: 240, bg: "#f8fafc", output: "base64uri" });
+        thumbnail = cy.png({ full: exportFull, maxWidth: 360, maxHeight: 240, bg: "#f8fafc", output: "base64uri" });
       } catch (err2) {
         thumbnail = null;
       }
@@ -5236,32 +5394,33 @@ document.addEventListener("click", function (e) {
     return {
       thumbnail: thumbnail,
       state: {
+        selected_raw_ids: cy.nodes(":selected").map(n => String(n.data("raw_node_id"))),
         visible_raw_ids: visibleRawIds,
-        visible_edge_pairs: visibleEdgePairs,
+        visible_edge_pairs: sub.visibleEdgePairs,
+        active_raw_ids: activeRawIds,
+        active_edge_pairs: sub.activeEdgePairs,
+        is_spotlight: sub.hasSpotlight,
+        total_node_count: visibleRawIds.length,
+        total_edge_count: sub.visibleEdgePairs.length,
         positions: positions,
         highlights: Array.isArray(window._netmedexActivePaths) ? window._netmedexActivePaths : [],
         zoom: cy.zoom(),
         pan: { x: cy.pan("x"), y: cy.pan("y") },
-        node_count: visibleRawIds.length,
-        edge_count: visibleEdgePairs.length,
+        node_count: activeRawIds.length,
+        edge_count: sub.activeEdgePairs.length,
       },
     };
   }
   document.addEventListener(
     "click",
     function (e) {
-      if (e.target && e.target.closest("#synthesize-from-view-btn")) {
+      if (e.target && e.target.closest("#synthesize-from-view-btn, #chat-send-btn, .suggested-question-btn, #analyze-selection-btn")) {
         publish();
         const cy = netmedexChatGraph();
         const dash = window.dash_clientside;
         const snap = captureGraphViewSnapshot(cy);
-        if (snap && dash && typeof dash.set_props === "function") {
-          dash.set_props("pending-view-snapshot", { data: snap });
-        }
-      } else if (e.target && e.target.closest("#chat-send-btn, #modal-chat-send-btn")) {
-        const dash = window.dash_clientside;
         if (dash && typeof dash.set_props === "function") {
-          dash.set_props("pending-view-snapshot", { data: null });
+          dash.set_props("pending-view-snapshot", { data: snap });
         }
       }
     },
@@ -5308,22 +5467,20 @@ document.addEventListener("click", function (e) {
     return "English";
   }
   const handled = new Set();  // networks the user already answered for
-  function networkKey(cy) {
-    return cy.nodes().length + ":" + cy.nodes().slice(0, 20).map((n) => n.id()).join(",");
-  }
+  function networkKey() { return window.nexiaSession; }
   function update() {
     const card = document.getElementById("chat-start-choice");
     const dialog = document.getElementById("chat-modal");
     const cy = typeof netmedexChatGraph === "function" ? netmedexChatGraph() : null;
     if (!card || !dialog) return;
     const open = dialog.style.display && dialog.style.display !== "none";
-    const asked = document.querySelectorAll("#modal-chat-content .chat-message-user").length > 0;
+    const asked = document.querySelectorAll("#chat-messages .chat-message-user").length > 0;
     const show = Boolean(open && cy && cy.nodes().length && !asked && !handled.has(networkKey(cy)));
     card.classList.toggle("show", show);
     if (!show) return;
     const t = TEXT[language()];
     const visible = cy.nodes().filter((n) => !n.isParent() && n.style("display") !== "none");
-    const edges = cy.edges().filter((e) => e.style("display") !== "none");
+    const edges = cy.edges().filter((e) => !e.data("is_inferred_gap") && e.style("display") !== "none");
     const focused = ((window._netmedexVisibleSubnetwork || {}).focused || []).length;
     document.getElementById("chat-start-choice-text").textContent = t.ask(visible.length, edges.length, focused);
     document.getElementById("chat-start-analyze-label").textContent = t.analyze;
@@ -5339,29 +5496,11 @@ document.addEventListener("click", function (e) {
     if (cy) handled.add(networkKey(cy));
     document.getElementById("chat-start-choice").classList.remove("show");
     if (other) {
-      const input = document.getElementById("modal-chat-input");
+      const input = document.getElementById("chat-input-box");
       if (input) input.focus();
       return;
     }
-    // Make sure Chat has the current view before the question goes out.
-    if (typeof window.netmedexPublishVisibleSubnetwork === "function") window.netmedexPublishVisibleSubnetwork();
-    const dash = window.dash_clientside;
-    if (!dash || typeof dash.set_props !== "function") return;
-    setTimeout(function () {
-      dash.set_props("modal-chat-input", { value: TEXT[language()].question });
-      // Send is enabled only once the input has text (a server round trip).
-      let tries = 0;
-      const timer = setInterval(function () {
-        const send = document.getElementById("modal-chat-send-btn");
-        tries += 1;
-        if (send && !send.disabled) {
-          clearInterval(timer);
-          send.click();
-        } else if (tries > 40) {
-          clearInterval(timer);
-        }
-      }, 250);
-    }, 600);
+    document.getElementById("synthesize-from-view-btn")?.click();
   });
 })();
 
@@ -5374,10 +5513,14 @@ document.addEventListener("click", function (e) {
 (function netmedexInitChatEntityPillDecorator() {
   let scheduled = false;
   let initialSeeded = false;
+  let lastCy = null;
+  let lastFirstMsgKey = null;
   const autoSyncedKeys = new Set();
 
   function getRowMsgKey(row, pills) {
-    const copyBtn = row.closest(".chat-message-assistant, .message-card, .card, div")?.parentElement?.querySelector("[id^='copy-text-']")
+    const msgContainer = row.closest(".chat-message-assistant, .message-card, .card");
+    const copyBtn = msgContainer?.querySelector("[id^='copy-text-']")
+      || msgContainer?.parentElement?.querySelector("[id^='copy-text-']")
       || row.parentElement?.querySelector("[id^='copy-text-']");
     if (copyBtn && copyBtn.id) {
       return copyBtn.id.replace(/-modal$/, "");
@@ -5470,7 +5613,10 @@ document.addEventListener("click", function (e) {
     }
 
     const msgKey = getRowMsgKey(row, pills);
-    if (!allowAutoSync) {
+    // A reply answered from the current view ("Use current view") keeps the
+    // canvas as the user curated it: off-canvas entities stay one click away
+    // (pills and "Add all") but are not added automatically.
+    if (!allowAutoSync || row.getAttribute("data-view-scoped") === "true") {
       autoSyncedKeys.add(msgKey);
       return;
     }
@@ -5498,7 +5644,6 @@ document.addEventListener("click", function (e) {
 
     const containers = [
       document.getElementById("chat-messages"),
-      document.getElementById("modal-chat-content"),
     ].filter(Boolean);
 
     const seenRows = new Set();
@@ -5508,13 +5653,28 @@ document.addEventListener("click", function (e) {
       });
     });
 
+    const rows = Array.from(seenRows);
+    const firstKey = rows.length
+      ? getRowMsgKey(rows[0], rows[0].querySelectorAll(".entity-focus-btn[data-entity]"))
+      : null;
+    if (
+      cy !== lastCy ||
+      rows.length === 0 ||
+      (lastFirstMsgKey !== null && firstKey !== lastFirstMsgKey)
+    ) {
+      initialSeeded = false;
+      autoSyncedKeys.clear();
+    }
+
     const allowAutoSync = initialSeeded;
-    seenRows.forEach(function (row) {
+    rows.forEach(function (row) {
       decorateRow(row, cy, allowAutoSync);
     });
     if (!initialSeeded) {
       initialSeeded = true;
     }
+    lastCy = cy;
+    lastFirstMsgKey = firstKey;
   }
 
   function scheduleDecorate() {
@@ -5526,7 +5686,7 @@ document.addEventListener("click", function (e) {
   window.netmedexDecorateChatEntityPills = scheduleDecorate;
 
   function attachObservers() {
-    ["chat-messages", "modal-chat-content"].forEach(function (id) {
+    ["chat-messages"].forEach(function (id) {
       const el = document.getElementById(id);
       if (!el || el._entityPillObserverAttached) return;
       el._entityPillObserverAttached = true;
@@ -5646,7 +5806,7 @@ document.addEventListener("click", function (e) {
     if (!cy || !cy.nodes().length) return;
     const idx = buildIndex(cy);
     if (!idx.regex) return;
-    document.querySelectorAll("#chat-messages .chat-message-assistant .message-bubble, #modal-chat-content .chat-message-assistant .message-bubble")
+    document.querySelectorAll("#chat-messages .chat-message-assistant .message-bubble")
       .forEach(function (bubble) {
         // dcc.Markdown renders asynchronously: only mark a block once it has text.
         bubble.querySelectorAll(".message-text").forEach(function (root) {
@@ -5694,7 +5854,7 @@ document.addEventListener("click", function (e) {
     const name = String(node.data("name") || node.data("label") || "").trim().toLowerCase();
     if (name.length < 3) return;
     const hits = [];
-    document.querySelectorAll("#chat-messages .chat-message-assistant .message-text, #modal-chat-content .chat-message-assistant .message-text")
+    document.querySelectorAll("#chat-messages .chat-message-assistant .message-text")
       .forEach(function (root) {
         root.querySelectorAll("li, p, td").forEach(function (block) {
           if (block.querySelector("li, p")) return;  // innermost blocks only
@@ -5717,7 +5877,7 @@ document.addEventListener("click", function (e) {
   }
 
   function attach() {
-    ["chat-messages", "modal-chat-content"].forEach(function (id) {
+    ["chat-messages"].forEach(function (id) {
       const el = document.getElementById(id);
       if (!el || el._chipObserver) return;
       el._chipObserver = new MutationObserver(function (muts) {

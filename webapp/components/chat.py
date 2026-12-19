@@ -16,7 +16,7 @@ from dash import dcc, html
 
 from webapp.chat_language import chat_label, infer_display_language
 from webapp.components import chat_layout as layout
-from webapp.components.utils import collapsible_section, stat_chip
+from webapp.components.utils import stat_chip
 from webapp.utils import display
 
 # "[some text]" with no "(url)" is a Markdown shortcut reference link: Dash's
@@ -44,42 +44,90 @@ _BIOMED_ENTITY_RE = re.compile(
     r"|\b(?:[A-Z0-9]+[A-Za-z\u0370-\u03ff]|[A-Z])[A-Za-z0-9\u0370-\u03ff]*(?:[-][A-Za-z0-9\u0370-\u03ff]+)+\b"
     r"|\b[A-Z][A-Z0-9\u0370-\u03ff]{1,}\b",
 )
-_QUOTED_SPAN_RE = re.compile(r"\*\*([^*]{2,40})\*\*|`([^`]{2,40})`")
 _WEAKEST_STOP = {"PMID", "DNA", "RNA", "PCR", "ELISA", "CRISPR", "WHO", "FDA", "NIH", "USA", "AND", "NOT"}
 
 
-def extract_weakest_link_query(text: str) -> str | None:
-    """Extract a targeted PubTator3 follow-up query from Layer 3's Weakest Link."""
-    if not text:
-        return None
-    for m in _WEAKEST_LINK_LINE_RE.finditer(text):
-        line = re.sub(r"\[?PMID[:\s]*\d+\]?", " ", m.group(1), flags=re.IGNORECASE)
-        entities: list[str] = []
-        seen: set[str] = set()
-        for match in _BIOMED_ENTITY_RE.finditer(line):
-            tok = match.group(0).strip(" .,:;()[]*")
-            low = tok.lower()
-            has_num_or_greek = bool(re.search(r"[\d\u0370-\u03ff]", tok))
-            min_len = 2 if has_num_or_greek else 3
-            if len(tok) < min_len or tok.upper() in _WEAKEST_STOP or low in seen:
+def _research_topic(question: str) -> str:
+    """Unwrap the synthesis prompt before reusing the original research topic."""
+    match = re.search(r'研究問題：「([^」]+)」|findings across sections: "([^"]+)"', question)
+    if match:
+        question = match[1] or match[2]
+    # A request for language or source limits is not the topic of a follow-up.
+    clauses = re.split(r"[，,。？！?;；\n]", question.strip())
+    topic = ""
+    for clause in clauses:
+        candidate = re.sub(
+            r"^(?:請)?(?:用|以)?(?:繁體中文|簡體中文|中文|英文)?(?:簡述|解釋|說明|分析|比較)\s*",
+            "", clause.strip(),
+        )
+        if not candidate or re.fullmatch(
+            r"(?:請)?(?:只|僅)?(?:根據|依據|參考|使用|基於).{0,18}(?:文獻|摘要|證據|圖譜|資料)"
+            r"|(?:請)?(?:用|以)(?:繁體中文|簡體中文|中文|英文)(?:回答|回覆)?", candidate
+        ):
+            continue
+        topic = candidate
+        break
+    if len(topic) > 65 or re.search(r"\b(?:AND|OR|NOT)\b|@\w+_", topic):
+        return ""
+    return topic
+
+
+def extract_weakest_link_query(text: str, question: str = "") -> str | None:
+    """Prefer a hypothesis question over path commentary. AI Search handles syntax."""
+    topic = _research_topic(question or "")
+    fallback = None
+    single = None
+    # Prefer hypothesis-level gaps to the per-path "判讀與最弱環節" summaries.
+    matches = _WEAKEST_LINK_LINE_RE.finditer(text or "")
+    for m in sorted(matches, key=lambda m: text[:m.start()].endswith("判讀與")):
+        line = re.sub(r"\[?PMID[:：\s]*\d+\]?", "", m[1], flags=re.I)
+        line = re.sub(r"\*\*|`", "", line).strip(" ：:-.")
+        zh = bool(re.search(r"[一-鿿]", line))
+        # Newly generated answers include a self-contained question. Preserve the
+        # relation and conditions verbatim, even for lower-case chemical names.
+        direct = re.match(r"([^。！？?!;；]{8,220}[？?])", line)
+        if direct and not re.search(r"關聯鏈|\b(?:AND|OR|NOT)\b|這條|上述|this link", direct[1]):
+            return direct[1]
+
+        line = re.split(r"[；;。]", line, 1)[0]
+        line = re.sub(r"\s+(?:AND|OR)\s+", " 與 " if zh else " and ", line)
+        entities = list(dict.fromkeys(
+            t for t in _BIOMED_ENTITY_RE.findall(line)
+            if t.upper() not in _WEAKEST_STOP and (len(t) >= 3 or any(c.isdigit() for c in t))
+        ))[:3]
+        if not entities:
+            continue
+        if zh and topic and single is None:
+            single = f"在「{topic}」的研究中，{entities[0]} 扮演什麼角色？有哪些實驗證據？"
+        if zh and "是否" in line:
+            clause = re.sub(r"^.*?(?:未交代|尚未確認|尚不清楚|仍不清楚|未說明)\s*", "", line)
+            clause = re.sub(r"^(?:且|但|而)\s*", "", clause)
+            if "關聯鏈" in clause or not any(e in clause for e in entities):
                 continue
-            seen.add(low)
-            entities.append(tok)
-            if len(entities) >= 3:
-                break
-        if len(entities) < 2:
-            for qm in _QUOTED_SPAN_RE.finditer(line):
-                cand = (qm.group(1) or qm.group(2) or "").strip(" .,:;()[]*：")
-                low = cand.lower()
-                if not cand or low in seen or cand.upper() in _WEAKEST_STOP or not layout.is_entity_label(cand):
-                    continue
-                seen.add(low)
-                entities.append(cand)
-                if len(entities) >= 3:
-                    break
-        if len(entities) >= 2:
-            return " AND ".join(entities)
-    return None
+            # A perturbation is a way to test mediation, not the search subject.
+            link = re.fullmatch(r"([\w-]+)\s*(?:單獨干預|敲低|過表達).*?是否足以連接(.+?)與(.+)", clause)
+            if link:
+                gene, process, outcome = link.groups()
+                disease = re.match(r"^(?:抗藥性|耐藥性)?(.{2,24}?)(?:與|和|及)" + re.escape(process), topic)
+                drug = re.search(r"\b([a-zA-Z][a-zA-Z0-9-]+)\s*(?:抗藥性|耐藥性)", text[:600])
+                if drug and outcome in ("抗藥表型", "抗藥性", "耐藥性"):
+                    outcome = f"對 {drug[1]} 的抗藥性"
+                prefix = f"在{disease[1]}中，" if disease else ""
+                return f"{prefix}{gene} 是否透過調控{process}影響{outcome}？"
+            prefix = f"針對「{topic}」，" if topic and topic not in clause else ""
+            return f"{prefix}{clause.rstrip('？')}？"
+        if not zh and re.match(r"whether ", line, re.I):
+            claim = re.sub(r" (?:is|remains) (?:untested|unclear|unknown|unproven)$", "", line[8:], flags=re.I)
+            return f"What evidence shows whether {claim}?"
+        if len(entities) >= 2 and not fallback:
+            if zh:
+                names = "、".join(entities[:-1]) + " 與 " + entities[-1]
+                prefix = f"針對「{topic}」，" if topic else ""
+                fallback = f"{prefix}有哪些實驗證據支持 {names} 之間的調控關係？"
+            else:
+                names = ", ".join(entities[:-1]) + " and " + entities[-1]
+                fallback = f"What experimental evidence links {names}?"
+    return fallback or single
 
 
 def _count_label(text: str, n: int, language: str | None) -> str:
@@ -124,8 +172,10 @@ def _layered_children(layered, md, language: str | None, skip_followups: bool) -
                 )
             )
         head = [html.Span(plain.get(n) if plain else sec["title"], className="answer-layer-title")]
-        if n in (2, 3):
-            head.append(html.Small(lab["inferred"], className="answer-layer-hint"))
+        if n == 2:
+            head.append(html.Small(lab.get("inferred_l2", lab["inferred"]), className="answer-layer-hint"))
+        elif n == 3:
+            head.append(html.Small(lab.get("inferred_l3", lab["inferred"]), className="answer-layer-hint"))
         children.append(
             html.Details(
                 [html.Summary(head), html.Div(inner, className="answer-layer-body")],
@@ -160,6 +210,42 @@ def _reference_list(pmids: list[str], titles: dict | None, language: str | None)
     )
 
 
+def _snapshot_display_counts(state: dict) -> tuple[int, int]:
+    """Return ``(node_count, edge_count)`` for a captured view snapshot card.
+
+    New snapshots store the active (spotlighted or full-visible) counts directly
+    with ``is_spotlight`` / ``total_node_count`` metadata. For legacy snapshots
+    persisted before spotlight-aware counting, infer the spotlighted counts from
+    active dimming ``highlights`` when present.
+    """
+    if not isinstance(state, dict):
+        return 0, 0
+    raw_n = state.get("node_count")
+    raw_e = state.get("edge_count")
+    n_nodes = int(raw_n) if raw_n is not None else len(state.get("visible_raw_ids") or [])
+    n_edges = int(raw_e) if raw_e is not None else len(state.get("visible_edge_pairs") or [])
+
+    if "is_spotlight" not in state and "total_node_count" not in state:
+        highlights = state.get("highlights")
+        if isinstance(highlights, list) and highlights:
+            dim_hls = [
+                h for h in highlights if isinstance(h, dict) and h.get("source") != "chat_entity"
+            ]
+            if dim_hls and not all(h.get("keep_context") for h in dim_hls):
+                hl_nodes: set[str] = set()
+                hl_pairs: set[tuple[str, str]] = set()
+                for item in dim_hls:
+                    seq = item.get("path") or item.get("names") or []
+                    seq_str = [str(x) for x in seq if x is not None and str(x) != ""]
+                    hl_nodes.update(seq_str)
+                    for a, b in zip(seq_str, seq_str[1:], strict=False):
+                        if a != b:
+                            hl_pairs.add((a, b) if a <= b else (b, a))
+                if 0 < len(hl_nodes) < n_nodes:
+                    return len(hl_nodes), len(hl_pairs)
+    return n_nodes, n_edges
+
+
 def create_message_component(
     role: str,
     content: str,
@@ -170,6 +256,8 @@ def create_message_component(
     language: str | None = None,
     pmid_titles: dict | None = None,
     view_snapshot: dict | None = None,
+    research_question: str = "",
+    view_scoped: bool = False,
 ):
     """
     Create a chat message component.
@@ -258,8 +346,7 @@ def create_message_component(
 
             state = view_snapshot.get("state") or {}
             thumb = view_snapshot.get("thumbnail")
-            n_nodes = state.get("node_count") or len(state.get("visible_raw_ids") or [])
-            n_edges = state.get("edge_count") or len(state.get("visible_edge_pairs") or [])
+            n_nodes, n_edges = _snapshot_display_counts(state)
             if language == "Traditional Chinese":
                 cap_text = f"{n_nodes} 節點 · {n_edges} 邊 · ↺ 還原"
                 tip_text = "點擊讓 Graph 回到當時精選的子網路狀態"
@@ -348,7 +435,7 @@ def create_message_component(
             content_children = [_md(layout.strip_mode_tag(main_content))]
 
         copy_id_index = msg_id if msg_id else f"copy-{uuid.uuid4().hex[:8]}"
-        weakest_q = extract_weakest_link_query(main_content or raw_content)
+        weakest_q = extract_weakest_link_query(main_content or raw_content, research_question)
         footer_items = [
             html.Pre(copy_content, id=f"copy-text-{copy_id_index}", style={"display": "none"}),
         ]
@@ -359,15 +446,15 @@ def create_message_component(
                 else f"Supplement Weakest Link: {weakest_q}"
             )
             wl_title = (
-                "將此最弱環節實體配對預填至搜尋面板，以補充檢索 PubTator3 文獻證據"
+                "將問題填入 Query 並開啟 AI Search。可先編輯，送出時再轉換為 PubTator 查詢。"
                 if language == "Traditional Chinese"
-                else "Pre-fill this weakest-link entity pair in the Search panel to fetch supplementary PubTator3 evidence"
+                else "Edit the question in Query. AI Search converts it to PubTator syntax when you submit."
             )
             footer_items.append(
                 html.Button(
                     [html.I(className="bi bi-search me-1"), wl_label],
                     className="btn btn-outline-primary btn-sm rounded-pill py-0 px-2 me-auto js-weakest-link-btn",
-                    style={"fontSize": "0.75rem"},
+                    style={"fontSize": "0.75rem", "whiteSpace": "normal", "textAlign": "left"},
                     title=wl_title,
                     **{"data-followup-query": weakest_q},
                 )
@@ -408,7 +495,10 @@ def create_message_component(
             )
             for m in path_pattern.finditer(main_content):
                 line = m.group(1).strip()
-                parts = re.split(r"\s*(?:→|->|—\[[^\]]*\]→|—[^-]*—>)\s*", line)
+                parts = re.split(
+                    r"\s*(?:[—–―─－-]+\s*[\[\uFF3B\u3010][^\]\uFF3D\u3011\n]*[\]\uFF3D\u3011]\s*(?:→|->|⟶|[—–―─－-]+)|(?:←|<-|⟵)\s*[\[\uFF3B\u3010][^\]\uFF3D\u3011\n]*[\]\uFF3D\u3011]\s*[—–―─－-]+|→|⟶|->|←|⟵|<-|↔|⟷|<->|—[^-]*—>)\s*|\s+[—–―─－]\s+",
+                    line,
+                )
                 clean = [re.sub(r"[`\*_]", "", p).strip() for p in parts if p.strip()]
                 if len(clean) >= 2:
                     candidate_paths.append({
@@ -535,7 +625,13 @@ def create_message_component(
                                 [html.I(className="bi bi-search me-1 text-secondary"), highlight_label],
                                 className="text-muted fw-bold d-block mt-2",
                             ),
-                            html.Div(entity_btns, className="d-flex flex-wrap gap-1 mt-1 align-items-center"),
+                            html.Div(
+                                entity_btns,
+                                className="d-flex flex-wrap gap-1 mt-1 align-items-center",
+                                # Answered from the current view: the pill decorator
+                                # offers off-canvas entities but does not auto-add them.
+                                **({"data-view-scoped": "true"} if view_scoped else {}),
+                            ),
                         ]
                     )
                 )
@@ -589,7 +685,7 @@ def create_message_component(
 # Chat messages container
 chat_messages = html.Div(
     id="chat-messages",
-    className="chat-messages-container",
+    className="chat-messages-container floating-chat-body",
     style={
         "height": "380px",
         "overflowY": "auto",
@@ -605,7 +701,7 @@ chat_messages = html.Div(
         html.Div(
             [
                 html.Div(
-                    "💬 Welcome to NetMedEx V2.1 Chat!",
+                    "💬 Welcome to NEXIA",
                     className="text-primary fw-bold text-center mb-2",
                 ),
                 html.Div(
@@ -626,16 +722,23 @@ chat_input = html.Div(
             [
                 dbc.Textarea(
                     id="chat-input-box",
-                    placeholder="Ask any question about the network mechanisms or biomedical literature...",
+                    placeholder="Ask NEXIA…",
                     disabled=False,
-                    rows=3,
+                    rows=2,
                     style={
                         "resize": "vertical",
                         "overflowY": "auto",
                     },
                 ),
                 dbc.Button(
-                    html.I(className="bi bi-arrow-up"),
+                    [
+                        html.I(className="bi bi-arrow-up nexia-send-icon"),
+                        html.Span(
+                            [html.Span(), html.Span(), html.Span()],
+                            className="nexia-btn-wave",
+                            **{"aria-hidden": "true"},
+                        ),
+                    ],
                     id="chat-send-btn",
                     color="primary",
                     disabled=False,
@@ -649,14 +752,14 @@ chat_input = html.Div(
             [
                 dbc.Checkbox(
                     id="chat-use-graph-network",
-                    label="Use Graph window network",
+                    label="Use current view",
                     value=True,
                     className="small mb-0 chat-graph-network-toggle",
                 ),
                 html.Span(
                     dbc.Checkbox(
                         id="chat-enable-auditor",
-                        label="🛡️ Audit report (Critic Agent)",
+                        label="AI review",
                         value=False,
                         className="small mb-0 chat-graph-network-toggle",
                     ),
@@ -707,11 +810,7 @@ chat_stats_bar = html.Div(
     className="graph-stats-bar",
 )
 
-scope_section = collapsible_section(
-    "chat-section-scope",
-    "bi-bullseye",
-    "Scope",
-    "full network or selected sub-network",
+scope_section = html.Div(
     [
         dbc.Button(
             [html.I(className="bi bi-globe me-2"), "Scope: No Network Loaded"],
@@ -754,53 +853,13 @@ scope_section = collapsible_section(
             title="Restore all network literature, even while nodes remain selected",
         ),
     ],
-    is_open=True,
+    className="mt-2",
 )
-
-# Conversation header: title + compact action buttons (were three full-width buttons).
-chat_toolbar = html.Div(
-    [
-        html.Span(
-            [html.I(className="bi bi-chat-dots me-2"), "Conversation"],
-            className="chat-toolbar-title",
-        ),
-        html.Div(
-            [
-                dbc.Button(
-                    [html.I(className="bi bi-trash me-1"), "Clear"],
-                    id="clear-chat-btn",
-                    size="sm",
-                    className="chat-tool-btn",
-                    style=display.none,
-                    title="Clear the conversation",
-                ),
-                dbc.Button(
-                    [html.I(className="bi bi-box-arrow-up-right me-1"), "Pop out"],
-                    id="expand-chat-btn",
-                    size="sm",
-                    className="chat-tool-btn",
-                    title="Pop out Chat into a strip on the right of the page (won't block the network graph)",
-                ),
-                dbc.Button(
-                    [html.I(className="bi bi-download me-1"), "Save"],
-                    id="download-chat-btn",
-                    size="sm",
-                    className="chat-tool-btn",
-                    title="Download the chat history",
-                ),
-                dcc.Download(id="download-chat-history"),
-            ],
-            className="chat-toolbar-actions",
-        ),
-    ],
-    className="chat-toolbar",
-)
-
 
 # Independent Floating Chat Window (Completely outside dbc.Modal; zero blocking backdrop)
 chat_modal = html.Div(
     [
-        html.Div(className="chat-strip-resizer", title="Drag to resize / 拖曳調整寬度"),
+        html.Div(className="chat-strip-resizer", title="Drag to resize"),
         # Window Header
         html.Div(
             dbc.Row(
@@ -818,13 +877,23 @@ chat_modal = html.Div(
                                     alt="NEXIA",
                                     className="nexia-header-icon me-2",
                                 ),
-                                html.Span("NEXIA", className="fw-bold modal-title-text"),
-                                html.Span(
-                                    "Scope: Full Network",
-                                    id="floating-chat-scope-badge",
-                                    className="badge bg-secondary ms-2 small",
-                                    title="Current chat context scope",
-                                ),
+                                html.Div([
+                                    html.Span("NEXIA", className="fw-bold modal-title-text"),
+                                    html.Span(
+                                        "Scope: Full Network",
+                                        id="floating-chat-scope-badge",
+                                        className="badge bg-secondary ms-2 small",
+                                        title="Current chat context scope",
+                                    ),
+                                    html.Button(
+                                        [html.I(className="bi bi-gear me-1"),
+                                         html.Span(id="nexia-connection-label")],
+                                        id="nexia-connection-btn", type="button",
+                                        className="btn btn-link p-0 d-block text-truncate",
+                                        style={"maxWidth": "min(155px, 28vw)", "fontSize": "11px"},
+                                        **{"aria-label": "Open AI Connection settings"},
+                                    ),
+                                ]),
                             ],
                             className="d-flex align-items-center",
                         ),
@@ -833,47 +902,29 @@ chat_modal = html.Div(
                     dbc.Col(
                         html.Div(
                             [
-                                dbc.Button(
-                                    html.I(className="bi bi-trash"),
-                                    id="modal-clear-chat-btn",
-                                    color="link",
-                                    className="floating-win-btn me-1",
-                                    title="Clear conversation / 清除對話紀錄",
-                                ),
-                                dbc.Button(
-                                    html.I(className="bi bi-window", id="floating-chat-layout-icon"),
-                                    id="floating-chat-layout-btn",
-                                    color="link",
-                                    className="floating-win-btn me-1",
-                                    title="Switch to a floating window / 切換為浮動視窗",
-                                ),
-                                dbc.Button(
-                                    html.I(className="bi bi-layout-sidebar-inset-reverse"),
-                                    id="floating-chat-dock-btn",
-                                    color="link",
-                                    className="floating-win-btn me-1",
-                                    title="Dock back to sidebar / 釘回側欄",
-                                ),
+                                dbc.Button(html.I(className="bi bi-download"), id="download-chat-btn",
+                                           title="Download offline HTML", className="floating-win-btn", color="link"),
+                                html.Details([
+                                    html.Summary(html.I(className="bi bi-three-dots"), title="More actions"),
+                                    html.Div([
+                                        html.Button([html.I(id="floating-chat-layout-icon", className="bi bi-window"),
+                                                     " Dock / Float"], id="floating-chat-layout-btn"),
+                                        html.Button("Clear chat", id="clear-chat-btn", style=display.none),
+                                    ], className="nexia-actions")
+                                ], className="nexia-menu"),
                                 dbc.Button(
                                     html.I(className="bi bi-dash-lg", id="floating-chat-minimize-icon"),
                                     id="floating-chat-minimize-btn",
                                     color="link",
                                     className="floating-win-btn me-1",
-                                    title="Minimize / 最小化 (保持網路視野)",
+                                    title="Minimize (keep network view)",
                                 ),
                                 dbc.Button(
                                     html.I(className="bi bi-arrows-fullscreen", id="floating-chat-maximize-icon"),
                                     id="floating-chat-maximize-btn",
                                     color="link",
                                     className="floating-win-btn me-1",
-                                    title="Maximize / Restore Size / 最大化與還原",
-                                ),
-                                dbc.Button(
-                                    html.I(className="bi bi-x-lg"),
-                                    id="close-modal-btn",
-                                    color="link",
-                                    className="floating-win-btn close-btn",
-                                    title="Minimize the assistant / 收合 AI 助手",
+                                    title="Maximize / Restore size",
                                 ),
                             ],
                             className="d-flex align-items-center ms-auto",
@@ -886,16 +937,63 @@ chat_modal = html.Div(
             id="chat-modal-header",
             className="floating-chat-header py-2 px-3",
         ),
-        # Window Body
+        html.Details([
+            html.Summary("Research timeline", id="nexia-timeline-title"),
+            html.Div(id="nexia-timeline"),
+        ], id="nexia-research"),
+        html.Details([
+            html.Summary("Scope"),
+            html.Small("Apply a selection to limit the literature. “Use current view” adds visible nodes and highlighted paths to your question."),
+
+            chat_stats_bar, scope_section,
+            html.Div(id="chat-status", className="chat-status small"),
+            html.Div(id="chat-context-banner", className="chat-context-banner", style=display.none),
+        ], id="nexia-scope"),
+        chat_messages,
         html.Div(
-            id="modal-chat-content",
-            style={
-                "minHeight": "250px",
-                "display": "flex",
-                "flexDirection": "column",
-                "overflowY": "auto",
-            },
-            className="floating-chat-body p-3",
+            [
+                html.Div(
+                    html.Img(
+                        src="/assets/nexia-icon.png?v=2",
+                        alt="NEXIA",
+                        className="nexia-avatar-img",
+                    ),
+                    className="nexia-thinking-avatar",
+                ),
+                html.Div(
+                    [
+                        html.Div(
+                            [
+                                html.Span("NEXIA is responding", className="nexia-thinking-title"),
+                                html.Span(
+                                    [html.Span(), html.Span(), html.Span(), html.Span(), html.Span()],
+                                    className="nexia-wave-bars",
+                                    **{"aria-hidden": "true"},
+                                ),
+                            ],
+                            className="nexia-thinking-row",
+                        ),
+                        html.Div(
+                            "Analyzing graph & literature evidence…",
+                            className="nexia-thinking-sub",
+                        ),
+                        html.Div(
+                            [
+                                html.Span(className="nexia-ocean-layer back"),
+                                html.Span(className="nexia-ocean-layer mid"),
+                                html.Span(className="nexia-ocean-layer front"),
+                            ],
+                            className="nexia-ocean-wave",
+                            **{"aria-hidden": "true"},
+                        ),
+                    ],
+                    className="nexia-thinking-body",
+                ),
+            ],
+            id="nexia-thinking-indicator",
+            className="nexia-thinking-indicator",
+            role="status",
+            **{"aria-live": "polite"},
         ),
         # Asked once per network before the first question: answer from the
         # network on screen, or ask something else (clientside_scripts_v10.js).
@@ -925,93 +1023,8 @@ chat_modal = html.Div(
             id="chat-start-choice",
             className="chat-start-choice",
         ),
-        # Window Footer
-        html.Div(
-            [
-                dbc.Row(
-                    [
-                        dbc.Col(
-                            dbc.Textarea(
-                                id="modal-chat-input",
-                                placeholder="Ask a question about the network...",
-                                rows=3,
-                                style={"resize": "vertical", "overflowY": "auto"},
-                            ),
-                            className="flex-grow-1",
-                        ),
-                        dbc.Col(
-                            dbc.Button(
-                                html.I(className="bi bi-arrow-up"),
-                                id="modal-chat-send-btn",
-                                color="primary",
-                                className="chat-send-button",
-                                style={"height": "44px", "width": "44px"},
-                            ),
-                            width="auto",
-                        ),
-                        dbc.Col(
-                            dcc.Loading(
-                                id="modal-chat-loading",
-                                type="dot",
-                                children=html.Div(
-                                    id="modal-chat-processing-status", className="small text-muted"
-                                ),
-                            ),
-                            width="auto",
-                        ),
-                    ],
-                    className="w-100 align-items-center g-2",
-                ),
-                html.Div(
-                    [
-                        dbc.Checkbox(
-                            id="modal-chat-use-graph-network",
-                            label="Use Graph window network",
-                            value=True,
-                            className="small mb-0 text-muted chat-graph-network-toggle",
-                        ),
-                        html.Span(
-                            dbc.Checkbox(
-                                id="modal-chat-enable-auditor",
-                                label="🛡️ Audit report (Critic Agent)",
-                                value=False,
-                                className="small mb-0 text-muted chat-graph-network-toggle",
-                            ),
-                            title="Run a second-pass Scientific Auditor (using the Verifier LLM configured in Settings)",
-                        ),
-                    ],
-                    className="d-flex flex-wrap align-items-center gap-3 mt-1 mb-0",
-                ),
-            ],
-            id="chat-modal-footer",
-            className="floating-chat-footer py-2 px-3",
-        ),
-    ],
-    id="chat-modal",
-    # A resident AI assistant at the top right of the network (floats over the
-    # canvas); the layout button switches to a free floating window.
-    className="independent-floating-chat is-assistant",
-    style={"display": "none"},
-)
-
-# Main chat panel
-chat_panel = html.Div(
-    [
-        chat_stats_bar,
-        scope_section,
-        html.Div(id="chat-status", className="chat-status small"),
-        chat_toolbar,
-        # Shown instead of the conversation while it is open beside the network.
-        html.Div(
-            [
-                html.I(className="bi bi-layout-sidebar-reverse me-2"),
-                "The conversation is in the AI Assistant at the top right of the network.",
-            ],
-            className="chat-strip-hint",
-        ),
-        html.Div(id="chat-context-banner", className="chat-context-banner", style=display.none),
-        chat_messages,
-        chat_input,
+        html.Div(chat_input, id="chat-modal-footer", className="floating-chat-footer"),
+        dcc.Download(id="download-chat-history"),
         dcc.Store(id="chat-session-active", data=False),
         dcc.Store(id="chat-history-store", data=[]),
         dcc.Store(id="selected-edges-data", data=None),
@@ -1024,9 +1037,13 @@ chat_panel = html.Div(
         # Nodes shown / highlighted in the Network panel, for questions about "this graph"
         dcc.Store(id="chat-visible-subnetwork", data=None),
         # Pending & restore requests for Synthesize Answer from View graph snapshots
+        dcc.Store(id="nexia-turn-result"),
+        dcc.Store(id="nexia-history-refresh"),
         dcc.Store(id="pending-view-snapshot", data=None),
         dcc.Store(id="restore-view-snapshot-request", data=None),
     ],
-    id="chat-panel-container",
-    style=display.none,
+    id="chat-modal",
+    # The layout control moves this same workspace between docked and floating modes.
+    className="independent-floating-chat is-assistant",
+    style={"display": "none"},
 )

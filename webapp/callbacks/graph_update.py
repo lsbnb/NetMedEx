@@ -579,6 +579,12 @@ def callbacks(app):
                 )
                 t_rebuild = time.time()
 
+                preserve = False
+                if is_new_graph and G.graph.get("supplement_rounds") and not show_community:
+                    for _, data in G.nodes(data=True):
+                        if data.get("previous_pos") is not None:
+                            data["pos"] = data["previous_pos"]
+                            preserve = True
                 graph_json = create_cytoscape_js(G, style="dash")
                 t_json = time.time()
                 if G.graph.get("is_pruned"):
@@ -592,7 +598,7 @@ def callbacks(app):
                     isinstance(el, dict) and el.get("data", {}).get("is_community")
                     for el in graph_json["elements"]["nodes"]
                 )
-                if G.graph.get("view") == "focus":
+                if preserve or G.graph.get("view") == "focus":
                     # Radial positions from question_focus: show them as computed.
                     layout_config = {"name": "preset", "fit": True, "padding": 60, "animate": False}
                 else:
@@ -725,6 +731,8 @@ def callbacks(app):
         Input("graph-timeline-mode", "value"),
         Input("graph-year-range", "value"),
         Input("edge-recency-color-toggle", "value"),
+        Input("cy", "selectedNodeData"),
+        Input("supplement-only", "value"),
         State("cy", "stylesheet"),
         # Last batch added by Expand / Connect / Find Bridges / chat paths is marked.
         State("expand-node-history", "data"),

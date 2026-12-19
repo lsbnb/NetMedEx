@@ -1,4 +1,4 @@
-# NetMedEx v1.10.2
+# NetMedEx V2.4.9
 
 [![Python package](https://img.shields.io/pypi/v/netmedex)](https://pypi.org/project/netmedex/)
 [![GitHub](https://img.shields.io/badge/GitHub-latest-blue)](https://github.com/lsbnb/NetMedEx)
@@ -6,12 +6,40 @@
 
 **NetMedEx** is an AI-powered biomedical knowledge discovery platform. It searches over **30 million PubMed articles** via PubTator3, builds interactive co-mention networks of biological concepts (genes, diseases, chemicals, etc.), and lets you interrogate those networks through a **Hybrid RAG Chat** powered by large language models.
 
+## V2.4.9 · Unified AI Connection & Settings UX
+
+Use the gear under **NEXIA** to open **AI Connection**. Choose a provider and model, then click **Test & Connect**. A short generation request may incur API charges. Only a nonempty reply verifies the selection. Changing the settings invalidates that status. A separate Chat override is labeled independently.
+
+The browser remembers non-secret form preferences. **Save as server default** also writes the verified configuration, including the key, to the server’s `.env` for future starts. Leave `NETMEDEX_ALLOW_WEB_ENV_WRITE` off on shared installations. Enable it only for a trusted, single-user local deployment. The write check requires a direct loopback request and does not authenticate administrators.
+
+## V2.4.8 · NEXIA research timeline
+
+Open **NEXIA** from the graph edge or the collapsed rail. **⋯** switches the workspace between docked and floating modes and contains Clear. Expand for reading or minimize to return to the graph. The same conversation, draft, graph context and audit settings stay in place.
+
+**Scope** limits literature after you apply a selection. Selecting a node alone leaves the active scope unchanged. **Use current view** supplies the visible graph and highlighted paths as context. **AI review** requests a second model pass.
+
+Open **Research timeline** to revisit answer excerpts and follow up on evidence gaps. Each integrated supplement records its question, article and network totals, new PMIDs, edge changes and available review results. Expand an edge to compare directed events by PMID. A conflicting sign flags a difference for review. Reprocessing an existing paper adds no independent source. Older rounds may lack per-edge data. Offline reports include the timeline and preserve mixed relations without forcing a single arrow.
+
+## V2.4.6 · NEXIA research memory and reports
+
+A new search or **Rerun** starts an empty conversation, even for an identical question. **History → View** restores the saved conversation and evidence scope. Changing the scope keeps the transcript. A joined search starts with its source questions. Integrating a supplement copies the parent conversation at integration time. Later messages and **Clear** affect only the open session.
+
+Use **Save** in NEXIA or the download button on a History row for a single offline HTML file. Select a turn to inspect its saved view, switch to that version’s full network or compare the latest network. If a snapshot is missing, the report labels the full network fallback. A view is fitted to the report window. PubMed links require internet access.
+
+The file contains the full conversation, including inherited messages and graph data outside the displayed selection. Review it before sharing. Clearing server history cannot revoke downloaded copies.
+
+## V2.4.5 · Evidence expansion
+
+Select **Supplement Weakest Link** in NEXIA to open an editable question in Search. The banner identifies supplement mode. Cancel it to run a standalone search. Submit to save the new results and create an integrated network. The Graph panel compares this round with its parent. Open the previous network or raw results there and reopen the integrated version from Search History. **Changes only** highlights the changed part of the current filtered view.
+
+The original question remains the network topic. Nodes are joined by ID and papers by PMID. Orange edges have new papers, dashed red edges have potentially opposing signed events in the same direction. These signals require context checks. The automatic review samples up to six new abstracts, checks quoted text and offers a follow-up when available. It cannot establish causality or novelty. Model output never updates benchmark labels or ranking weights.
+
 ## What NetMedEx Can Do
 
 NetMedEx follows a three-step discovery workflow — each step corresponds to a dedicated panel in the web interface:
 
 1. **Search & Build Networks** — Query 30M+ PubMed articles by keyword, gene list, disease, or chemical. NetMedEx extracts co-mentioned biological entities and constructs a weighted, interactive knowledge graph. Supports multilingual input (CJK auto-translated to PubTator3 syntax).
-2. **Explore the Graph** — Visualize entity relationships, detect communities (Louvain algorithm), adjust layout (fCose with node repulsion control), filter by entity type (`@Gene`, `@Disease`, …), and find the strongest-evidence path between nodes (Dijkstra weighted shortest path).
+2. **Explore the Graph** — Visualize entity relationships, detect communities (Louvain algorithm), adjust layout (fCose with node repulsion control), filter by entity type (`@Gene`, `@Disease`, …), and compare evidence-ranked paths between nodes or groups.
 3. **Chat & Discover Mechanisms** — Select any sub-network and ask natural-language questions. The **5-Layer Hybrid RAG** uncovers latent 2-hop pathways (A → B → C) and structures responses from direct PMID-grounded evidence through speculative inference, causal mechanism, integrated summary, to suggested follow-up questions — with every claim labelled `[Human]` or `[Animal/In vitro]`.
 
 **Supporting capabilities:**
@@ -22,6 +50,47 @@ NetMedEx follows a three-step discovery workflow — each step corresponds to a 
 - **Batch processing** — All search and network-building steps are also available via CLI for automated, high-throughput workflows.
 
 ---
+
+**Path Finder** enables **Exclude generic intermediates** by default. It skips umbrella terms such as cancer, inflammation and cell death during expansion. Exact Start and End selections remain eligible. Turn the switch off to request a broad Via term. Generic host intermediates remain excluded. Chat's automatic bridges and Connect to Core also skip generic intermediates. The [offline reference audit](reports/v244/README.md) uses the original frozen rankings.
+
+## V2.4.3 Entity Resolution & Mechanism Intelligence
+
+The [offline audit](reports/v243/README.md) checks frozen rankings against original IDs, species-specific aliases and orthology. The [interactive report](reports/v243/results/compare.html) shows historical evidence and incomplete reference labels for each aligned path.
+
+## V2.4.2 Missing Link and Mechanism Prediction
+
+The [offline evaluation](reports/v242/README.md) compares observed paths, one- and two-gap hypotheses and a shared ten-slot ranking. The [evidence viewer](reports/v242/results/compare.html) separates entity names from exact IDs, and signed historical wording from indirect evidence.
+
+## V2.4.1 Multi-scale Pathway Recovery
+
+The [recovery study](reports/v241/README.md) reranks retained candidates before display filtering and compares single-scale and multi-scale selection at the same ten-path limit. The [interactive report](reports/v241/results/compare.html) traces gains, losses, source scales and evidence for each step. These methods run in offline replay.
+
+## V2.4.0 Historical Knowledge Graph Coverage
+
+The [coverage study](reports/v240/README.md) replays 23 development questions at five nested literature budgets. The [interactive audit](reports/v240/compare.html) traces retrieval, entity recognition, connected paths, candidate selection and Top 10 ranking. These experiments run offline and do not change the live Graph search.
+
+## V2.3.1 Prediction Accuracy Enhancement
+
+The [independent evaluation](reports/v231/README.md) uses only endpoint title spans for historical retrieval. Use `freeze --strict` to require submission dates and `score --llm` for the additional June 2026 knowledge boundary. The offline comparison includes evidence-aware reranking and missing-link witnesses alongside the original methods.
+
+## V2.3.0 Predictive Pathway Discovery
+
+The offline benchmark accepts one or more historical cutoff dates. Freeze endpoint-only predictions before scoring against references. The report separates observed co-mentions, hypothetical links, structural matches and signed evidence. See the [benchmark guide](reports/v230/README.md), [52-case replay](reports/v230/pilot/compare.html) and [synthetic timeline](reports/v230/demo/compare.html). Run `python -m scripts.predictive --help` from the project root. The regular Graph tab continues to use the current session.
+
+## Pathway discovery
+
+In the Graph tab, choose **Start**, **End** and optionally one or two **Via** filters. Select **Find Paths**. Keep **Follow arrows** enabled to reject reverse traversal of known arrows. Undirected associations and co-mentions remain eligible. A label such as **2/3 quoted** means two of three steps have a forward mechanism event with an aligned quote. The **same paper** badge indicates that every step has a validated directional quote under at least one common PMID. The tooltip shows individual relations and their sources, including opposing directions. The canvas retains its primary relation. A shared PMID does not prove the whole chain. Inspect the edge evidence before interpreting a chain as a mechanism.
+
+- The search protects question anchors and specific Via selections, reduces degree penalties for directional molecular hubs and demotes generic concepts. Generic host intermediates are excluded. Named organisms remain eligible. Group endpoints omit generic names and have no degree-based cutoff.
+- Path Finder validates each mechanism event against the same raw fragment and ordered endpoints before grouping numeric PMID suffixes such as `_abs` and `_c03` by article.
+- Specificity uses article sets in this session. IDF rewards uncommon intermediates. NPMI uses the intersection of node PMID sets, requires at least two joint articles and shrinks small samples toward zero. Missing sets contribute no bonus.
+- Each depth shares a search budget across balanced, quote-first, rare and hub-neutral rankings. Results reserve room for long chains and strategy winners, then favor distinct intermediate nodes and starting points. Chat uses the same scoring for missing links up to three hops.
+- **Cross-paper evidence** in Path Finder lets you expand **Co-mentions** to read each step and open its PMID. These excerpts do not establish direction or causality. Eligible paths can fill unused additional slots without displacing existing results. See the [V2.2.1 evaluation](reports/v221/text/README.md).
+- **Additional molecular candidates** automatically shows up to ten extra paths on eligible co-mention graphs. Balanced mode with Follow arrows enabled can reserve up to four of ten main results for molecules repeatedly mentioned with either endpoint. Counts apply to one edge only. See the [paired evaluation](reports/v221/automatic/README.md).
+- **Supplemental literature** can rerank up to three exploratory slots using an additional public PubTator3 or BioC JSON file. Set `NETMEDEX_PATH_CORPUS` to its server-side path before starting the app. Leave it empty for session-only search. See [setup, paired results and limitations](reports/v223/README.md).
+- **Exploratory hypotheses** adds up to six paths outside both ranked lists on eligible co-mention graphs. Expand **Evidence and identifiers** to inspect endpoint PMIDs and same-name IDs. The search never joins two IDs on the strength of their names. No additional articles are downloaded. See the [equal-budget evaluation](reports/v222/README.md).
+- **Other intermediates** lists nodes on retained alternatives outside the displayed paths. Search by name, type or ID, then click the preview to highlight a representative path. For balanced searches with Follow arrows enabled and no quoted or entirely forward candidates, up to two slots can surface molecular paths supported by different papers on the first and last steps. These are exploratory connections.
+- **Coverage** counts expanded partial paths, completed candidates, retained candidates and displayed paths. The UI searches up to five hops with 15,000 expansions divided across depths, doubled for groups or Via filters. Each depth contributes 1,000 retention slots. Unused expansion and retention slots carry forward to deeper searches. Expand **Search by hop count** to inspect budgets. Up to 10 paths appear. Warnings identify budget or candidate truncation. These counts describe the search and do not measure biological recall.
 
 <details>
 <summary><h2>🆕 Recent Updates</h2></summary>
@@ -270,7 +339,7 @@ NetMedEx follows a three-step discovery workflow — each step corresponds to a 
 
 - **Co-occurrence Edge Styling**: Dashed lines visually distinguish co-occurrence edges from solid semantic edges.
 - **LLM Settings Persistence**: Advanced Settings values (provider, model selection) survive page reload via `localStorage`.
-- **Save to .env**: Button to write LLM configuration back to the server `.env` file (requires `NETMEDEX_ALLOW_WEB_ENV_WRITE=true`).
+- **Save as server default** is available after enabling local writes. See AI Connection above.
 - **Graph Empty State**: Friendly placeholder shown in the Graph Panel before any search is run.
 
 ### v1.2.1 — 2026-04-27

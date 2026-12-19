@@ -5,6 +5,112 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.4.9] - 2026-12-16
+
+- Unified seven provider forms under Test & Connect, with a real model response check and a NEXIA settings shortcut.
+- Kept failed tests separate from the active client and made saving verified server defaults opt-in on trusted local installations.
+
+## [2.4.8] - 2026-12-16
+
+- Compare per-round evidence, trace opposing regulatory signs and distinguish reprocessed papers from independent sources in NEXIA and offline reports.
+- Protect cleared conversations against delayed replies and restrict project retrieval to the applied literature scope.
+
+## [2.4.7] - 2026-12-16
+
+- Consolidate the Chat panel and NEXIA into one dockable workspace with a shared transcript, input, evidence controls and download action.
+
+## [2.4.6] - 2026-12-16
+
+- Restore NEXIA conversations by saved search, isolate reruns, and preserve parent graph versions when integrating supplemental evidence.
+- Save a conversation and interactive Cytoscape.js views together as one offline HTML report from NEXIA or History.
+- Keep source questions and supplement review status available for follow-up questions. Discovery rankings remain unchanged.
+
+## [2.4.5] - 2026-12-16
+
+- Follow a NEXIA evidence gap through an editable natural-language query, a separate literature search and an integrated network. The previous network remains available.
+- Inspect changes by PMID and entity ID, review traceable excerpts from new abstracts and continue with the next question. Discovery rankings are unchanged.
+
+## [2.4.3] - 2026-12-14
+
+- Added a post-prediction audit of gene aliases, direct orthology and shared human mappings on 23 development cases.
+- Rechecked signed evidence against original candidate PMIDs, recorded changes and exposed partial reference labels in an offline viewer.
+
+## [2.4.2] - 2026-12-14
+
+### Added
+
+- [Missing Link and Mechanism Prediction](reports/v242/README.md) adds offline multi-gap candidates, signed passage checks, per-step evidence and ID-level scoring. The observed top ten remain available separately.
+
+## [2.4.1] - 2026-12-14
+
+### Added
+
+- [Multi-scale Pathway Recovery](reports/v241/README.md) reuses frozen historical graphs and scores retained paths using molecular context, article support and specificity. A paired five-method comparison reports losses and recoveries at ten slots per method.
+
+## [2.4.0] - 2026-12-14
+
+### Added
+
+- [Historical graph coverage](reports/v240/README.md) compares five paired literature budgets, checks continuity of entity IDs and reports where reference chains leave the candidate list. The earlier 23 cases now form a development set.
+- Offline diagnostics include per-node text and annotation checks, cross-sample evidence and a browsable coverage report.
+
+## [2.3.1] - 2026-12-14
+
+### Added
+
+- [Prediction Accuracy Enhancement](reports/v231/README.md) adds strict submission and knowledge dates, endpoint span checks, a separate structural reference set and equal-budget comparisons of reranking and missing-link methods.
+
+## [2.3.0] - 2026-12-14
+
+### Added
+
+- [Predictive Pathway Discovery](reports/v230/README.md) provides offline date-filtered graphs, endpoint-only forecasts, a separate single-missing-link method and fingerprint-checked evaluation.
+- Interactive reports include partial pathway matching, per-step signed evidence, optional tissue and species checks, and lead times across selected dates. The 52-case replay and a synthetic three-date example are included.
+
+## [2.2.3] - 2026-12-14
+
+### Added
+
+- Optional local PubTator literature for Path Finder. Supplemental endpoint PMIDs appear separately from session sources. The main and additional lists keep their order. See the [paired replay](reports/v223/README.md).
+
+## [2.2.2] - 2026-12-14
+
+### Added
+
+- Path Finder automatically displays up to six separate exploratory paths, with links to endpoint articles and warnings for ambiguous identifiers. Existing ranked results retain their positions.
+- The [paired evaluation](reports/v222/README.md) reports automatic coverage separately from comparisons at the same display budget.
+
+## [2.2.1] - 2026-12-14
+
+### Added
+
+- Path Finder displays per-step cross-paper co-mentions with source links. Low-support edges can qualify for unused additional slots when each step has sentence evidence. See the [paired evaluation and limitations](reports/v221/text/README.md).
+
+### Fixed
+
+- Path Finder and Chat bridges now use direction-specific events across all relations on an edge. A symmetric primary label no longer hides aligned quotes for other relations.
+- Article counts, study consensus and citation impact deduplicate abstract and full-text chunks from the same numeric PMID.
+
+### Changed
+
+- Balanced co-mention searches automatically surface molecules supported by multiple articles at either endpoint. Extra paths appear separately from the main ten. See the [automatic recommendation evaluation](reports/v221/automatic/README.md).
+- Path ranking favors chains with aligned evidence from a common paper. Tooltips distinguish forward and reverse evidence.
+- Unused search capacity rolls forward. The final hop considers only valid destinations. A coverage breakdown and an optional observer distinguish candidate generation, retention and display.
+- Candidate selection preserves distinct intermediates before filling repeated variants. **Other intermediates** previews retained paths beyond the top ten. See the [paired replay](reports/v221/refinement/README.md) for measured outcomes and limitations.
+
+## [2.2.0] - 2026-12-13
+
+### Added
+
+- Path Finder ranks candidates using question context, document-level NPMI and IDF, edge direction and quote-aligned mechanism events.
+- Multiple search strategies preserve rare, long and hub-mediated alternatives. Diversity ranking favors different intermediate nodes.
+- Coverage reports show candidate counts and truncation. Path labels show the fraction of forward steps with aligned quotes.
+
+### Changed
+
+- Group searches include eligible endpoints beyond the former 60-node cutoff. Generic concepts receive a ranking penalty and named organisms can serve as intermediates.
+- Chat path highlighting uses Path Finder scoring when it needs to bridge missing links.
+
 ## [1.10.2] - 2026-11-11
 
 ### Added

@@ -214,6 +214,8 @@ def create_cytoscape_node(node, size=25, degree=0):
         "data": {
             "id": node_attr.get("_id") or str(node_id),
             "raw_node_id": str(node_id),
+            **({"expansion": node_attr["expansion"], "expansion_changed": int(node_attr.get("changed", False))}
+               if node_attr.get("expansion") else {}),
             "parent": node_attr.get("parent", None),
             "color": node_color,
             "label_color": label_color,
@@ -383,6 +385,8 @@ def create_cytoscape_edge(edge, G, with_id=True):
 
     edge_data = {
         "source": source_id,
+        **({"expansion": edge_attr["expansion"], "added_pmids": edge_attr.get("added_pmids", [])}
+           if edge_attr.get("expansion") else {}),
         "target": target_id,
         "label": relation_display,
         "weight": round(max(float(edge_attr["edge_width"] or 0), 1), 1),

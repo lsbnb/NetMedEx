@@ -183,8 +183,9 @@ CYTO_STYLESHEET = [
     {
         "selector": "node",
         "style": {
-            "text-valign": "center",
+            "text-valign": "bottom",
             "text-halign": "center",
+            "text-margin-y": 5,
             "label": "data(label)",
             "shape": "data(shape)",
             "color": "data(label_color)",

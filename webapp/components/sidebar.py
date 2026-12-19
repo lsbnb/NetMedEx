@@ -4,7 +4,6 @@ import dash_bootstrap_components as dbc
 from dash import dcc, html
 
 from webapp.components.advanced_settings import advanced_settings
-from webapp.components.chat import chat_panel
 from webapp.components.graph_tools import (
     core_connect,
     edge_weight_cutoff,
@@ -152,7 +151,13 @@ api_params = html.Div(
                             className="me-2",
                         ),
                         html.Span(
-                            "🤖 AI Search",
+                            [
+                                html.I(
+                                    className="bi bi-stars me-1",
+                                    style={"color": "var(--nm-teal, #0f5e59)"},
+                                ),
+                                "AI Search",
+                            ],
                             className="fw-bold me-2",
                             style={"fontSize": "0.9rem"},
                         ),
@@ -172,7 +177,13 @@ api_params = html.Div(
                             className="me-2",
                         ),
                         html.Span(
-                            "🔬 Mechanism focus",
+                            [
+                                html.I(
+                                    className="bi bi-diagram-3 me-1",
+                                    style={"color": "var(--nm-teal, #0f5e59)"},
+                                ),
+                                "Mechanism focus",
+                            ],
                             className="fw-bold me-2",
                             style={"fontSize": "0.9rem"},
                         ),
@@ -433,7 +444,7 @@ progress = html.Div(
                         html.Div(
                             [
                                 html.I(
-                                    className="bi bi-arrow-repeat spin me-2 text-primary",
+                                    className="bi bi-arrow-repeat spin me-2 text-primary flex-shrink-0",
                                     style={"fontSize": "1.1rem"},
                                 ),
                                 html.Span("", id="progress-status", className="text-dark small fw-semibold"),
@@ -711,6 +722,12 @@ history_section = collapsible_section(
 
 search_panel = html.Div(
     [
+        dcc.Store(id="supplement-request"),
+        dcc.Store(id="supplement-pending"),
+        html.Div([
+            html.Strong(id="supplement-caption"),
+            dbc.Button("Cancel / 取消補查",id="cancel-supplement",color="link",size="sm"),
+        ],id="supplement-banner",hidden=True,className="alert alert-info small py-1"),
         source_section,
         history_section,
         search_options_section,
@@ -852,12 +869,86 @@ find_focus_section = _graph_section(
                             clearable=True,
                             className="mb-1",
                         ),
-                        dcc.Dropdown(
-                            id="path-via-filter",
-                            options=[],
-                            value=None,
-                            placeholder="Via middle node (optional: node, @gene, miRNA)...",
-                            clearable=True,
+                        html.Div(
+                            [
+                                html.Div(
+                                    [
+                                        html.Div(
+                                            dcc.Dropdown(
+                                                id="path-via-filter",
+                                                options=[],
+                                                value=None,
+                                                placeholder="Via middle node (optional: node, @gene, miRNA)...",
+                                                clearable=True,
+                                            ),
+                                            className="flex-grow-1",
+                                            style={"minWidth": "0"},
+                                        ),
+                                        dbc.Button(
+                                            html.I(className="bi bi-plus-lg"),
+                                            id="path-via-add-btn",
+                                            color="light",
+                                            outline=True,
+                                            size="sm",
+                                            title="Add a second Via node or category",
+                                            className="px-2",
+                                            style={"flexShrink": 0},
+                                        ),
+                                    ],
+                                    className="d-flex gap-1 align-items-center mb-1",
+                                ),
+                                html.Div(
+                                    [
+                                        html.Div(
+                                            [
+                                                html.Div(
+                                                    dcc.Dropdown(
+                                                        id="path-via-filter-2",
+                                                        options=[],
+                                                        value=None,
+                                                        placeholder="Via 2nd node (optional: node, @pathway, @gene)...",
+                                                        clearable=True,
+                                                    ),
+                                                    className="flex-grow-1",
+                                                    style={"minWidth": "0"},
+                                                ),
+                                                dbc.Button(
+                                                    html.I(className="bi bi-x-lg"),
+                                                    id="path-via-remove-btn",
+                                                    color="light",
+                                                    outline=True,
+                                                    size="sm",
+                                                    title="Remove second Via filter",
+                                                    className="px-2",
+                                                    style={"flexShrink": 0},
+                                                ),
+                                            ],
+                                            className="d-flex gap-1 align-items-center mb-1",
+                                        ),
+                                        html.Div(
+                                            [
+                                                html.Span("Via order", className="small text-muted me-2"),
+                                                dbc.RadioItems(
+                                                    id="path-via-order",
+                                                    options=[
+                                                        {"label": "In order (1 → 2)", "value": "ordered"},
+                                                        {"label": "Any order", "value": "any"},
+                                                    ],
+                                                    value="ordered",
+                                                    inline=True,
+                                                    className="small mb-0",
+                                                    inputClassName="me-1",
+                                                    labelClassName="small me-2 mb-0",
+                                                ),
+                                            ],
+                                            className="d-flex align-items-center flex-wrap mb-1 ps-1",
+                                        ),
+                                    ],
+                                    id="path-via2-container",
+                                    style={"display": "none"},
+                                    className="mb-1",
+                                ),
+                            ],
                             className="mb-2",
                         ),
                         html.Div(
@@ -866,7 +957,6 @@ find_focus_section = _graph_section(
                                 dcc.Dropdown(
                                     id="path-max-hops",
                                     options=[
-                                        {"label": "2 hops", "value": 2},
                                         {"label": "3 hops", "value": 3},
                                         {"label": "4 hops", "value": 4},
                                         {"label": "5 hops", "value": 5},
@@ -884,12 +974,24 @@ find_focus_section = _graph_section(
                                 ),
                                 dbc.Tooltip(
                                     "When on, rejects paths that go backwards against a directional relation arrow (B → A). "
-                                    "Symmetric/co-mention edges are still allowed when no pure directed path exists.",
+                                    "Symmetric and co-mention edges remain eligible. Paths with directional quotes rank higher.",
                                     target="path-strict-direction",
                                     placement="top",
                                 ),
                             ],
                             className="d-flex align-items-center flex-wrap gap-1 mb-2",
+                        ),
+                        dbc.Switch(
+                            id="path-exclude-generic",
+                            label="Exclude generic intermediates",
+                            value=True,
+                            className="small mb-2",
+                        ),
+                        dbc.Tooltip(
+                            "Skip broad terms such as cancer, inflammation and clinical descriptors like severity or onset between Start and End. "
+                            "Turn off to allow them, including for Via filters. Generic hosts remain excluded.",
+                            target="path-exclude-generic",
+                            placement="top",
                         ),
                         html.Div(
                             [
@@ -1316,6 +1418,10 @@ export_section = _graph_section(
 graph_settings_panel = html.Div(
     [
         network_stats_bar,
+        html.Div([
+            html.Div(id="supplement-report"),
+            dbc.Switch(id="supplement-only",label="Changes only / 僅顯示變化",value=False,className="small mx-2 mb-2"),
+        ],id="supplement-panel",hidden=True,className="border rounded mb-2"),
         provenance_section,
         find_focus_section,
         filter_section,
@@ -1352,18 +1458,6 @@ sidebar_toggle = dbc.Tabs(
             label_style={"cursor": "pointer"},
             active_label_style={
                 "color": "#1f0737",
-                "fontWeight": "bold",
-                "backgroundColor": "white",
-            },
-        ),
-        dbc.Tab(
-            label="Chat",
-            tab_id="chat",
-            tab_class_name="chat-tab",
-            label_class_name="tab-icon tab-icon-chat",
-            label_style={"cursor": "pointer"},
-            active_label_style={
-                "color": "#0f766e",
                 "fontWeight": "bold",
                 "backgroundColor": "white",
             },
@@ -1427,8 +1521,8 @@ sidebar_mini_rail = html.Div(
             html.I(className="bi bi-chat-dots"),
             type="button",
             className="btn rail-btn rail-tab-btn",
-            title="Chat Settings & Scope",
-            **{"data-rail-tab": "chat"},
+            title="NEXIA",
+            id="expand-chat-btn",
         ),
         html.Div(className="rail-divider"),
         dbc.Button(
@@ -1439,7 +1533,7 @@ sidebar_mini_rail = html.Div(
             className="rail-btn",
             title="Advanced Settings",
         ),
-        html.Span("V2.1", className="rail-version-pill"),
+        html.Span("V2.4.9", className="rail-version-pill"),
     ],
     id="sidebar-mini-rail",
 )
@@ -1451,7 +1545,6 @@ sidebar = html.Div(
         header_row,
         search_panel,
         graph_settings_panel,
-        chat_panel,
         total_stats_store,
         focus_shown_nodes_store,
         dcc.Store(id="search-history-store", storage_type="local", data=[]),

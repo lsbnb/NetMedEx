@@ -1,6 +1,7 @@
 """Small atomic scope manifest shared by Dash foreground/background workers."""
 from __future__ import annotations
 
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import os
@@ -8,6 +9,15 @@ from pathlib import Path
 import tempfile
 import sqlite3
 import uuid
+
+
+@contextmanager
+def history_transaction(graph_path):
+    """Serialize only history publication and clear, never hold this during inference."""
+    path = Path(graph_path).with_name("chat_commit.sqlite")
+    with closing(sqlite3.connect(path)) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        yield
 
 
 def read_chat_scope(graph_path: str) -> dict:
@@ -58,6 +68,12 @@ def restrict_graph_to_scope(graph, scope):
     from netmedex.chat import ChatSession
     pmids = set(scope['pmids'])
     restricted = ChatSession._build_pmid_restricted_subgraph(graph, pmids)
+    for node, attrs in graph.nodes(data=True):
+        values = attrs.get("pmids") or []
+        if isinstance(values, str):
+            values = [values]
+        if graph.degree(node) == 0 and pmids.intersection(map(str, values)):
+            restricted.add_node(node, **attrs)
     # Node inventories and UI topology fallbacks also consult flat PMID lists.
     for data in [d for _, d in restricted.nodes(data=True)] + [d for _, _, d in restricted.edges(data=True)]:
         if 'pmids' in data:

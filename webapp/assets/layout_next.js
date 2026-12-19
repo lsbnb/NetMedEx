@@ -145,7 +145,6 @@
     if (activeLink) {
       if (activeLink.classList.contains("tab-icon-search")) activeTab = "search";
       else if (activeLink.classList.contains("tab-icon-graph")) activeTab = "graph";
-      else if (activeLink.classList.contains("tab-icon-chat")) activeTab = "chat";
     }
     if (!activeTab) return;
     document.querySelectorAll(".rail-tab-btn[data-rail-tab]").forEach(function (btn) {

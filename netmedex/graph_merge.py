@@ -331,6 +331,7 @@ def merge_graphs(
                     confidences=_merge_per_pmid_dict({}, ed.get("confidences") or {}),
                     evidences=_merge_per_pmid_dict({}, ed.get("evidences") or {}),
                     mechanism_events=_merge_per_pmid_dict({}, ed.get("mechanism_events") or {}),
+                    claims=_merge_per_pmid_dict({}, ed.get("claims") or {}),
                     source_id=ed.get("source_id"),
                     source_sessions=[stag],
                 )
@@ -340,7 +341,7 @@ def merge_graphs(
                     ted["type"] = "semantic"
                 if ted.get("source_id") is None and ed.get("source_id") is not None:
                     ted["source_id"] = ed.get("source_id")
-                for field in ("relations", "confidences", "evidences", "mechanism_events"):
+                for field in ("relations", "confidences", "evidences", "mechanism_events", "claims"):
                     ted[field] = _merge_per_pmid_dict(ted.get(field) or {}, ed.get(field) or {})
                 sessions = list(ted.get("source_sessions") or [])
                 if stag not in sessions:
@@ -365,7 +366,7 @@ def merge_graphs(
             "pmid_title": pmid_title,
             "pmid_abstract": pmid_abstract,
             "pmid_metadata": pmid_metadata,
-            "merge_duplicates": merge_duplicate_nodes(G_merged),
+            "merge_duplicates": merge_duplicate_nodes(G_merged) if mode != "supplement" else {},
             "build_provenance": {
                 "user_query": clean_query,
                 "pubtator_query": (

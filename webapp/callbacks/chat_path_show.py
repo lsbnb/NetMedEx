@@ -12,7 +12,6 @@ from __future__ import annotations
 import math
 import re
 
-import networkx as nx
 from dash import ClientsideFunction, Input, Output, State, no_update
 
 from netmedex.cytoscape_js import create_cytoscape_edge, create_cytoscape_node
@@ -20,6 +19,8 @@ from netmedex.utils import generate_stable_id
 from webapp.callbacks.graph_utils import load_graph_cached
 from webapp.callbacks.node_connect import _snapshot_cy_positions
 from webapp.callbacks.node_expand import MAX_EXPAND_HISTORY
+from webapp.callbacks.path_search import find_multi_endpoint_paths
+from webapp.components.chat import _snapshot_display_counts
 from webapp.utils import SessionPathError, resolve_session_savepath
 
 MAX_BRIDGE_HOPS = 3  # A and B not linked directly: show a path of up to 3 edges
@@ -233,17 +234,19 @@ def resolve_names(G, names: list[str], shown: set, index: dict | None = None) ->
     return [(resolve_step(G, nm, shown, index) or [None])[0] for nm in names]
 
 
-def _bridge(G, a, b):
-    try:
-        path = nx.shortest_path(G, a, b)
-    except (nx.NetworkXNoPath, nx.NodeNotFound):
+def _bridge(G, sources, targets, excluded=()):
+    if not sources or not targets:
         return None
-    return path if len(path) - 1 <= MAX_BRIDGE_HOPS else None
+    paths = find_multi_endpoint_paths(
+        G, sources, targets, max_hops=MAX_BRIDGE_HOPS, strict_direction=False,
+        top_k=1, excluded_intermediates=excluded, exclude_generic=True,
+    )
+    return paths[0]["path"] if paths else None
 
 
 def link_steps(G, steps: list[list]) -> list[list]:
     """Chains to highlight between consecutive resolved steps: every direct
-    edge between the two steps, otherwise the shortest path (<= 3 edges)."""
+    edge between the two steps, otherwise the highest ranked bridge (<= 3 edges)."""
     steps = [s for s in steps if s]
     if len(steps) == 1:
         return [[n] for n in steps[0]]
@@ -258,18 +261,10 @@ def link_steps(G, steps: list[list]) -> list[list]:
                 if b not in linked:
                     chains.append([b])
             continue
-        bridged = None
-        for a in prev:
-            for b in nxt:
-                cand = _bridge(G, a, b) if a != b else None
-                if cand and not any(mid in step_nodes for mid in cand[1:-1]):
-                    bridged = cand
-                    break
-            if bridged:
-                break
-        chains.append(bridged or [*prev[:1], *nxt[:1]])
-        for b in nxt[1:]:
-            chains.append([b])
+        bridged = _bridge(G, prev, nxt, step_nodes)
+        chain = bridged or [prev[0], nxt[0]]
+        chains.append(chain)
+        chains.extend([b] for b in nxt if b != chain[-1])
     return chains
 
 
@@ -343,20 +338,8 @@ def _attach_standalone_nodes(
             continue
 
         # No direct neighbor on screen/in batch (e.g. dnmt3a/b before METTL3):
-        # find shortest <= 3-hop bridge to active pathway nodes first, then canvas.
-        candidates = [
-            nb for group in (priority - {n}, pool - priority - {n})
-            for nb in sorted(group, key=lambda x: G.degree(x) if x in G else 0, reverse=True)
-        ]
-        bridged = None
-        best_len = MAX_BRIDGE_HOPS + 2
-        for target in candidates:
-            path = _bridge(G, target, n)
-            if path and (target in priority or len(path) < best_len):
-                bridged = path
-                best_len = len(path)
-                if len(path) == 3:
-                    break
+        # Prefer active pathway nodes, then search the rest of the canvas.
+        bridged = _bridge(G, priority - {n}, [n]) or _bridge(G, pool - priority - {n}, [n])
         _emit(bridged or [n])
 
     return out
@@ -566,11 +549,14 @@ def callbacks(app):
         highlights = state.get("highlights") if isinstance(state.get("highlights"), list) else []
         n_nodes = sum(1 for el in elements if "source" not in (el.get("data") or {}))
         n_edges = len(elements) - n_nodes
+        disp_nodes, disp_edges = _snapshot_display_counts(state)
+        if disp_nodes <= 0:
+            disp_nodes, disp_edges = n_nodes, n_edges
         result = {
             "nonce": nonce,
             "ok": True,
             "ids": list(id_map.values()),
-            "message": f"Restored curated view ({n_nodes} nodes, {n_edges} edges)",
+            "message": f"Restored curated view ({disp_nodes} nodes, {disp_edges} edges)",
             "restore_camera": {"zoom": zoom, "pan": pan} if has_camera else None,
         }
         return elements, layout_cfg, highlights, "", result
@@ -712,7 +698,13 @@ def callbacks(app):
             highlight = new_highlight
 
         named = sum(len(st) for st in steps)
-        parts = [" ; ".join(" → ".join(name(n) for n in chain) for chain in chains[:4])]
+        def describe_chain(chain):
+            label = name(chain[0])
+            for a, b in zip(chain, chain[1:], strict=False):
+                label += (" → " if G.has_edge(a, b) else " · no bridge · ") + name(b)
+            return label
+
+        parts = [" ; ".join(describe_chain(chain) for chain in chains[:4])]
         if new_nodes:
             parts.append(f"added {len(new_nodes)} node(s) to the view")
         if len(nodes) > named:

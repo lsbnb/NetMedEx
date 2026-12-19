@@ -12,6 +12,7 @@ from netmedex.claim_verifier import relation_supported_by_text
 from netmedex.community import CommunityDetector, GraphCommunity
 from netmedex.edge_direction import edge_source_node
 from netmedex.graph_schema import graph_schema_status
+from netmedex.question_focus import is_generic_intermediate
 from netmedex.relation_types import is_directional_relation, relation_polarity
 from netmedex.utils import generate_stable_id
 
@@ -57,7 +58,37 @@ class GraphRetriever:
     # It remains valid as a direct one-hop retrieval fact, but a path such as
     # ``dysbiosis --decreases--> serotonin --treats--> bone disease`` must not
     # be promoted into a causal claim about dysbiosis and bone disease.
-    NON_COMPOSABLE_MULTI_HOP_RELATIONS = {"treats"}
+    # ``expresses`` and ``carries`` are directional but not causal: "cell X
+    # expresses gene G" plus "G inhibits Y" does not mean X inhibits Y, and a
+    # vesicle carrying a cargo does not itself act on the cargo's targets --
+    # unless one paper reports both, e.g. "MSC exosomes deliver miR-17, which
+    # suppresses TXNIP" (see SAME_PAPER_COMPOSABLE_RELATIONS).
+    # Maps each relation to the label used in the gate reason.
+    NON_COMPOSABLE_MULTI_HOP_RELATIONS = {
+        "treats": "intervention",
+        "expresses": "expression",
+        "carries": "carrier",
+    }
+    # Composable after all when a paper stating the relation also reports the
+    # next hop (the cargo's own effect).
+    SAME_PAPER_COMPOSABLE_RELATIONS = {"carries"}
+
+    # Strict whitelist & guardrails for Endpoint-Anchored Mode B off-canvas bridges
+    # (2-hop A -> mid -> C where A, C are visible on canvas and mid is a specific
+    # molecular/pathway mediator in the full KG).
+    OFF_CANVAS_BRIDGE_TYPES = frozenset({
+        "gene", "protein", "mirna", "lncrna", "ncrna",
+        "chemical", "drug", "metabolite", "pathway",
+    })
+    OFF_CANVAS_BRIDGE_MAX_DEGREE = 20
+    OFF_CANVAS_BRIDGE_LIMIT = 3
+    OFF_CANVAS_BRIDGE_ARTIFACT_NAMES = frozenset({
+        "release", "expression", "process", "activity", "signaling",
+        "regulation", "pathway", "pathway signaling", "signal", "response",
+        "function", "metabolism", "level", "levels", "activation",
+        "inhibition", "production", "synthesis", "secretion", "transport",
+        "binding", "interaction",
+    })
     MULTILINGUAL_QUERY_ALIASES = (
         ("腎臟保護", " kidney protection "),
         ("肾脏保护", " kidney protection "),
@@ -221,6 +252,95 @@ class GraphRetriever:
         if isinstance(relations, dict) and relations:
             return {str(p) for p in relations}
         return {str(p) for p in (data.get("pmids") or [])}
+
+    @staticmethod
+    def _pmid_relation_source_id(edge_data: dict, pmid: str, relation: str) -> str | None:
+        """Resolve per-(PMID, relation) source_id from mechanism_events or claims."""
+        pmid_str = str(pmid)
+        rel_low = str(relation).casefold()
+        mech_map = edge_data.get("mechanism_events")
+        if isinstance(mech_map, dict):
+            by_rel = mech_map.get(pmid_str) or mech_map.get(pmid)
+            if isinstance(by_rel, dict):
+                ev = by_rel.get(relation)
+                if not isinstance(ev, dict):
+                    ev = next(
+                        (
+                            v
+                            for k, v in by_rel.items()
+                            if str(k).casefold() == rel_low and isinstance(v, dict)
+                        ),
+                        None,
+                    )
+                if isinstance(ev, dict) and ev.get("source_id"):
+                    return ev["source_id"]
+        claims_map = edge_data.get("claims")
+        if isinstance(claims_map, dict):
+            claims_list = claims_map.get(pmid_str) or claims_map.get(pmid) or []
+            if isinstance(claims_list, list):
+                for cl in claims_list:
+                    if (
+                        isinstance(cl, dict)
+                        and str(cl.get("relation", "")).casefold() == rel_low
+                        and cl.get("source_id")
+                    ):
+                        return cl["source_id"]
+        return None
+
+    def _same_paper_composable(self, path: list[str], index: int, relation: str) -> bool:
+        """Hop ``index`` (A --carries--> B) composes with the next hop (B --> C) when a
+        paper stating the carry in the forward direction also reports a directional,
+        composable forward B --> C relation. Symmetric co-occurrence or non-composable
+        relations (e.g., expresses/treats/carries) on hop 2 do not compose."""
+        if relation not in self.SAME_PAPER_COMPOSABLE_RELATIONS or index + 2 >= len(path):
+            return False
+        u, v, w = path[index], path[index + 1], path[index + 2]
+        if not (self.graph.has_edge(u, v) and self.graph.has_edge(v, w)):
+            return False
+        edge_uv = self.graph.edges[u, v]
+        edge_vw = self.graph.edges[v, w]
+        relations_uv = edge_uv.get("relations")
+        relations_vw = edge_vw.get("relations")
+        if not (isinstance(relations_uv, dict) and isinstance(relations_vw, dict)):
+            return False
+
+        stating: set[str] = set()
+        for pmid, rels in relations_uv.items():
+            if not any(str(r).casefold() == relation for r in (rels or ())):
+                continue
+            pmid_str = str(pmid)
+            src = edge_source_node(
+                self.graph,
+                u,
+                v,
+                edge_uv,
+                source_id=self._pmid_relation_source_id(edge_uv, pmid_str, relation),
+            )
+            if src is not None and str(src) != str(u):
+                continue
+            stating.add(pmid_str)
+
+        if not stating:
+            return False
+
+        for pmid in stating:
+            rels_vw = relations_vw.get(pmid) or ()
+            for r2 in rels_vw:
+                r2_low = str(r2).casefold()
+                if not is_directional_relation(r2_low):
+                    continue
+                if r2_low in self.NON_COMPOSABLE_MULTI_HOP_RELATIONS:
+                    continue
+                src2 = edge_source_node(
+                    self.graph,
+                    v,
+                    w,
+                    edge_vw,
+                    source_id=self._pmid_relation_source_id(edge_vw, pmid, r2_low),
+                )
+                if src2 is None or str(src2) == str(v):
+                    return True
+        return False
 
     def _is_cross_paper_bridge(self, path: list[str]) -> bool:
         """A 2-hop path whose hops are reported by disjoint sets of papers: no single article
@@ -499,6 +619,7 @@ class GraphRetriever:
         query: str | None = None,
         max_hops: int = 2,
         allowed_nodes: set[str] | None = None,
+        endpoint_nodes: set[str] | None = None,
     ) -> tuple[str, list[dict]]:
         """
         Extract textual context AND structured path data for 2-hop Graph RAG.
@@ -510,6 +631,9 @@ class GraphRetriever:
             relevant_nodes: List of starting node IDs.
             query: User's original query for semantic relevance scoring.
             max_hops: Maximum number of hops for pathfinding.
+            allowed_nodes: Optional Mode A strict closed node set (all hops stay inside).
+            endpoint_nodes: Optional Mode B endpoint-anchored set (start & end stay inside;
+                strictly bounded 2-hop molecular/pathway bridges may traverse outside).
 
         Returns:
             Tuple of (formatted_text, structured_paths) where structured_paths is a list of dicts:
@@ -520,12 +644,17 @@ class GraphRetriever:
         if not relevant_nodes:
             return "No specific entities from the graph were found in the query.", []
 
+        # Mode A (allowed_nodes) takes strict precedence over Mode B (endpoint_nodes).
+        if allowed_nodes is not None:
+            endpoint_nodes = None
+        scope_nodes = allowed_nodes if allowed_nodes is not None else endpoint_nodes
+
         # Filter nodes to ensure they exist in the current graph (and stay inside
-        # allowed_nodes when strictly reasoning over the displayed subnetwork).
+        # scope_nodes when strictly scoped or endpoint-anchored to the displayed subnetwork).
         valid_nodes = [
             n
             for n in relevant_nodes
-            if self.graph.has_node(n) and (allowed_nodes is None or n in allowed_nodes)
+            if self.graph.has_node(n) and (scope_nodes is None or n in scope_nodes)
         ]
 
         if not valid_nodes:
@@ -542,6 +671,7 @@ class GraphRetriever:
             top_k=60,
             include_anchor_details=True,
             allowed_nodes=allowed_nodes,
+            endpoint_nodes=endpoint_nodes,
         )
         if not candidate_records:
             context_lines.append("[DIRECTIONAL MECHANISTIC EDGES: NO]")
@@ -555,12 +685,71 @@ class GraphRetriever:
                 for rank, record in enumerate(candidate_records, start=1)
             ]
             self.last_candidate_audit = candidate_paths
+            if endpoint_nodes is not None:
+                on_canvas_candidates = [
+                    p for p in candidate_paths if not p.get("off_canvas_bridge")
+                ]
+                off_canvas_candidates = [
+                    p for p in candidate_paths if p.get("off_canvas_bridge")
+                ]
+            else:
+                on_canvas_candidates = candidate_paths
+                off_canvas_candidates = []
+
             structured_paths, rescue_triggered, rescue_outcome = (
                 self._select_gated_candidate_paths(
-                    candidate_paths,
+                    on_canvas_candidates,
                     bridge_limit=self.BRIDGE_LIMIT if self._specificity_enabled() else 0,
                 )
             )
+
+            selected_off_canvas: list[dict] = []
+            if off_canvas_candidates:
+                eligible_off_canvas: list[dict] = []
+                for path in off_canvas_candidates:
+                    if not path.get("claim_safe"):
+                        continue
+                    if not any(path.get("edge_is_directional") or []):
+                        continue
+                    node_ids = path.get("node_ids") or []
+                    supports = path.get("edge_supports") or []
+                    if len(node_ids) != 3 or len(supports) != 2:
+                        continue
+                    if any(
+                        self._is_review_or_insilico_only_support(
+                            self.graph.edges[node_ids[i], node_ids[i + 1]],
+                            supports[i],
+                        )
+                        for i in range(2)
+                        if self.graph.has_edge(node_ids[i], node_ids[i + 1])
+                    ):
+                        continue
+                    eligible_off_canvas.append(path)
+
+                eligible_off_canvas.sort(
+                    key=lambda p: (
+                        1 if p.get("cross_paper_bridge") else 0,
+                        0 if all(p.get("edge_is_directional") or []) else 1,
+                        -float(p.get("score", 0.0) or 0.0),
+                        tuple(str(n) for n in (p.get("node_ids") or [])),
+                    )
+                )
+                seen_mids: set[str] = set()
+                for path in eligible_off_canvas:
+                    mid_id = str(path["node_ids"][1])
+                    if mid_id in seen_mids:
+                        continue
+                    seen_mids.add(mid_id)
+                    path.setdefault("rescue_triggered", False)
+                    path.setdefault("rescue_added", False)
+                    path.setdefault("rescue_outcome", "off_canvas_bridge")
+                    path.setdefault("diversity_added", False)
+                    path.setdefault("bridge_added", False)
+                    selected_off_canvas.append(path)
+                    if len(selected_off_canvas) >= self.OFF_CANVAS_BRIDGE_LIMIT:
+                        break
+                if selected_off_canvas:
+                    structured_paths = [*structured_paths, *selected_off_canvas]
 
             has_directional_edges = any(
                 path["claim_safe"] and any(path["edge_is_directional"])
@@ -586,6 +775,10 @@ class GraphRetriever:
                 "[CLAIM-SAFE DIVERSITY EXPANSION: "
                 f"{sum(bool(path.get('diversity_added')) for path in structured_paths)}]"
             )
+            if selected_off_canvas:
+                context_lines.append(
+                    f"[OFF-CANVAS ENDPOINT-ANCHORED BRIDGES: {len(selected_off_canvas)}]"
+                )
             context_lines.append(
                 "Latent Network Mechanisms (ranked by Confidence+Topology+Query Anchors):"
             )
@@ -599,17 +792,20 @@ class GraphRetriever:
                         if path.get("cross_paper_bridge") and self._specificity_enabled()
                         else ""
                     )
+                    off_canvas_label = ""
+                    if path.get("off_canvas_bridge") and len(path.get("names") or []) >= 2:
+                        off_canvas_label = f"; OFF-CANVAS BRIDGE: {path['names'][1]}"
                     context_lines.append(
                         f"- [GATE TIER {path['gate_tier']}; "
-                        f"{usage}{rescue_label}{diversity_label}{bridge_label}] "
+                        f"{usage}{rescue_label}{diversity_label}{bridge_label}{off_canvas_label}] "
                         f"{self._format_path(path['node_ids'])} (Score: {path['score']:.2f})"
                     )
             context_lines[0] = f"[DIRECTIONAL MECHANISTIC EDGES: {dir_flag}]"
             if not any(path["retrieval_safe"] for path in structured_paths):
                 context_lines.append("No query-aligned graph paths passed the retrieval gate.")
 
-        # Inject Macro-Level Functional Communities only when not strictly scoped to visible nodes
-        if allowed_nodes is None:
+        # Inject Macro-Level Functional Communities only when not scoped to visible nodes
+        if allowed_nodes is None and endpoint_nodes is None:
             macro_community_context = self.get_macro_community_context(
                 query=query, relevant_nodes=valid_nodes, top_k=2
             )
@@ -908,9 +1104,58 @@ class GraphRetriever:
             "anchor_bonus": round(path_record["anchor_bonus"], 3),
             "anchor_features": path_record["anchor_features"],
             "candidate_rank": candidate_rank,
+            "off_canvas_bridge": bool(path_record.get("off_canvas_bridge", False)),
+            "off_canvas_bridge_node": path_record.get("off_canvas_bridge_node"),
             **gate,
             "hop_count": len(path) - 1,
         }
+
+    def _is_valid_off_canvas_bridge_node(self, node_id: str) -> bool:
+        """Return True iff `node_id` is a specific, low-degree molecular/pathway mediator."""
+        if not self.graph.has_node(node_id) or not self._is_valid_node(node_id):
+            return False
+        node_data = self.graph.nodes.get(node_id, {})
+        n_type = str(node_data.get("type", "")).strip().lower()
+        if n_type not in self.OFF_CANVAS_BRIDGE_TYPES:
+            return False
+        name_norm = " ".join(str(node_data.get("name", "") or "").strip().lower().split())
+        if len(name_norm) < 2 or name_norm in self.OFF_CANVAS_BRIDGE_ARTIFACT_NAMES:
+            return False
+        if is_generic_intermediate(node_data, node_id):
+            return False
+        if self._is_background_node(node_id):
+            return False
+        if self.graph.degree(node_id) >= self.OFF_CANVAS_BRIDGE_MAX_DEGREE:
+            return False
+        return True
+
+    def _is_review_or_insilico_only_support(self, edge_data: dict, support: dict) -> bool:
+        """Return True when the winning edge support rests purely on a Review or In silico claim."""
+        pmid = support.get("selected_pmid")
+        if not pmid:
+            return False
+        pmid_str = str(pmid)
+        pmid_meta = (self.graph.graph.get("pmid_metadata") or {}).get(pmid_str) or {}
+        if pmid_meta.get("is_review") is True:
+            return True
+        if str(pmid_meta.get("study_category", "")).strip().lower() == "review":
+            return True
+        claims_map = edge_data.get("claims") or {}
+        claims_for_pmid = claims_map.get(pmid_str) or claims_map.get(pmid) or []
+        if isinstance(claims_for_pmid, list) and claims_for_pmid:
+            rel_low = str(support.get("selected_relation", "")).casefold()
+            matching = [
+                c
+                for c in claims_for_pmid
+                if isinstance(c, dict) and str(c.get("relation", "")).casefold() == rel_low
+            ]
+            target_claims = matching or [c for c in claims_for_pmid if isinstance(c, dict)]
+            if target_claims and all(
+                str(c.get("system", "")).strip().lower() == "in silico"
+                for c in target_claims
+            ):
+                return True
+        return False
 
     def _is_valid_node(self, node_id: str) -> bool:
         """Check if node should be included based on Ontology Filtering."""
@@ -1558,7 +1803,14 @@ class GraphRetriever:
         for index, support in enumerate(edge_supports):
             if not support["directional"]:
                 continue
-            source = edge_source_node(self.graph, path[index], path[index + 1])
+            source = edge_source_node(
+                self.graph,
+                path[index],
+                path[index + 1],
+                source_id=self._support_source_id(
+                    self.graph.edges[path[index], path[index + 1]], support
+                ),
+            )
             if source is not None and str(source) != str(path[index]):
                 reasons.append(f"direction_contradicted_hop_{index + 1}")
                 if len(path) > 2:
@@ -1637,16 +1889,17 @@ class GraphRetriever:
             anchor_features.get("bridge_matches_mechanism_context")
         )
         non_composable_hops = [
-            index + 1
+            (index + 1, self.NON_COMPOSABLE_MULTI_HOP_RELATIONS[relation])
             for index, support in enumerate(edge_supports)
-            if str(support.get("selected_relation", "")).casefold()
+            if (relation := str(support.get("selected_relation", "")).casefold())
             in self.NON_COMPOSABLE_MULTI_HOP_RELATIONS
+            and not self._same_paper_composable(path, index, relation)
         ]
         if len(path) >= 3 and non_composable_hops:
             bridge_plausible = False
             reasons.extend(
-                f"non_composable_intervention_hop_{index}"
-                for index in non_composable_hops
+                f"non_composable_{kind}_hop_{index}"
+                for index, kind in non_composable_hops
             )
         if len(path) > 3:
             directional_hops = sum(bool(support["directional"]) for support in edge_supports)
@@ -1707,6 +1960,7 @@ class GraphRetriever:
         top_k: int,
         include_anchor_details: bool = False,
         allowed_nodes: set[str] | None = None,
+        endpoint_nodes: set[str] | None = None,
     ) -> list:
         """Traverse, evidence-score, anchor-rerank, and return the top graph paths.
 
@@ -1840,6 +2094,10 @@ class GraphRetriever:
             start_nodes = [n for n in start_nodes if self.graph.degree(n) > 0][:MAX_START_NODES]
 
         visited_paths = set()
+        off_canvas_records = []
+        visited_off_canvas = set()
+        if allowed_nodes is not None:
+            endpoint_nodes = None
 
         for start_node in start_nodes:
             # 1-hop — sorted() ensures deterministic traversal order
@@ -1853,6 +2111,42 @@ class GraphRetriever:
 
                 edge_1 = self.graph[start_node][neighbor]
                 score_1 = calculate_score(start_node, neighbor, edge_1)
+
+                if endpoint_nodes is not None and neighbor not in endpoint_nodes:
+                    if max_hops >= 2 and self._is_valid_off_canvas_bridge_node(neighbor):
+                        end_neighbors = sorted(
+                            n2
+                            for n2 in self.graph.neighbors(neighbor)
+                            if n2 in endpoint_nodes
+                            and n2 != start_node
+                            and n2 != neighbor
+                            and self._is_valid_node(n2)
+                        )
+                        for n2 in end_neighbors:
+                            edge_2 = self.graph[neighbor][n2]
+                            score_2 = calculate_score(neighbor, n2, edge_2)
+                            path_score = min(score_1, score_2) * 0.8
+                            if specificity:
+                                path_score *= self._middle_specificity(neighbor)
+                            path_sig_2 = (start_node, neighbor, n2)
+                            if path_sig_2 not in visited_off_canvas:
+                                path_2 = list(path_sig_2)
+                                anchor_bonus, anchor_features = self._score_path_anchors(
+                                    path_2, anchors
+                                )
+                                off_canvas_records.append(
+                                    annotate({
+                                        "path": path_2,
+                                        "score": path_score + anchor_bonus + intent_bonus(path_2),
+                                        "base_score": path_score,
+                                        "anchor_bonus": anchor_bonus,
+                                        "anchor_features": anchor_features,
+                                        "off_canvas_bridge": True,
+                                        "off_canvas_bridge_node": neighbor,
+                                    })
+                                )
+                                visited_off_canvas.add(path_sig_2)
+                    continue
 
                 # Use a DIRECTED signature so (A→B) and (B→A) are kept separately.
                 # An undirected edge storing "inhibits" may mean A inhibits B when
@@ -1879,6 +2173,8 @@ class GraphRetriever:
                         if n2 == start_node or n2 == neighbor:
                             continue
                         if allowed_nodes is not None and n2 not in allowed_nodes:
+                            continue
+                        if endpoint_nodes is not None and n2 not in endpoint_nodes:
                             continue
                         if not self._is_valid_node(n2):
                             continue
@@ -1921,8 +2217,12 @@ class GraphRetriever:
         endpoint_paths = []
         if max_hops > 2 and anchors.get("explicit_endpoint_query"):
             for source_id in sorted(anchors["source_ids"], key=str):
+                if endpoint_nodes is not None and source_id not in endpoint_nodes:
+                    continue
                 for target_id in sorted(anchors["target_ids"], key=str):
                     if source_id == target_id:
+                        continue
+                    if endpoint_nodes is not None and target_id not in endpoint_nodes:
                         continue
                     try:
                         candidates = nx.all_simple_paths(
@@ -1933,6 +2233,7 @@ class GraphRetriever:
                                 continue
                             if any(
                                 (allowed_nodes is not None and node_id not in allowed_nodes)
+                                or (endpoint_nodes is not None and node_id not in endpoint_nodes)
                                 or not self._is_valid_node(node_id)
                                 for node_id in path[1:-1]
                             ):
@@ -2000,13 +2301,21 @@ class GraphRetriever:
                 ]
                 if not all(support["support_tier"] == "A" for support in supports):
                     continue
-                direction_ok = all(
-                    not support["directional"]
-                    or edge_source_node(self.graph, path[index], path[index + 1]) is None
-                    or str(edge_source_node(self.graph, path[index], path[index + 1]))
-                    == str(path[index])
-                    for index, support in enumerate(supports)
-                )
+                direction_ok = True
+                for index, support in enumerate(supports):
+                    if not support["directional"]:
+                        continue
+                    src = edge_source_node(
+                        self.graph,
+                        path[index],
+                        path[index + 1],
+                        source_id=self._support_source_id(
+                            self.graph.edges[path[index], path[index + 1]], support
+                        ),
+                    )
+                    if src is not None and str(src) != str(path[index]):
+                        direction_ok = False
+                        break
                 if not direction_ok:
                     continue
                 directional_hops = sum(bool(support["directional"]) for support in supports)
@@ -2033,6 +2342,9 @@ class GraphRetriever:
                 if len(endpoint_tail) >= 20:
                     break
             selected_paths.extend(endpoint_tail)
+        if off_canvas_records and include_anchor_details:
+            off_canvas_records.sort(key=lambda item: (-item["score"], tuple(item["path"])))
+            selected_paths.extend(off_canvas_records[:40])
         if include_anchor_details:
             return selected_paths
         return [(item["path"], item["score"]) for item in selected_paths]
@@ -2061,7 +2373,13 @@ class GraphRetriever:
             # state some hops backwards (e.g. "BCR-ABL activates imatinib") purely
             # because the query anchored on the target node -- state it in its
             # recorded direction instead.
-            source = edge_source_node(self.graph, u, v, edge_data)
+            source = edge_source_node(
+                self.graph,
+                u,
+                v,
+                edge_data,
+                source_id=self._support_source_id(edge_data, support),
+            )
             if support["directional"] and source is not None and str(source) != str(u):
                 u_name, v_name = v_name, u_name
             directionality = "[DIRECTIONAL]" if support["directional"] else "[SYMMETRIC]"
@@ -2109,6 +2427,7 @@ class GraphRetriever:
     # Paths the user picked in Path Finder (docs/DESIGN_PATHS_TO_NEXIA_ZH.md)
     # ------------------------------------------------------------------
     MAX_SELECTED_PATHS = 10
+    MAX_PRIMARY_SELECTED_PATHS = 3
     SELECTED_PATH_QUOTE_CHARS = 320
 
     SELECTED_PATH_RULES = (
@@ -2124,6 +2443,26 @@ class GraphRetriever:
         "if any hop is an association, the whole chain is an association.\n"
         "5. Do not add hops, entities or directions that the block does not give.\n"
         "6. If a path has an 'Endpoints across all of PubMed' line, report it in one sentence: "
+        "endpoints already studied together are a known pairing, not a new discovery (this "
+        "collection only lacks the direct link); only endpoints never mentioned together may be "
+        "called an unexplored pair.\n"
+    )
+
+    SELECTED_PATH_OVERVIEW_RULES = (
+        "USER-SELECTED PATH RULES (OVERVIEW MODE):\n"
+        "1. Analyze each PRIMARY path (P1–P{n_primary}) in order, written as "
+        "`A —[relation]→ B —[relation]→ C` with exact node names so each line stays clickable; "
+        "cite the PMID for each hop, state whether one paper reports the whole chain or it joins "
+        "findings across papers (a hypothesis to test), and name the weakest hop and why.\n"
+        "2. Do NOT write separate full paragraphs for SECONDARY paths; instead summarize them "
+        "briefly in one compact comparison table or 2–3 concise bullets grouped by mechanism axis "
+        "or evidence strength (noting variants of a primary axis and association-only chains), "
+        "citing their given PMIDs.\n"
+        "3. If a hop has no quote or is marked missing, say it has no supporting sentence. "
+        "Hops read off the same sentence count as one finding. A chain is never stronger than "
+        "its weakest hop (if any hop is an association, the whole chain is an association).\n"
+        "4. Do not add hops, entities or directions that the block does not give.\n"
+        "5. If a path has an 'Endpoints across all of PubMed' line, report it in one sentence: "
         "endpoints already studied together are a known pairing, not a new discovery (this "
         "collection only lacks the direct link); only endpoints never mentioned together may be "
         "called an unexplored pair.\n"
@@ -2201,7 +2540,13 @@ class GraphRetriever:
                     continue
                 edge_data = self.graph[u][v]
                 support = self._select_edge_support(edge_data, self.claim_confidence_threshold)
-                source = edge_source_node(self.graph, u, v, edge_data)
+                source = edge_source_node(
+                self.graph,
+                u,
+                v,
+                edge_data,
+                source_id=self._support_source_id(edge_data, support),
+            )
                 if support["directional"] and source is not None and str(source) != str(u):
                     hop["u_name"], hop["v_name"] = hop["v_name"], hop["u_name"]
                     hop["reversed"] = True
@@ -2275,13 +2620,142 @@ class GraphRetriever:
                     "source": item.get("source") if isinstance(item, dict) else None,
                 }
             )
-        return described
+        return self._partition_selected_paths(described)
+
+    @staticmethod
+    def _selected_path_axis_nodes(path: dict) -> set[str]:
+        """Intermediate node ids representing a path's axis (empty for 1-hop paths)."""
+        nodes = path.get("nodes") or []
+        span = nodes[1:-1] if len(nodes) > 2 else []
+        return {str(n) for n in span if n is not None}
+
+    @staticmethod
+    def _selected_path_score(idx: int, path: dict) -> tuple:
+        """Rank user-selected paths by objective graph evidence strength."""
+        hops = path.get("hops") or []
+        n_hops = max(len(hops), 1)
+        all_present = 1 if hops and not any(h.get("missing") for h in hops) else 0
+        all_directional = 1 if hops and all(h.get("directional") for h in hops) else 0
+        single_paper = 1 if path.get("single_paper_pmids") else 0
+        directional_ratio = sum(1 for h in hops if h.get("directional")) / n_hops
+        quoted_ratio = sum(1 for h in hops if h.get("quote")) / n_hops
+        confs = [h["confidence"] for h in hops if h.get("confidence") is not None]
+        min_conf = min(confs) if confs else 0.0
+        return (
+            all_present,
+            all_directional,
+            single_paper,
+            directional_ratio,
+            quoted_ratio,
+            min_conf,
+            -len(hops),
+            -idx,
+        )
+
+    def _partition_selected_paths(self, described: list[dict]) -> list[dict]:
+        """Partition selected paths into Primary (deep hop-by-hop) and Secondary (brief summary).
+
+        When 1–3 paths are selected, all paths stay Primary in their original order.
+        When 4–10 paths are selected, up to MAX_PRIMARY_SELECTED_PATHS (3) diverse,
+        strongest-evidence paths become Primary and the rest become Secondary, tagged
+        with any intermediate axis shared with a Primary path.
+        """
+        if not described:
+            return described
+        if len(described) <= self.MAX_PRIMARY_SELECTED_PATHS:
+            for p in described:
+                p["tier"] = "primary"
+                p["shared_axis_with"] = None
+            return described
+
+        ranked_indices = sorted(
+            range(len(described)),
+            key=lambda i: self._selected_path_score(i, described[i]),
+            reverse=True,
+        )
+        primary_indices: list[int] = []
+        used_axes: set[str] = set()
+        for i in ranked_indices:
+            if len(primary_indices) >= self.MAX_PRIMARY_SELECTED_PATHS:
+                break
+            nodes_i = described[i].get("nodes") or []
+            if len(nodes_i) > 2:
+                dedup_key = self._selected_path_axis_nodes(described[i])
+            elif len(nodes_i) == 2:
+                dedup_key = {f"edge:{min(str(nodes_i[0]), str(nodes_i[1]))}|{max(str(nodes_i[0]), str(nodes_i[1]))}"}
+            else:
+                dedup_key = set()
+            if not dedup_key or dedup_key.isdisjoint(used_axes):
+                primary_indices.append(i)
+                used_axes.update(dedup_key)
+
+        if len(primary_indices) < self.MAX_PRIMARY_SELECTED_PATHS:
+            picked = set(primary_indices)
+            for i in ranked_indices:
+                if len(primary_indices) >= self.MAX_PRIMARY_SELECTED_PATHS:
+                    break
+                if i not in picked:
+                    primary_indices.append(i)
+                    picked.add(i)
+
+        primary_set = set(primary_indices)
+        primary_paths = [described[i] for i in primary_indices]
+        secondary_paths = [p for idx, p in enumerate(described) if idx not in primary_set]
+
+        primary_axis_records: list[tuple[int, set[str], dict[str, str]]] = []
+        for k, p in enumerate(primary_paths, start=1):
+            p["tier"] = "primary"
+            p["shared_axis_with"] = None
+            nodes = p.get("nodes") or []
+            names = p.get("names") or []
+            span_pairs = list(zip(nodes[1:-1], names[1:-1], strict=False)) if len(nodes) > 2 else []
+            axis_ids = {str(n) for n, _ in span_pairs if n is not None}
+            name_map = {str(n): str(nm) for n, nm in span_pairs if n is not None}
+            primary_axis_records.append((k, axis_ids, name_map))
+
+        for p in secondary_paths:
+            p["tier"] = "secondary"
+            sec_axis = self._selected_path_axis_nodes(p)
+            overlaps: list[dict] = []
+            if sec_axis:
+                for k, pri_ids, pri_names in primary_axis_records:
+                    overlap = sec_axis & pri_ids
+                    if overlap:
+                        overlaps.append({
+                            "primary_index": k,
+                            "shared_names": [
+                                pri_names[nid] for nid in pri_names if nid in overlap
+                            ],
+                        })
+            if len(overlaps) == 1:
+                p["shared_axis_with"] = overlaps[0]
+            elif len(overlaps) >= 2:
+                p["shared_axis_with"] = {**overlaps[0], "all_overlaps": overlaps}
+            else:
+                p["shared_axis_with"] = None
+
+        return primary_paths + secondary_paths
 
     def format_selected_paths_block(self, described: list[dict], include_rules: bool = True) -> str:
         """Render ``describe_selected_paths`` output as the USER-SELECTED PATHS prompt block."""
         if not described:
             return ""
-        lines = ["USER-SELECTED PATHS (chosen by the user in Path Finder; discuss each one):"]
+        if any("tier" not in p for p in described):
+            described = self._partition_selected_paths(list(described))
+
+        primary_paths = [p for p in described if p.get("tier", "primary") == "primary"]
+        secondary_paths = [p for p in described if p.get("tier") == "secondary"]
+        overview_mode = bool(secondary_paths)
+
+        if overview_mode:
+            lines = [
+                f"USER-SELECTED PATHS (overview mode — {len(primary_paths)} primary paths for deep "
+                f"analysis, {len(secondary_paths)} secondary paths for brief summary):",
+                "PRIMARY PATHS (analyze deeply, hop by hop):",
+            ]
+        else:
+            lines = ["USER-SELECTED PATHS (chosen by the user in Path Finder; discuss each one):"]
+
         # Paths often share hops; print each quote once and point back to it.
         first_quote: dict[str, tuple[int, int]] = {}
         first_edge: dict[frozenset, tuple[int, int]] = {}
@@ -2289,19 +2763,21 @@ class GraphRetriever:
         def where(j_ref: int, i_ref: int, j_now: int) -> str:
             return f"Hop {i_ref}" if j_ref == j_now else f"P{j_ref} Hop {i_ref}"
 
-        for j, path in enumerate(described, start=1):
+        def path_kind_label(path: dict) -> str:
             hops = path["hops"]
             n_missing = sum(1 for h in hops if h["missing"])
             if n_missing:
-                kind = f"incomplete: {n_missing} hop(s) no longer in the graph"
-            elif path["single_paper_pmids"]:
+                return f"incomplete: {n_missing} hop(s) no longer in the graph"
+            if path["single_paper_pmids"]:
                 shown = ", ".join(f"PMID:{p}" for p in path["single_paper_pmids"][:3])
-                kind = f"single-paper chain: {shown} reports every hop"
-            elif len(hops) >= 2:
-                kind = "cross-paper chain: no single paper reports every hop"
-            else:
-                kind = "single hop"
-            lines.append(f"P{j} [{len(hops)} hop{'s' if len(hops) != 1 else ''}; {kind}]")
+                return f"single-paper chain: {shown} reports every hop"
+            if len(hops) >= 2:
+                return "cross-paper chain: no single paper reports every hop"
+            return "single hop"
+
+        for j, path in enumerate(primary_paths, start=1):
+            hops = path["hops"]
+            lines.append(f"P{j} [{len(hops)} hop{'s' if len(hops) != 1 else ''}; {path_kind_label(path)}]")
             glob = path.get("global_endpoints")
             if glob:
                 a_name, c_name = path["names"][0], path["names"][-1]
@@ -2363,9 +2839,66 @@ class GraphRetriever:
             if path["weakest_hop"]:
                 w = path["weakest_hop"]
                 lines.append(f"  Weakest hop: Hop {w['hop']} ({w['reason']}).")
+
+        if secondary_paths:
+            lines.append(
+                "SECONDARY PATHS (summarize briefly in one table or a few bullets; "
+                "do not expand hop by hop):"
+            )
+            for j, path in enumerate(secondary_paths, start=len(primary_paths) + 1):
+                hops = path["hops"]
+                names = path.get("names") or []
+                chain_parts = [names[0]] if names else []
+                for idx_h, h in enumerate(hops):
+                    nxt = names[idx_h + 1] if idx_h + 1 < len(names) else h.get("v_name", "")
+                    if h.get("missing"):
+                        chain_parts.append(f"--[no edge]--> {nxt}")
+                    elif not h.get("directional"):
+                        chain_parts.append(f"—[{h['relation']}]— {nxt}")
+                    elif h.get("reversed"):
+                        chain_parts.append(f"←[{h['relation']}]— {nxt}")
+                    else:
+                        chain_parts.append(f"—[{h['relation']}]→ {nxt}")
+                chain_str = " ".join(chain_parts)
+                meta_bits = [f"{len(hops)} hop{'s' if len(hops) != 1 else ''}", path_kind_label(path)]
+                shared = path.get("shared_axis_with")
+                if isinstance(shared, dict) and shared.get("all_overlaps"):
+                    overlap_parts = [
+                        f"'{', '.join(o.get('shared_names') or [])}' with P{o['primary_index']}"
+                        for o in shared["all_overlaps"]
+                        if o.get("primary_index") and o.get("shared_names")
+                    ]
+                    if overlap_parts:
+                        meta_bits.append("shares " + ", ".join(overlap_parts))
+                elif isinstance(shared, dict) and shared.get("primary_index"):
+                    shared_lbl = ", ".join(shared.get("shared_names") or [])
+                    if shared_lbl:
+                        meta_bits.append(f"shares '{shared_lbl}' with P{shared['primary_index']}")
+                pmids = list(
+                    dict.fromkeys(
+                        str(h["pmid"]) for h in hops if not h.get("missing") and h.get("pmid")
+                    )
+                )
+                if pmids:
+                    more = f" +{len(pmids) - 4} more" if len(pmids) > 4 else ""
+                    meta_bits.append("PMIDs: " + ", ".join(f"PMID:{p}" for p in pmids[:4]) + more)
+                if path.get("weakest_hop"):
+                    w = path["weakest_hop"]
+                    meta_bits.append(f"Weakest: Hop {w['hop']} ({w['reason']})")
+                glob = path.get("global_endpoints")
+                if glob and names:
+                    if glob["co_mentions"] == 0:
+                        meta_bits.append("PubMed global: unexplored pair")
+                    else:
+                        meta_bits.append(f"PubMed global: {glob['co_mentions']} co-mentions")
+                lines.append(f"P{j}: {chain_str} [{'; '.join(meta_bits)}]")
+
         block = "\n".join(lines) + "\n"
         if include_rules:
-            block += self.SELECTED_PATH_RULES
+            if overview_mode:
+                block += self.SELECTED_PATH_OVERVIEW_RULES.format(n_primary=len(primary_paths))
+            else:
+                block += self.SELECTED_PATH_RULES
         return block
 
     @staticmethod
@@ -2490,6 +3023,18 @@ class GraphRetriever:
                 candidate["selected_mechanism_event"] = mechanism_event
             candidates.append(candidate)
         return candidates
+
+    @classmethod
+    def _support_source_id(cls, edge_data: dict, support: dict) -> str | None:
+        """Resolve source_id for the winning edge support (mechanism_events -> claims -> edge)."""
+        mech = support.get("selected_mechanism_event")
+        if isinstance(mech, dict) and mech.get("source_id"):
+            return mech["source_id"]
+        pmid = support.get("selected_pmid")
+        rel = support.get("selected_relation")
+        if pmid and rel:
+            return cls._pmid_relation_source_id(edge_data, str(pmid), str(rel))
+        return None
 
     @classmethod
     def _select_edge_support(

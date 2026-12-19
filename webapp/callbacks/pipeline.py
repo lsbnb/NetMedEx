@@ -56,6 +56,23 @@ from webapp.utils import (
 logger = logging.getLogger(__name__)
 
 
+def _allow_query_relaxation(hit_count: int, *, supplement: bool) -> bool:
+    # Relaxing drops a trailing AND clause, often the exact entity under review.
+    # Keep even a single targeted hit. Preserve the existing no-hit fallback.
+    return hit_count == 0 or (not supplement and hit_count < 5)
+
+
+def _ai_progress_label(text: str):
+    """Build a progress status label prefixed with a monochrome AI icon."""
+    return [
+        html.I(
+            className="bi bi-stars me-1",
+            style={"color": "var(--nm-teal, #0f5e59)"},
+        ),
+        text,
+    ]
+
+
 def detect_query_language(text: str) -> str:
     """
     Detect the primary language of a query string using Unicode character ranges.
@@ -141,6 +158,8 @@ def callbacks(app):
             State("relation-verifier-custom-model", "value"),
             State("relation-verifier-base-url", "value"),
             State("network-profile-selector", "value"),
+            State("supplement-pending", "data"),
+            State("current-session-path", "data"),
         ],
         running=[
             (Output("submit-button", "disabled"), True, False),
@@ -213,6 +232,8 @@ def callbacks(app):
         relation_verifier_custom_model,
         relation_verifier_base_url,
         network_profile_value,
+        pending=None,
+        current_token=None,
     ):
         try:
             # Compact the diskcache WAL before starting so accumulated writes
@@ -237,6 +258,9 @@ def callbacks(app):
             # ----------------------------------------------------------------
             # GRAPH FILE BYPASS: restore session from uploaded .pkl file
             # ----------------------------------------------------------------
+            from webapp.supplement import finish, validate_parent
+
+            parent_path = validate_parent(pending, current_token, source, input_type)
             session_id = generate_session_id()
             savepath = get_data_savepath(session_id)
             session_token = make_session_token(session_id)
@@ -439,6 +463,7 @@ def callbacks(app):
             # Recorded in the graph's build provenance (netmedex/provenance.py).
             pubtator_query = None
             input_pmid_count = None
+            requested_query = None
 
             if source == "api":
                 query = None
@@ -635,7 +660,9 @@ def callbacks(app):
                         first_err = exc
 
                     cur_count = len(result.articles) if result and getattr(result, "articles", None) else 0
-                    if input_type == "query" and active_q and cur_count < 5:
+                    if input_type == "query" and active_q and _allow_query_relaxation(
+                        cur_count, supplement=bool(parent_path)
+                    ):
                         relaxed_q = relax_boolean_query(active_q)
                         if relaxed_q and relaxed_q != active_q:
                             logger.info(
@@ -736,6 +763,9 @@ def callbacks(app):
                     )
 
                 job.join()
+                if parent_path:
+                    requested_query = pubtator_query
+                    pubtator_query = effective_query_holder[0]
             elif source == "file":
                 if not pubtator_file_data:
                     raise EmptyInput("No PubTator file uploaded")
@@ -913,7 +943,7 @@ def callbacks(app):
                                 current,
                                 total_articles,
                                 f"{current}/{total_articles}",
-                                f"🤖 Semantic Analysis: {status}",
+                                _ai_progress_label(f"Semantic Analysis: {status}"),
                             )
                         )
 
@@ -1041,7 +1071,7 @@ def callbacks(app):
             # ----------------------------------------------------------------
             if "enabled" in (normalization_toggle or []) and llm_client.client:
                 logger.info("Executing sapBERT Knowledge Graph normalization...")
-                set_progress((1, 1, "", "🤖 Normalizing Knowledge Graph..."))
+                set_progress((1, 1, "", _ai_progress_label("Normalizing Knowledge Graph...")))
 
                 # Use a wrapper for progress reporting during normalization
                 def norm_progress_cb(current, total, status, error):
@@ -1060,7 +1090,7 @@ def callbacks(app):
                                 current,
                                 total,
                                 f"{current}/{total}",
-                                f"🤖 Normalizing Knowledge Graph: {status}",
+                                _ai_progress_label(f"Normalizing Knowledge Graph: {status}"),
                             )
                         )
 
@@ -1090,7 +1120,9 @@ def callbacks(app):
                     entity_names = top_entity_names(G, 15)
                     titles = list((G.graph.get("pmid_title") or {}).values())
                     if llm_client.client or llm_client.anthropic_client:
-                        set_progress((1, 1, "", "🤖 Inferring a search query from the articles..."))
+                        set_progress(
+                            (1, 1, "", _ai_progress_label("Inferring a search query from the articles..."))
+                        )
                         inferred_query = llm_client.infer_search_query_from_articles(
                             titles, entity_names
                         ) or None
@@ -1151,6 +1183,8 @@ def callbacks(app):
                 num_edges=G.number_of_edges(),
             )
 
+            if requested_query and requested_query != pubtator_query:
+                G.graph["requested_pubtator_query"] = requested_query
             set_progress((1, 1, "", "Saving graph..."))
             # No HTML here: the Export button regenerates output.html from the
             # current view, and writing it for the unfiltered graph cost ~8 s
@@ -1266,7 +1300,8 @@ def callbacks(app):
             pmid_citation_dict = build_pmid_citation_dict(G)
             write_session_meta(
                 savepath,
-                kind="search" if source == "api" else "file",
+                kind="supplement" if parent_path else ("search" if source == "api" else "file"),
+                parent_token=current_token if parent_path else None,
                 query=(data_input or "").strip() or None,
                 label=None if source == "api" else (pubtator_filename or "Uploaded file"),
                 pubtator_query=pubtator_query,
@@ -1283,6 +1318,14 @@ def callbacks(app):
                 max_edges=max_edges,
                 stats={"articles": num_articles, "nodes": num_nodes, "edges": num_edges},
             )
+            if parent_path:
+                set_progress((1, 1, "", "NEXIA · Integrating network and reviewing new evidence…"))
+                G, totals, session_token = finish(
+                    parent_path, pending, G, session_token, data_input.strip(), llm_client
+                )
+                num_articles, num_nodes, num_edges = (totals[k] for k in ("articles", "nodes", "edges"))
+                detected_language = G.graph["language"]
+                pmid_citation_dict = build_pmid_citation_dict(G)
             return (
                 cy_container_visibility.visible,
                 weight,
@@ -1294,7 +1337,7 @@ def callbacks(app):
                 detected_language,
                 "graph",  # Switch to Graph tab
                 warning_output,
-                no_update,
+                G.graph["query"] if parent_path else no_update,
                 no_update,
                 [],  # clear twohop highlights from previous session
             )

@@ -167,6 +167,38 @@ def is_generic_node(data: dict | None, node=None) -> bool:
     return name in GENERIC_NODE_NAMES or _singular(name) in GENERIC_NODE_NAMES
 
 
+# Clinical descriptors in data/phenotype_terms.json can dominate co-mention
+# paths. Keep them searchable as endpoints and out of query-anchor pruning.
+_PATH_DESCRIPTORS = {
+    "HP:0032322": "healthy",
+    "HP:0040279": "frequency",
+    "HP:0012824": "severity",
+    "HP:0040285": "excluded",
+    "HP:0012830": "position",
+    "HP:0003674": "onset",
+    "HP:0012823": "clinical modifier",
+    "HP:0011008": "temporal pattern",
+    "HP:0012831": "laterality",
+    "HP:0000005": "mode of inheritance",
+    "HP:0031797": "clinical course",
+    "HP:0000118": "phenotypic abnormality",
+}
+_DESCRIPTOR_NAMES = frozenset(_PATH_DESCRIPTORS.values()) | {"age of onset", "intensity", "inheritance"}
+
+
+def is_generic_intermediate(data: dict, node=None) -> bool:
+    """Apply additional HPO exclusions only when a node connects two path steps."""
+    if is_generic_node(data, node):
+        return True
+    if data.get("type") != "Phenotype":
+        return False
+    return (
+        str(node).removesuffix("_Phenotype") in _PATH_DESCRIPTORS
+        or str(data.get("mesh")) in _PATH_DESCRIPTORS
+        or _normalize_primary_name(data, node) in _DESCRIPTOR_NAMES
+    )
+
+
 def _norm_tokens(term: str) -> set[str]:
     return {_singular(tok) for tok in _WORD_TOKEN_RE.findall(term.lower())}
 

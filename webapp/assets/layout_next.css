@@ -1290,7 +1290,6 @@ body.sidebar-is-collapsed #advanced-settings-collapse.settings-collapse {
 /* Readable Chat Typography, Light-Teal Key Takeaway & Clean Report Tables */
 .chat-message-assistant,
 .chat-message-user,
-#modal-chat-content,
 #chat-messages {
     font-size: 0.98rem !important;
     line-height: 1.65 !important;
@@ -1389,4 +1388,131 @@ body.sidebar-is-collapsed #advanced-settings-collapse.settings-collapse {
 
 .answer-ref-list li {
     margin-bottom: 5px;
+}
+
+/* ============================================================================
+   Graph Layout dropdown schematic mini-diagrams
+   (Avoid '-option' in inner class names so index.css [class*="-option"]
+    padding/height overrides cannot match inner spans and clip virtualized rows.)
+   ============================================================================ */
+.gl-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    line-height: 1.25;
+}
+
+.gl-lbl {
+    line-height: 1.25;
+}
+
+#graph-layout .Select-value,
+#graph-layout .Select-value-label {
+    display: flex !important;
+    align-items: center !important;
+    line-height: 1.25 !important;
+}
+
+#graph-layout .Select-value-label .gl-item {
+    width: 100%;
+    min-width: 0;
+}
+
+#graph-layout .Select-value-label .gl-lbl {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#graph-layout .Select-menu-outer {
+    min-width: 265px;
+}
+
+#graph-layout .VirtualizedSelectOption {
+    height: 36px !important;
+    padding: 0 10px !important;
+    display: flex !important;
+    align-items: center !important;
+    white-space: nowrap !important;
+    line-height: 1 !important;
+    overflow: hidden;
+}
+
+#graph-layout .VirtualizedSelectFocusedOption {
+    background-color: #f0fdfa !important;
+}
+
+.gl-ico {
+    display: inline-block;
+    width: 18px;
+    height: 18px;
+    flex: 0 0 18px;
+    background-color: var(--nm-teal, #0f5e59);
+    -webkit-mask-repeat: no-repeat;
+    -webkit-mask-position: center;
+    -webkit-mask-size: contain;
+    mask-repeat: no-repeat;
+    mask-position: center;
+    mask-size: contain;
+}
+
+/* Preset: dashed frame with pinned node positions */
+.gl-ico-preset {
+    -webkit-mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Crect x='2' y='2' width='14' height='14' rx='2' fill='none' stroke='black' stroke-width='1.3' stroke-dasharray='2.2 1.8'/%3E%3Ccircle cx='6' cy='6.5' r='1.7' fill='black'/%3E%3Ccircle cx='12' cy='7.5' r='1.7' fill='black'/%3E%3Ccircle cx='8' cy='12.2' r='1.7' fill='black'/%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Crect x='2' y='2' width='14' height='14' rx='2' fill='none' stroke='black' stroke-width='1.3' stroke-dasharray='2.2 1.8'/%3E%3Ccircle cx='6' cy='6.5' r='1.7' fill='black'/%3E%3Ccircle cx='12' cy='7.5' r='1.7' fill='black'/%3E%3Ccircle cx='8' cy='12.2' r='1.7' fill='black'/%3E%3C/svg%3E");
+}
+
+/* fCose: two tight node clusters bridged by an edge */
+.gl-ico-fcose {
+    -webkit-mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cg stroke='black' stroke-width='1.2' fill='none' stroke-linecap='round'%3E%3Cpath d='M3.8 5.2L6.6 8.5L3.4 11.4ZM6.6 8.5L11.4 9.5M14.2 5.2L11.4 9.5L14.4 12.8Z'/%3E%3C/g%3E%3Cg fill='black'%3E%3Ccircle cx='3.8' cy='5.2' r='1.6'/%3E%3Ccircle cx='6.6' cy='8.5' r='1.7'/%3E%3Ccircle cx='3.4' cy='11.4' r='1.6'/%3E%3Ccircle cx='14.2' cy='5.2' r='1.6'/%3E%3Ccircle cx='11.4' cy='9.5' r='1.7'/%3E%3Ccircle cx='14.4' cy='12.8' r='1.6'/%3E%3C/g%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cg stroke='black' stroke-width='1.2' fill='none' stroke-linecap='round'%3E%3Cpath d='M3.8 5.2L6.6 8.5L3.4 11.4ZM6.6 8.5L11.4 9.5M14.2 5.2L11.4 9.5L14.4 12.8Z'/%3E%3C/g%3E%3Cg fill='black'%3E%3Ccircle cx='3.8' cy='5.2' r='1.6'/%3E%3Ccircle cx='6.6' cy='8.5' r='1.7'/%3E%3Ccircle cx='3.4' cy='11.4' r='1.6'/%3E%3Ccircle cx='14.2' cy='5.2' r='1.6'/%3E%3Ccircle cx='11.4' cy='9.5' r='1.7'/%3E%3Ccircle cx='14.4' cy='12.8' r='1.6'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* Pathway Flow: left-to-right directed flow A -> middle -> B */
+.gl-ico-pathway_lr {
+    -webkit-mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cg stroke='black' stroke-width='1.25' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 9L8.5 5L14.5 9M3 9L8.5 13L14.5 9M12.4 7.4L14.5 9L12.4 10.6'/%3E%3C/g%3E%3Cg fill='black'%3E%3Ccircle cx='3' cy='9' r='1.8'/%3E%3Ccircle cx='8.5' cy='5' r='1.6'/%3E%3Ccircle cx='8.5' cy='13' r='1.6'/%3E%3Ccircle cx='14.8' cy='9' r='1.8'/%3E%3C/g%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cg stroke='black' stroke-width='1.25' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 9L8.5 5L14.5 9M3 9L8.5 13L14.5 9M12.4 7.4L14.5 9L12.4 10.6'/%3E%3C/g%3E%3Cg fill='black'%3E%3Ccircle cx='3' cy='9' r='1.8'/%3E%3Ccircle cx='8.5' cy='5' r='1.6'/%3E%3Ccircle cx='8.5' cy='13' r='1.6'/%3E%3Ccircle cx='14.8' cy='9' r='1.8'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* Hierarchical Flow: top-down layered tree */
+.gl-ico-hierarchical {
+    -webkit-mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cg stroke='black' stroke-width='1.25' fill='none' stroke-linecap='round'%3E%3Cpath d='M9 3.2L5 9M9 3.2L13 9M5 9L3.2 14.5M5 9L7.6 14.5M13 9L14.2 14.5'/%3E%3C/g%3E%3Cg fill='black'%3E%3Ccircle cx='9' cy='3.2' r='1.8'/%3E%3Ccircle cx='5' cy='9' r='1.6'/%3E%3Ccircle cx='13' cy='9' r='1.6'/%3E%3Ccircle cx='3.2' cy='14.5' r='1.5'/%3E%3Ccircle cx='7.6' cy='14.5' r='1.5'/%3E%3Ccircle cx='14.2' cy='14.5' r='1.5'/%3E%3C/g%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cg stroke='black' stroke-width='1.25' fill='none' stroke-linecap='round'%3E%3Cpath d='M9 3.2L5 9M9 3.2L13 9M5 9L3.2 14.5M5 9L7.6 14.5M13 9L14.2 14.5'/%3E%3C/g%3E%3Cg fill='black'%3E%3Ccircle cx='9' cy='3.2' r='1.8'/%3E%3Ccircle cx='5' cy='9' r='1.6'/%3E%3Ccircle cx='13' cy='9' r='1.6'/%3E%3Ccircle cx='3.2' cy='14.5' r='1.5'/%3E%3Ccircle cx='7.6' cy='14.5' r='1.5'/%3E%3Ccircle cx='14.2' cy='14.5' r='1.5'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* Cose: organic force-directed spring mesh */
+.gl-ico-cose {
+    -webkit-mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cg stroke='black' stroke-width='1.2' fill='none' stroke-linecap='round'%3E%3Cpath d='M9 9L4.2 4.4M9 9L14.2 4.2M9 9L4.4 13.6M9 9L13.6 13.6M4.2 4.4L14.2 4.2M14.2 4.2L13.6 13.6'/%3E%3C/g%3E%3Cg fill='black'%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Ccircle cx='4.2' cy='4.4' r='1.6'/%3E%3Ccircle cx='14.2' cy='4.2' r='1.6'/%3E%3Ccircle cx='4.4' cy='13.6' r='1.6'/%3E%3Ccircle cx='13.6' cy='13.6' r='1.6'/%3E%3C/g%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cg stroke='black' stroke-width='1.2' fill='none' stroke-linecap='round'%3E%3Cpath d='M9 9L4.2 4.4M9 9L14.2 4.2M9 9L4.4 13.6M9 9L13.6 13.6M4.2 4.4L14.2 4.2M14.2 4.2L13.6 13.6'/%3E%3C/g%3E%3Cg fill='black'%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Ccircle cx='4.2' cy='4.4' r='1.6'/%3E%3Ccircle cx='14.2' cy='4.2' r='1.6'/%3E%3Ccircle cx='4.4' cy='13.6' r='1.6'/%3E%3Ccircle cx='13.6' cy='13.6' r='1.6'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* Circle: evenly spaced nodes on a ring */
+.gl-ico-circle {
+    -webkit-mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Ccircle cx='9' cy='9' r='6' fill='none' stroke='black' stroke-width='1.15'/%3E%3Cg fill='black'%3E%3Ccircle cx='9' cy='3' r='1.6'/%3E%3Ccircle cx='14.2' cy='6' r='1.6'/%3E%3Ccircle cx='14.2' cy='12' r='1.6'/%3E%3Ccircle cx='9' cy='15' r='1.6'/%3E%3Ccircle cx='3.8' cy='12' r='1.6'/%3E%3Ccircle cx='3.8' cy='6' r='1.6'/%3E%3C/g%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Ccircle cx='9' cy='9' r='6' fill='none' stroke='black' stroke-width='1.15'/%3E%3Cg fill='black'%3E%3Ccircle cx='9' cy='3' r='1.6'/%3E%3Ccircle cx='14.2' cy='6' r='1.6'/%3E%3Ccircle cx='14.2' cy='12' r='1.6'/%3E%3Ccircle cx='9' cy='15' r='1.6'/%3E%3Ccircle cx='3.8' cy='12' r='1.6'/%3E%3Ccircle cx='3.8' cy='6' r='1.6'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* Grid: 3x3 matrix of dots */
+.gl-ico-grid {
+    -webkit-mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cg fill='black'%3E%3Ccircle cx='4' cy='4' r='1.65'/%3E%3Ccircle cx='9' cy='4' r='1.65'/%3E%3Ccircle cx='14' cy='4' r='1.65'/%3E%3Ccircle cx='4' cy='9' r='1.65'/%3E%3Ccircle cx='9' cy='9' r='1.65'/%3E%3Ccircle cx='14' cy='9' r='1.65'/%3E%3Ccircle cx='4' cy='14' r='1.65'/%3E%3Ccircle cx='9' cy='14' r='1.65'/%3E%3Ccircle cx='14' cy='14' r='1.65'/%3E%3C/g%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cg fill='black'%3E%3Ccircle cx='4' cy='4' r='1.65'/%3E%3Ccircle cx='9' cy='4' r='1.65'/%3E%3Ccircle cx='14' cy='4' r='1.65'/%3E%3Ccircle cx='4' cy='9' r='1.65'/%3E%3Ccircle cx='9' cy='9' r='1.65'/%3E%3Ccircle cx='14' cy='9' r='1.65'/%3E%3Ccircle cx='4' cy='14' r='1.65'/%3E%3Ccircle cx='9' cy='14' r='1.65'/%3E%3Ccircle cx='14' cy='14' r='1.65'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* Random: scattered nodes with loose edges */
+.gl-ico-random {
+    -webkit-mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cg stroke='black' stroke-width='1.15' fill='none' stroke-linecap='round'%3E%3Cpath d='M3.4 6.2L10.8 4.1M7.6 10.6L14.5 11.4M5.1 14.2L11.8 14.5'/%3E%3C/g%3E%3Cg fill='black'%3E%3Ccircle cx='3.4' cy='6.2' r='1.6'/%3E%3Ccircle cx='10.8' cy='4.1' r='1.6'/%3E%3Ccircle cx='14.6' cy='5.8' r='1.5'/%3E%3Ccircle cx='7.6' cy='10.6' r='1.6'/%3E%3Ccircle cx='14.5' cy='11.4' r='1.6'/%3E%3Ccircle cx='5.1' cy='14.2' r='1.6'/%3E%3Ccircle cx='11.8' cy='14.5' r='1.5'/%3E%3C/g%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cg stroke='black' stroke-width='1.15' fill='none' stroke-linecap='round'%3E%3Cpath d='M3.4 6.2L10.8 4.1M7.6 10.6L14.5 11.4M5.1 14.2L11.8 14.5'/%3E%3C/g%3E%3Cg fill='black'%3E%3Ccircle cx='3.4' cy='6.2' r='1.6'/%3E%3Ccircle cx='10.8' cy='4.1' r='1.6'/%3E%3Ccircle cx='14.6' cy='5.8' r='1.5'/%3E%3Ccircle cx='7.6' cy='10.6' r='1.6'/%3E%3Ccircle cx='14.5' cy='11.4' r='1.6'/%3E%3Ccircle cx='5.1' cy='14.2' r='1.6'/%3E%3Ccircle cx='11.8' cy='14.5' r='1.5'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* Concentric: center dot + inner ring + outer ring */
+.gl-ico-concentric {
+    -webkit-mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Ccircle cx='9' cy='9' r='3.6' fill='none' stroke='black' stroke-width='1.05'/%3E%3Ccircle cx='9' cy='9' r='6.7' fill='none' stroke='black' stroke-width='1.05'/%3E%3Cg fill='black'%3E%3Ccircle cx='9' cy='9' r='1.6'/%3E%3Ccircle cx='12.6' cy='9' r='1.3'/%3E%3Ccircle cx='5.4' cy='9' r='1.3'/%3E%3Ccircle cx='9' cy='2.3' r='1.4'/%3E%3Ccircle cx='14.8' cy='12.4' r='1.4'/%3E%3Ccircle cx='3.2' cy='12.4' r='1.4'/%3E%3C/g%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Ccircle cx='9' cy='9' r='3.6' fill='none' stroke='black' stroke-width='1.05'/%3E%3Ccircle cx='9' cy='9' r='6.7' fill='none' stroke='black' stroke-width='1.05'/%3E%3Cg fill='black'%3E%3Ccircle cx='9' cy='9' r='1.6'/%3E%3Ccircle cx='12.6' cy='9' r='1.3'/%3E%3Ccircle cx='5.4' cy='9' r='1.3'/%3E%3Ccircle cx='9' cy='2.3' r='1.4'/%3E%3Ccircle cx='14.8' cy='12.4' r='1.4'/%3E%3Ccircle cx='3.2' cy='12.4' r='1.4'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* Breadthfirst: symmetric BFS tree 1 -> 2 -> 4 */
+.gl-ico-breadthfirst {
+    -webkit-mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cg stroke='black' stroke-width='1.2' fill='none' stroke-linecap='round'%3E%3Cpath d='M9 3.2L5.2 8.8M9 3.2L12.8 8.8M5.2 8.8L2.8 14.5M5.2 8.8L7.2 14.5M12.8 8.8L10.8 14.5M12.8 8.8L15.2 14.5'/%3E%3C/g%3E%3Cg fill='black'%3E%3Ccircle cx='9' cy='3.2' r='1.65'/%3E%3Ccircle cx='5.2' cy='8.8' r='1.5'/%3E%3Ccircle cx='12.8' cy='8.8' r='1.5'/%3E%3Ccircle cx='2.8' cy='14.5' r='1.35'/%3E%3Ccircle cx='7.2' cy='14.5' r='1.35'/%3E%3Ccircle cx='10.8' cy='14.5' r='1.35'/%3E%3Ccircle cx='15.2' cy='14.5' r='1.35'/%3E%3C/g%3E%3C/svg%3E");
+    mask-image: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cg stroke='black' stroke-width='1.2' fill='none' stroke-linecap='round'%3E%3Cpath d='M9 3.2L5.2 8.8M9 3.2L12.8 8.8M5.2 8.8L2.8 14.5M5.2 8.8L7.2 14.5M12.8 8.8L10.8 14.5M12.8 8.8L15.2 14.5'/%3E%3C/g%3E%3Cg fill='black'%3E%3Ccircle cx='9' cy='3.2' r='1.65'/%3E%3Ccircle cx='5.2' cy='8.8' r='1.5'/%3E%3Ccircle cx='12.8' cy='8.8' r='1.5'/%3E%3Ccircle cx='2.8' cy='14.5' r='1.35'/%3E%3Ccircle cx='7.2' cy='14.5' r='1.35'/%3E%3Ccircle cx='10.8' cy='14.5' r='1.35'/%3E%3Ccircle cx='15.2' cy='14.5' r='1.35'/%3E%3C/g%3E%3C/svg%3E");
 }

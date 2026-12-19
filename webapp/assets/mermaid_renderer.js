@@ -90,7 +90,6 @@
   document.addEventListener("DOMContentLoaded", function () {
     const containers = [
       document.getElementById("chat-messages"),
-      document.getElementById("modal-chat-content"),
     ].filter(Boolean);
     const targets = containers.length ? containers : [document.body];
 

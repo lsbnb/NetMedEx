@@ -609,7 +609,7 @@ a:hover {
 /* ChatGPT-like Chat Surface */
 
 .chat-messages-container,
-#modal-chat-content {
+#chat-messages {
     background-color: #ffffff !important;
     padding: 20px !important;
     scrollbar-width: thin;
@@ -1111,8 +1111,7 @@ a:hover {
     box-shadow: 0 0 0 3px rgba(16, 163, 127, 0.1);
 }
 
-#chat-input-box,
-#modal-chat-input {
+#chat-input-box {
     border: none !important;
     box-shadow: none !important;
     padding: 10px 12px !important;
@@ -1401,11 +1400,6 @@ a:hover {
     line-height: 1.5;
 }
 
-/* Chat tab — teal accent when active */
-#sidebar-panel-toggle .chat-tab .nav-link.active {
-    color: #0f766e !important;
-    /* #0d9488 on white was 3.7:1 */
-}
 
 /* AI Search inline toggle — subtle left border accent */
 .sidebar .param .ai-search-row {
@@ -1599,29 +1593,6 @@ a:hover {
     resize: none;
     z-index: 1060;
     transition: none;
-}
-
-/* While the conversation is open beside the network, the sidebar Chat tab
-   keeps its scope / Analyze controls but not a second copy of the messages. */
-.chat-strip-hint {
-    display: none;
-}
-
-body.chat-assistant-on .chat-strip-hint {
-    display: flex;
-    align-items: center;
-    margin: 12px 0;
-    padding: 10px 12px;
-    border-radius: 8px;
-    background: rgba(255, 255, 255, 0.12);
-    color: var(--SIDEBAR-TEXT);
-    font-size: 0.9rem;
-}
-
-body.chat-assistant-on #chat-messages,
-body.chat-assistant-on #chat-panel-container .chat-input-area,
-body.chat-assistant-on #expand-chat-btn {
-    display: none !important;
 }
 
 /* Legend entry for the last addition to the network (dashed green). */
@@ -2377,15 +2348,11 @@ body.chat-strip-resizing {
     mask: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg stroke='black' stroke-width='1.1' fill='none' stroke-linecap='round'%3E%3Cpath d='M2.6 5.6 7.4 2.4M7.4 2.4l5.9 2.7M7.4 2.4l1.5 6.8M2.6 5.6l6.3 3.6M13.3 5.1l-4.4 4.1M8.9 9.2 3.4 13.3M8.9 9.2l4.3 4.2M13.3 5.1l-.1 8.3'/%3E%3C/g%3E%3Cg fill='black'%3E%3Ccircle cx='8.9' cy='9.2' r='2.3'/%3E%3Ccircle cx='7.4' cy='2.4' r='1.6'/%3E%3Ccircle cx='2.6' cy='5.6' r='1.5'/%3E%3Ccircle cx='13.3' cy='5.1' r='1.7'/%3E%3Ccircle cx='3.4' cy='13.3' r='1.5'/%3E%3Ccircle cx='13.2' cy='13.4' r='1.4'/%3E%3C/g%3E%3C/svg%3E") no-repeat center / contain;
 }
 
-#sidebar-panel-toggle .tab-icon-chat::before {
-    content: "\f24a";
-}
 
 /* Panel text: Bootstrap's default #212529 inherited onto the dark sidebar was
    2.2-3.4:1; secondary text is white at 82 %. */
 #search-panel,
-#graph-settings-panel,
-#chat-panel-container {
+#graph-settings-panel {
     color: var(--SIDEBAR-TEXT);
 }
 
@@ -2398,13 +2365,13 @@ body.chat-strip-resizing {
 /* White surfaces inside the panels keep dark text. */
 .sidebar .chat-messages-container,
 .sidebar .chat-context-banner,
-#modal-chat-content {
+#chat-messages {
     color: var(--TEXT);
 }
 
 .sidebar .chat-messages-container .text-muted,
 .sidebar .chat-context-banner .text-muted,
-#modal-chat-content .text-muted {
+#chat-messages .text-muted {
     color: #5c636a !important;
 }
 
@@ -2784,8 +2751,8 @@ body.chat-strip-resizing {
     color: #1e40af;
     font-size: 0.98rem;
 }
-.answer-layer-2 .answer-layer-title,
-.answer-layer-3 .answer-layer-title { color: #7c2d12; }
+.answer-layer-2 .answer-layer-title { color: #7c2d12; }
+.answer-layer-3 .answer-layer-title { color: #5b21b6; }
 .answer-layer-hint {
     color: #9a3412;
     font-size: 0.74rem;
@@ -2793,6 +2760,11 @@ body.chat-strip-resizing {
     border: 1px solid #fed7aa;
     border-radius: 10px;
     padding: 0 8px;
+}
+.answer-layer-3 .answer-layer-hint {
+    color: #6d28d9;
+    background: #f5f3ff;
+    border-color: #ddd6fe;
 }
 .answer-layer-body { padding: 4px 2px 2px 18px; }
 .answer-quotes { margin: 2px 0 6px 0; }

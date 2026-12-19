@@ -1,5 +1,5 @@
 FROM python:3.11-slim-bookworm AS builder
-LABEL version="v1.5.21"
+LABEL version="v2.4.9"
 WORKDIR /app
 
 # Install build deps
@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY pyproject.toml .
 COPY netmedex/ netmedex/
 COPY webapp/ webapp/
-RUN pip install --no-cache-dir ".[api]" gunicorn
+RUN pip install --no-cache-dir ".[api]" gunicorn "tokenizers>=0.20,<0.24"
 
 # Pre-download ChromaDB ONNX embedding model (~80 MB).
 # Must CALL the function — instantiation alone does not trigger download.

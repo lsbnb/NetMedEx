@@ -17,6 +17,8 @@ from dash.exceptions import PreventUpdate
 from netmedex.graph import save_graph
 from netmedex.graph_merge import merge_graphs, preview_join_stats, synthesize_joined_query
 from webapp.callbacks.graph_utils import load_graph_cached
+from webapp.chat_language import infer_display_language
+from webapp.research_report import records
 from webapp.search_history import (
     MAX_HISTORY,
     RERUN_FIELDS,
@@ -53,6 +55,7 @@ def _entry_from_meta(token, meta):
         "query": meta.get("query"),
         "label": meta.get("label"),
         "kind": meta.get("kind", "search"),
+        "round_number": meta.get("round_number"),
         "created": meta.get("created"),
         "stats": meta.get("stats") or {},
         "edge_method": meta.get("edge_method"),
@@ -97,6 +100,45 @@ def _find(history, index):
 
 
 def callbacks(app):
+    app.clientside_callback(
+        """
+        function(request, token, cancel, reset, rerun, source, mode) {
+            // Dash batches mode switches with the request. Inspect every trigger.
+            const requested = window.dash_clientside.callback_context.triggered.some(
+                t => t.prop_id === "supplement-request.data"
+            );
+            if (!requested || !request || !token || source !== "api" || mode !== "query")
+                return [null, true, ""];
+            const zh = /[一-鿿]/.test(request.question);
+            return [{parent:token, positions:request.positions}, false,
+                zh ? "補查模式 · 送出後自動整合至目前圖譜，原圖另存保留。" :
+                     "Supplement · Submit to integrate with this network and keep the original."];
+        }
+        """,
+        Output("supplement-pending","data"),
+        Output("supplement-banner","hidden"),
+        Output("supplement-caption","children"),
+        Input("supplement-request","data"),
+        Input("current-session-path","data"),
+        Input("cancel-supplement","n_clicks"),
+        Input("reset-button","n_clicks"),
+        Input("search-history-rerun","data"),
+        Input("api-toggle-items","value"),
+        Input("input-type-selection","value"),
+        prevent_initial_call=True,
+    )
+
+    @app.callback(
+        Output("supplement-report","children"),
+        Output("supplement-panel","hidden"),
+        Output("supplement-only","value"),
+        Input("current-session-path","data"),
+    )
+    def render_supplement(token):
+        from webapp.supplement import report
+        card = report(token) if token else None
+        return card, card is None, False
+
     # 1) Record every finished search (pipeline writes history.json next to it).
     @app.callback(
         Output("search-history-store", "data"),
@@ -116,7 +158,13 @@ def callbacks(app):
         entry = _entry_from_meta(token, meta)
         # The same query searched again replaces an old query-only entry.
         entries = [e for e in entries if e.get("token") or e.get("query") != entry.get("query")]
-        return [entry, *entries][:MAX_HISTORY]
+        related = []
+        child = meta.get("supplement_token")
+        if child and not any(e.get("token") == child for e in entries):
+            raw, available = read_session_meta(child)
+            if raw and available:
+                related.append(_entry_from_meta(child, raw))
+        return [entry, *related, *entries][:MAX_HISTORY]
 
     # 2) The list.
     @app.callback(
@@ -125,9 +173,11 @@ def callbacks(app):
         Input("search-history-store", "data"),
         Input("current-session-path", "data"),
         Input("history-clear-selection-btn", "n_clicks"),
+        Input("nexia-history-refresh", "data"),
+        Input("chat-scope-state", "data"),
         State("search-history-selected-tokens", "data"),
     )
-    def render_history(history, current, _clear_clicks=None, selected_tokens=None):
+    def render_history(history, current, _clear_clicks=None, _refresh=None, _scope=None, selected_tokens=None):
         entries = _entries(history)
         if not entries:
             return (
@@ -152,6 +202,12 @@ def callbacks(app):
             title = e.get("query") or e.get("label") or "(untitled)"
             stats = e.get("stats") or {}
             bits = [_when(e.get("created"))]
+            if available:
+                count = len(records(resolve_session_savepath(token)["graph"]))
+                if count:
+                    bits.append("1 message" if count == 1 else f"{count} messages")
+            if e.get("round_number"):
+                bits.append(f"Round {e['round_number']}")
             if stats:
                 bits.append(f"{stats.get('articles', 0)} articles · {stats.get('nodes', 0)} nodes")
             if e.get("edge_method"):
@@ -161,6 +217,13 @@ def callbacks(app):
             if token and not available:
                 bits.append("results expired")
             meta_children: list = [" · ".join(b for b in bits if b)]
+            if e.get("kind") in ("integrated", "supplement"):
+                badge = "Integrated" if e["kind"] == "integrated" else "Supplement"
+                meta_children.append(html.Span(badge, className="search-history-joined-badge"))
+                if e["kind"] == "integrated":
+                    title = e.get("label") or title
+                    if e.get("round_number"):
+                        title = f"#{e['round_number']} · {title}"
             if is_joined:
                 meta_children.append(html.Span("joined", className="search-history-joined-badge"))
             can_rerun = _can_rerun_entry(e)
@@ -206,6 +269,13 @@ def callbacks(app):
                                     disabled=not can_rerun,
                                 ),
                                 dbc.Button(
+                                    html.I(className="bi bi-download"),
+                                    id={"type": "history-report", "index": i},
+                                    className="search-history-btn",
+                                    title="Download conversation and interactive network",
+                                    disabled=not available,
+                                ),
+                                dbc.Button(
                                     html.I(className="bi bi-trash"),
                                     id={"type": "history-delete", "index": i},
                                     className="search-history-btn search-history-delete",
@@ -238,13 +308,25 @@ def callbacks(app):
         Output("data-input", "value", allow_duplicate=True),
         Input({"type": "history-open", "index": ALL}, "n_clicks"),
         Input("history-bulk-view-btn", "n_clicks"),
+        Input({"type":"round-open","index":ALL},"n_clicks"),
+        State("current-session-path","data"),
         State("search-history-store", "data"),
         State("search-history-selected-tokens", "data"),
         prevent_initial_call=True,
     )
-    def open_history(clicks, bulk_clicks, history, selected_tokens):
+    def open_history(clicks, bulk_clicks, round_clicks, current, history, selected_tokens):
         trig = callback_context.triggered[0]["prop_id"].split(".")[0] if callback_context.triggered else ""
-        if trig == "history-bulk-view-btn":
+        if isinstance(callback_context.triggered_id, dict) and callback_context.triggered_id.get("type") == "round-open":
+            field = _clicked_index(round_clicks)
+            meta, _ = read_session_meta(current)
+            if not meta or field not in ("parent_token", "supplement_token"):
+                raise PreventUpdate
+            target = meta.get(field)
+            previous, available = read_session_meta(target)
+            if not available:
+                raise PreventUpdate
+            entry = _entry_from_meta(target, previous or {})
+        elif trig == "history-bulk-view-btn":
             if not bulk_clicks or not selected_tokens or len(selected_tokens) != 1:
                 raise PreventUpdate
             tok = selected_tokens[0]
@@ -269,6 +351,13 @@ def callbacks(app):
             "nodes": G.number_of_nodes(),
             "edges": G.number_of_edges(),
         }
+        open_q = str((meta or {}).get("query") or G.graph.get("query") or "").strip()
+        q_lang = infer_display_language(open_q) if open_q else ""
+        restored_lang = (
+            q_lang
+            if (q_lang and q_lang != "English")
+            else ((meta or {}).get("language") or G.graph.get("language") or "English")
+        )
         return (
             cy_container_visibility.visible,
             True,
@@ -276,7 +365,7 @@ def callbacks(app):
             citations,
             token,
             stats,
-            (meta or {}).get("language") or "English",
+            restored_lang,
             "graph",
             [],
             [],

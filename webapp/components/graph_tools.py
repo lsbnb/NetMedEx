@@ -6,22 +6,41 @@ from dash import dcc, html
 from webapp.components.utils import generate_param_title
 from webapp.utils import display
 
+def _layout_option(value: str, label: str) -> dict:
+    """Build a Graph Layout dropdown option prefixed with a CSS schematic icon."""
+    return {
+        "label": html.Span(
+            [
+                html.Span(
+                    className=f"gl-ico gl-ico-{value}",
+                    **{"aria-hidden": "true"},
+                ),
+                html.Span(label, className="gl-lbl"),
+            ],
+            className="gl-item",
+        ),
+        "value": value,
+        "search": label,
+    }
+
+
 # Layout used by the Arrange toggle (Find & Focus) and by graph rebuilds.
 graph_layout = dcc.Dropdown(
     id="graph-layout",
     options=[
-        {"label": "Preset", "value": "preset"},
-        {"label": "fCose", "value": "fcose"},
-        {"label": "Pathway Flow (A → … → B)", "value": "pathway_lr"},
-        {"label": "Hierarchical Flow (Top-Down)", "value": "hierarchical"},
-        {"label": "Cose", "value": "cose"},
-        {"label": "Circle", "value": "circle"},
-        {"label": "Grid", "value": "grid"},
-        {"label": "Random", "value": "random"},
-        {"label": "Concentric", "value": "concentric"},
-        {"label": "Breadthfirst", "value": "breadthfirst"},
+        _layout_option("preset", "Preset"),
+        _layout_option("fcose", "fCose"),
+        _layout_option("pathway_lr", "Pathway Flow (A → … → B)"),
+        _layout_option("hierarchical", "Hierarchical Flow (Top-Down)"),
+        _layout_option("cose", "Cose"),
+        _layout_option("circle", "Circle"),
+        _layout_option("grid", "Grid"),
+        _layout_option("random", "Random"),
+        _layout_option("concentric", "Concentric"),
+        _layout_option("breadthfirst", "Breadthfirst"),
     ],
     value="fcose",
+    optionHeight=36,
     clearable=False,
     style={"color": "#1f0737", "minWidth": "0"},
     className="text-dark flex-grow-1",
@@ -148,7 +167,7 @@ core_connect = html.Div(
             "3. Click 'Add & connect' to add the new entities and their connecting paths to the network.\n\n"
             "【Note】\n"
             "• If a selected entity already exists in the current network view, the system will highlight and focus on it directly without duplicating nodes.\n"
-            "• The algorithm favors paths with fewer hops and higher literature support, while automatically penalizing generic hub detours.",
+            "• The algorithm favors paths with fewer hops and higher literature support, while excluding generic terms and Species nodes as intermediates.",
         ),
         dcc.Dropdown(
             id="connect-node-select",

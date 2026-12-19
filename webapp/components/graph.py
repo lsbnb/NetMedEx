@@ -57,12 +57,12 @@ graph = html.Div(
                     target="_blank",
                 ),
                 dbc.Badge(
-                    "V2.1",
+                    "V2.4.9",
                     color="primary",
                     pill=True,
                     className="ms-2 align-self-center flex-shrink-0",
                     style={"fontSize": "0.75rem", "letterSpacing": "0.05em"},
-                    title="NetMedEx V2.1 — Cached Semantic KG, Evidence Consensus & Curated-View Synthesis",
+                    title="NetMedEx V2.4.9 — Unified AI Connection & Settings UX",
                 ),
                 html.Span(
                     "💡 Tip: Hold Shift + Left Click and drag to select a subnetwork",

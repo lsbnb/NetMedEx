@@ -3,22 +3,24 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Lock
 
 import dash
-import dash_bootstrap_components as dbc
 import requests
-from dash import ClientsideFunction, Input, Output, State, html, no_update
+from dash import ClientsideFunction, Input, Output, State, no_update
+from dotenv import set_key
+from flask import request
 
 from webapp.llm import (
-    ANTHROPIC_BASE_URL,
-    GEMINI_OPENAI_BASE_URL,
-    GROQ_BASE_URL,
     NVIDIA_NIM_BASE_URL,
-    OPENAI_BASE_URL,
-    OPENROUTER_BASE_URL,
+    LLMClient,
     get_provider_api_key,
+    initialize_llm_client_from_settings,
     llm_client,
     normalize_model_for_provider,
+)
+from webapp.llm import (
     sanitize_error_message as _sanitize_error_message,
 )
 
@@ -157,7 +159,7 @@ def _merge_store_settings(store_data: dict | None) -> dict:
     if not isinstance(store_data, dict):
         return settings
     merged = settings.copy()
-    secret_keys = {"openai_api_key", "google_api_key", "openrouter_api_key"}
+    secret_keys = {k for k in settings if k.endswith("_api_key")}
     merged.update({k: v for k, v in store_data.items() if v is not None and k not in secret_keys})
     return merged
 
@@ -179,11 +181,11 @@ def _resolve_effective_provider_key_url(
     which are empty for anyone running on a server-side .env key they never typed
     into the browser -- e.g. `OPENAI_API_KEY` set in the environment rather than
     pasted into the OpenAI API Key input. Falls back to `get_provider_api_key`,
-    the same per-provider env var resolution Submit-time initialization already
+    the same per-provider env var resolution Connection initialization already
     uses, so "Same as main provider" works regardless of *how* that provider's
     credential is configured. This intentionally does not depend on what
     `llm_client` currently has loaded -- it must resolve correctly even before
-    the user has ever clicked Submit/Verify Connection.
+    the user has ever clicked Test & Connect.
 
     Module-level (not nested in `callbacks(app)`) so it's directly unit-testable.
     """
@@ -205,6 +207,122 @@ def _resolve_effective_provider_key_url(
         effective_url = os.getenv("LOCAL_LLM_BASE_URL")
 
     return effective_provider, effective_key, effective_url
+
+
+CONNECTION_FIELDS = {
+    "provider": "llm-provider-selector",
+    "openai_api_key": "openai-api-key-input",
+    "openai_model": "openai-model-selector",
+    "openai_custom_model": "openai-custom-model-input",
+    "google_api_key": "google-api-key-input",
+    "google_model": "google-model-selector",
+    "google_safety_setting": "google-safety-setting",
+    "local_base_url": "llm-base-url-input",
+    "local_model": "llm-model-input",
+    "openrouter_api_key": "openrouter-api-key-input",
+    "openrouter_model": "openrouter-model-selector",
+    "openrouter_custom_model": "openrouter-custom-model-input",
+    "nvidia_api_key": "nvidia-api-key-input",
+    "nvidia_nim_base_url": "nvidia-nim-base-url-input",
+    "nvidia_model": "nvidia-model-selector",
+    "groq_api_key": "groq-api-key-input",
+    "groq_model": "groq-model-selector",
+    "groq_custom_model": "groq-custom-model-input",
+    "anthropic_api_key": "anthropic-api-key-input",
+    "anthropic_model": "anthropic-model-selector",
+    "anthropic_custom_model": "anthropic-custom-model-input",
+}
+_SERVER_CONFIG = Path(__file__).resolve().parents[2] / ".env"
+_CONFIG_LOCK = Lock()
+_PROVIDERS = {"openai", "google", "openrouter", "nvidia", "groq", "anthropic", "local"}
+
+
+def _can_save_defaults():
+    # This app has no administrator role. Keep remote and proxied requests read-only.
+    return (
+        os.getenv("NETMEDEX_ALLOW_WEB_ENV_WRITE", "").lower() in {"1", "true", "yes"}
+        and request.remote_addr in {"127.0.0.1", "::1"}
+        and not any(h.lower().startswith(("forwarded", "x-forwarded-")) for h in request.headers.keys())
+    )
+
+
+def _save_defaults(client):
+    if not _can_save_defaults():
+        raise PermissionError("Server defaults are read-only")
+    provider = client.provider
+    prefix = {"google": "GEMINI", "local": "LOCAL_LLM"}.get(provider, provider.upper())
+    model_prefix = {"google": "GOOGLE", "nvidia": "NVIDIA_NIM"}.get(provider, prefix)
+    updates = {
+        "LLM_PROVIDER": provider,
+        "OPENAI_MODEL": client.model,
+        "OPENAI_BASE_URL": client.base_url,
+        "EMBEDDING_MODEL": client.embedding_model,
+        f"{prefix}_API_KEY": client.api_key,
+        f"{model_prefix}_MODEL": client.model,
+    }
+    if provider in {"local", "nvidia"}:
+        updates[f"{model_prefix}_BASE_URL"] = client.base_url
+    if provider == "google":
+        updates["GOOGLE_SAFETY_SETTING"] = client.safety_setting
+    with _CONFIG_LOCK, TemporaryDirectory(dir=_SERVER_CONFIG.parent) as folder:
+        staged = Path(folder) / ".env"
+        staged.write_bytes(_SERVER_CONFIG.read_bytes() if _SERVER_CONFIG.exists() else b"")
+        for name, value in updates.items():
+            if not value or any(ch in value for ch in ("\r", "\n", "\x00", "${")):
+                raise ValueError("Invalid configuration value")
+            if not set_key(str(staged), name, value, quote_mode="never")[0]:
+                raise OSError("Unable to save server configuration")
+        staged.chmod(0o600)
+        staged.replace(_SERVER_CONFIG)
+
+
+def _test_and_connect(settings, save):
+    provider = settings["provider"]
+    if provider not in _PROVIDERS:
+        return {"error": "Choose a provider."}
+    model = settings.get(f"{provider}_model")
+    if model == "custom":
+        model = settings.get(f"{provider}_custom_model")
+    if not (model or "").strip():
+        return {"error": "Select or enter a model."}
+    if provider == "local" and not (settings.get("local_base_url") or "").strip():
+        return {"error": "Enter the local server URL."}
+    if not get_provider_api_key(provider, settings.get(f"{provider}_api_key")):
+        return {"error": "Enter an API key or configure one on the server."}
+    if provider == "local":
+        settings["local_base_url"] = _normalize_local_base_url(settings["local_base_url"])
+    try:
+        candidate = LLMClient()
+        initialize_llm_client_from_settings(candidate, **settings)
+        reply = candidate.chat_completion_text(
+            [{"role": "user", "content": "Reply only with OK."}],
+            max_tokens=256, timeout=45.0,
+        )
+        if not (reply or "").strip():
+            return {"error": "Empty model response. Check the model and retry."}
+    except Exception as exc:
+        # Provider errors can echo credentials. Never pass their raw text to Dash.
+        code = getattr(exc, "status_code", None)
+        reason = {
+            401: "Check the API key.", 403: "Check model access.",
+            404: "Check the endpoint and model name.", 429: "Check quota or retry later.",
+        }.get(code, "Check the endpoint, credentials and model, then retry.")
+        return {"error": reason}
+    # Keep the shared object identity used by search and chat. Never install a failed candidate.
+    with _CONFIG_LOCK:
+        for attr in ("provider", "api_key", "model", "base_url", "safety_setting",
+                     "embedding_model", "client", "anthropic_client"):
+            setattr(llm_client, attr, getattr(candidate, attr))
+    result = {"provider": provider, "model": candidate.model, "save": ""}
+    if save:
+        try:
+            _save_defaults(candidate)
+            result["save"] = "Server default saved."
+        except PermissionError:
+            result["save"] = "Not saved. Server defaults are read-only."
+        except Exception:
+            result["save"] = "Not saved. Check server file permissions."
+    return result
 
 
 def callbacks(app):
@@ -413,249 +531,99 @@ def callbacks(app):
         return {"display": "none"}
 
     @app.callback(
-        [
-            Output("llm-config-status", "children"),
-            Output("llm-status-light", "className"),
-            Output("llm-status-light", "title"),
-        ],
-        [
-            Input("verify-llm-connection-btn", "n_clicks"),
-            Input("openai-key-submit-btn", "n_clicks"),
-            Input("google-key-submit-btn", "n_clicks"),
-            Input("openrouter-key-submit-btn", "n_clicks"),
-            Input("nvidia-key-submit-btn", "n_clicks"),
-            Input("groq-key-submit-btn", "n_clicks"),
-            Input("anthropic-key-submit-btn", "n_clicks"),
-            Input("local-key-submit-btn", "n_clicks"),
-        ],
-        [
-            State("llm-provider-selector", "value"),
-            State("openai-api-key-input", "value"),
-            State("openai-model-selector", "value"),
-            State("openai-custom-model-input", "value"),
-            State("google-api-key-input", "value"),
-            State("google-model-selector", "value"),
-            State("google-safety-setting", "value"),
-            State("llm-base-url-input", "value"),
-            State("llm-model-input", "value"),
-            State("openrouter-api-key-input", "value"),
-            State("openrouter-model-selector", "value"),
-            State("openrouter-custom-model-input", "value"),
-            State("nvidia-api-key-input", "value"),
-            State("nvidia-nim-base-url-input", "value"),
-            State("nvidia-model-selector", "value"),
-            State("groq-api-key-input", "value"),
-            State("groq-model-selector", "value"),
-            State("groq-custom-model-input", "value"),
-            State("anthropic-api-key-input", "value"),
-            State("anthropic-model-selector", "value"),
-            State("anthropic-custom-model-input", "value"),
-        ],
+        Output("save-verified-settings", "disabled"),
+        Output("llm-save-help", "children"),
+        Input("main-container", "id"),
+    )
+    def connection_permissions(_):
+        if _can_save_defaults():
+            return False, "After a successful test, save the key and settings for all server users."
+        return True, "Server saving is disabled. Only trusted local installations can enable it."
+
+    # Store only a change counter, never credentials. Ignore background updates to hidden providers.
+    app.clientside_callback(
+        """
+        function(provider, ...args) {
+            const ctx = dash_clientside.callback_context;
+            const prefix = provider === "local" ? "llm-" : provider + "-";
+            const changed = ctx.triggered.some(t =>
+                t.prop_id === "llm-provider-selector.value" || t.prop_id.startsWith(prefix));
+            return changed ? (args.at(-1) || 0) + 1 : dash_clientside.no_update;
+        }
+        """,
+        Output("connection-revision", "data"),
+        [Input(field, "value") for field in CONNECTION_FIELDS.values()],
+        State("connection-revision", "data"),
         prevent_initial_call=True,
     )
-    def verify_llm_connection(
-        n_clicks,
-        openai_submit,
-        google_submit_clicks,
-        openrouter_submit,
-        nvidia_submit,
-        groq_submit,
-        anthropic_submit,
-        local_submit,
-        provider,
-        openai_api_key,
-        openai_model,
-        openai_custom_model,
-        google_api_key,
-        google_model,
-        google_safety_setting,
-        local_base_url,
-        local_model,
-        openrouter_api_key,
-        openrouter_model,
-        openrouter_custom_model,
-        nvidia_api_key,
-        nvidia_nim_base_url,
-        nvidia_model,
-        groq_api_key,
-        groq_model,
-        groq_custom_model,
-        anthropic_api_key,
-        anthropic_model,
-        anthropic_custom_model,
-    ):
-        if not any([n_clicks, openai_submit, google_submit_clicks, openrouter_submit, nvidia_submit, groq_submit, anthropic_submit, local_submit]):
-            raise dash.exceptions.PreventUpdate
-        try:
-            if provider == "openai":
-                openai_api_key = openai_api_key or os.getenv("OPENAI_API_KEY", "").strip()
-                if not openai_api_key or not openai_api_key.startswith("sk-"):
-                    return (
-                        "⚠️ OpenAI API key is not configured",
-                        "status-indicator status-warning",
-                        "Enter a key for this session or set OPENAI_API_KEY on the server",
-                    )
-                model = (
-                    openai_custom_model.strip()
-                    if openai_model == "custom" and openai_custom_model
-                    else openai_model
-                )
-                llm_client.initialize_client(
-                    provider="openai",
-                    api_key=openai_api_key,
-                    model=model,
-                    base_url=OPENAI_BASE_URL,
-                )
-            elif provider == "google":
-                google_api_key = (
-                    google_api_key
-                    or os.getenv("GEMINI_API_KEY", "").strip()
-                    or os.getenv("GOOGLE_API_KEY", "").strip()
-                )
-                if not google_api_key:
-                    return (
-                        "⚠️ Gemini API key is required",
-                        "status-indicator status-warning",
-                        "Enter a key for this session or set GEMINI_API_KEY on the server",
-                    )
-                models = llm_client.get_gemini_models(google_api_key)
-                if not models:
-                    return (
-                        "❌ Google connection failed: no models returned",
-                        "status-indicator status-offline",
-                        "Gemini models API returned empty result",
-                    )
-                selected_model = google_model or "gemini-1.5-pro"
-                matched = any(
-                    m == selected_model or m.startswith(f"{selected_model}-") for m in models
-                )
-                if not matched:
-                    return (
-                        f"❌ Google connection failed: model '{selected_model}' not found",
-                        "status-indicator status-offline",
-                        "Select a model from fetched Gemini model list",
-                    )
-                llm_client.initialize_client(
-                    provider="google",
-                    api_key=google_api_key,
-                    model=selected_model,
-                    base_url=GEMINI_OPENAI_BASE_URL,
-                    safety_setting=google_safety_setting or "medium",
-                )
-                return (
-                    f"✅ Google connection verified ({selected_model})",
-                    "status-indicator status-online",
-                    f"Fetched {len(models)} Gemini models",
-                )
-            elif provider == "openrouter":
-                openrouter_api_key = (
-                    openrouter_api_key or os.getenv("OPENROUTER_API_KEY", "").strip()
-                )
-                if not openrouter_api_key:
-                    return (
-                        "⚠️ OpenRouter API key is required",
-                        "status-indicator status-warning",
-                        "Enter a key for this session or set OPENROUTER_API_KEY on the server",
-                    )
-                model = (
-                    openrouter_custom_model.strip()
-                    if openrouter_model == "custom" and openrouter_custom_model
-                    else openrouter_model
-                )
-                llm_client.initialize_client(
-                    provider="openrouter",
-                    api_key=openrouter_api_key,
-                    model=model,
-                    base_url=OPENROUTER_BASE_URL,
-                )
-            elif provider == "nvidia":
-                nvidia_api_key = nvidia_api_key or os.getenv("NVIDIA_API_KEY", "").strip()
-                if not nvidia_api_key:
-                    return (
-                        "⚠️ NVIDIA API key is required",
-                        "status-indicator status-warning",
-                        "Enter a key or set NVIDIA_API_KEY on the server",
-                    )
-                nim_base_url = (nvidia_nim_base_url or NVIDIA_NIM_BASE_URL).rstrip("/")
-                llm_client.initialize_client(
-                    provider="nvidia",
-                    api_key=nvidia_api_key,
-                    base_url=nim_base_url,
-                    model=nvidia_model or "meta/llama-3.1-70b-instruct",
-                )
-            elif provider == "groq":
-                groq_api_key = groq_api_key or os.getenv("GROQ_API_KEY", "").strip()
-                if not groq_api_key:
-                    return (
-                        "⚠️ Groq API key is required",
-                        "status-indicator status-warning",
-                        "Enter a key for this session or set GROQ_API_KEY on the server",
-                    )
-                model = (
-                    groq_custom_model.strip()
-                    if groq_model == "custom" and groq_custom_model
-                    else groq_model
-                )
-                llm_client.initialize_client(
-                    provider="groq",
-                    api_key=groq_api_key,
-                    model=model,
-                    base_url=GROQ_BASE_URL,
-                )
-            elif provider == "anthropic":
-                anthropic_api_key = anthropic_api_key or os.getenv("ANTHROPIC_API_KEY", "").strip()
-                if not anthropic_api_key:
-                    return (
-                        "⚠️ Anthropic API key is required",
-                        "status-indicator status-warning",
-                        "Enter a key for this session or set ANTHROPIC_API_KEY on the server",
-                    )
-                model = (
-                    anthropic_custom_model.strip()
-                    if anthropic_model == "custom" and anthropic_custom_model
-                    else anthropic_model
-                ) or "claude-sonnet-4-6"
-                llm_client.initialize_client(
-                    provider="anthropic",
-                    api_key=anthropic_api_key,
-                    model=model,
-                    base_url=ANTHROPIC_BASE_URL,
-                )
-            else:
-                if not local_base_url or not local_model:
-                    return (
-                        "⚠️ Incomplete Ollama configuration",
-                        "status-indicator status-warning",
-                        "Provide both base URL and model",
-                    )
-                resolved_local_url = _normalize_local_base_url(local_base_url)
-                llm_client.initialize_client(
-                    provider="local",
-                    api_key="local-dummy-key",
-                    base_url=resolved_local_url,
-                    model=local_model,
-                )
 
-            success, msg = llm_client.test_connection()
-            if success:
-                return (
-                    f"✅ {provider.title()} connection verified ({llm_client.model})",
-                    "status-indicator status-online",
-                    msg,
-                )
-            return (
-                f"❌ {provider.title()} connection failed: {_sanitize_error_message(msg)}",
-                "status-indicator status-offline",
-                _sanitize_error_message(msg),
-            )
-        except Exception as e:
-            msg = _sanitize_error_message(str(e))
-            logger.error(f"LLM verification error: {msg}")
-            return (
-                f"❌ Error: {msg}",
-                "status-indicator status-offline",
-                msg,
-            )
+    @app.callback(
+        Output("connection-result", "data"),
+        Input("verify-llm-connection-btn", "n_clicks"),
+        [State("connection-revision", "data"), State("save-verified-settings", "value"),
+         *[State(field, "value") for field in CONNECTION_FIELDS.values()]],
+        running=[(Output("verify-llm-connection-btn", "disabled"), True, False),
+                 (Output("connection-fields", "style"), {"pointerEvents": "none"}, {})],
+        prevent_initial_call=True,
+    )
+    def verify_llm_connection(clicks, revision, save, *values):
+        if not clicks:
+            raise dash.exceptions.PreventUpdate
+        settings = dict(zip(CONNECTION_FIELDS, values, strict=True))
+        return {"revision": revision, **_test_and_connect(settings, save)}
+
+    app.clientside_callback(
+        """
+        function(result, revision, busy, save, provider, ...args) {
+            const [override, otherProvider, otherModel, custom] = args.slice(-4);
+            const inputs = dash_clientside.callback_context.inputs;
+            const selected = provider === 'local' ? inputs['llm-model-input.value']
+                : inputs[provider + '-model-selector.value'];
+            const model = selected === 'custom' ? inputs[provider + '-custom-model-input.value'] : selected;
+            const names = {openai:'OpenAI', local:'Local', google:'Gemini', nvidia:'NVIDIA',
+                           groq:'Groq', anthropic:'Anthropic', openrouter:'OpenRouter'};
+            const current = result && result.revision === revision;
+            const ok = current && !result.error;
+            let status = 'Not tested', color = 'secondary', action = 'Test & Connect';
+            let label = (names[provider] || provider) + ' · ' + (model || 'Select a model');
+            let detail = '';
+            if (busy) {
+                status = 'Connecting…'; color = 'primary'; action = 'Testing…';
+            } else if (result && !current) {
+                status = 'Settings changed — test again'; color = 'warning-emphasis';
+            } else if (current && result.error) {
+                status = 'Connection failed. ' + result.error; color = 'danger';
+            } else if (ok) {
+                label = names[result.provider] + ' · ' + result.model;
+                status = 'Connected · ' + label + ' · Model response verified';
+                color = 'success'; action = 'Test Again'; detail = result.save;
+            }
+            if (save && !busy) {
+                action = 'Test, Connect & Save';
+            }
+            const statusClass = 'small mb-2 text-break fw-semibold text-' + color;
+            let title = status;
+            if ((override || []).includes('enabled')) {
+                const name = otherModel === 'custom' ? custom : otherModel;
+                label = (names[otherProvider || provider] || provider) + ' · ' + (name || model || 'Chat');
+                title = 'Chat override · Not tested by the main connection test';
+                color = 'secondary';
+            }
+            return [status, statusClass,
+                    action, detail, '● ' + label, 'Open AI settings · ' + label + ' · ' + title,
+                    'text-' + color];
+        }
+        """,
+        [Output("llm-config-status", "children"), Output("llm-config-status", "className"),
+         Output("verify-llm-connection-btn", "children"), Output("llm-save-status", "children"),
+         Output("nexia-connection-label", "children"), Output("nexia-connection-btn", "title"),
+         Output("nexia-connection-label", "className")],
+        [Input("connection-result", "data"), Input("connection-revision", "data"),
+         Input("verify-llm-connection-btn", "disabled"), Input("save-verified-settings", "value"),
+         *[Input(field, "value") for field in CONNECTION_FIELDS.values()],
+         Input("chat-model-override-toggle", "value"), Input("chat-override-provider", "value"),
+         Input("chat-override-model", "value"), Input("chat-override-custom-model", "value")],
+    )
 
     @app.callback(
         [
@@ -666,9 +634,6 @@ def callbacks(app):
             Output("groq-api-key-input", "value", allow_duplicate=True),
             Output("anthropic-api-key-input", "value", allow_duplicate=True),
             Output("llm-base-url-input", "value", allow_duplicate=True),
-            Output("llm-config-status", "children", allow_duplicate=True),
-            Output("llm-status-light", "className", allow_duplicate=True),
-            Output("llm-status-light", "title", allow_duplicate=True),
         ],
         [
             Input("openai-key-reset-btn", "n_clicks"),
@@ -698,225 +663,13 @@ def callbacks(app):
             "local-key-reset-btn": 6,
         }
         key_idx = provider_key_index.get(triggered_id)
-        llm_client.client = None
-        llm_client.anthropic_client = None
-        llm_client.provider = None
-        llm_client.model = None
         keys_output = [no_update] * 7
         if key_idx is not None:
             if key_idx == 6:
                 keys_output[6] = "http://localhost:11434/v1"
             else:
                 keys_output[key_idx] = ""
-        return (
-            *keys_output,
-            "No model loaded — enter API key and click Submit",
-            "status-indicator status-offline",
-            "API key cleared",
-        )
-
-    @app.callback(
-        [
-            Output("llm-config-status", "children", allow_duplicate=True),
-            Output("llm-status-light", "className", allow_duplicate=True),
-            Output("llm-status-light", "title", allow_duplicate=True),
-        ],
-        Input("llm-settings-store", "data"),
-        prevent_initial_call="initial_duplicate",
-    )
-    def initialize_status_light(settings_data):
-        if settings_data is not None:
-            raise dash.exceptions.PreventUpdate
-        if llm_client.client or llm_client.anthropic_client:
-            provider = llm_client.provider or "unknown"
-            model = llm_client.model or "unknown"
-            return (
-                f"✅ {provider.title()} active ({model}) — from server environment",
-                "status-indicator status-online",
-                "Auto-initialized from server environment",
-            )
-        return (
-            "No model configured — enter API key and click Submit",
-            "status-indicator status-offline",
-            "No LLM client loaded",
-        )
-
-    def _selected_model_for_provider(
-        provider,
-        openai_model,
-        openai_custom_model,
-        google_model,
-        openrouter_model,
-        openrouter_custom_model,
-        nvidia_model,
-        groq_model,
-        groq_custom_model,
-        anthropic_model,
-        anthropic_custom_model,
-        llm_model,
-    ):
-        """What model the UI currently has selected for `provider` -- resolving the
-        "custom" dropdown sentinel to its paired free-text field, same as
-        `initialize_llm_client_from_settings` does at Submit time. Used only to
-        detect drift between the UI and the active client for the banner below;
-        it does not itself configure anything.
-        """
-        provider = (provider or "openai").strip().lower()
-        if provider == "openai":
-            return (
-                openai_custom_model.strip()
-                if openai_model == "custom" and openai_custom_model
-                else openai_model
-            )
-        if provider == "google":
-            return google_model
-        if provider == "openrouter":
-            return (
-                openrouter_custom_model.strip()
-                if openrouter_model == "custom" and openrouter_custom_model
-                else openrouter_model
-            )
-        if provider == "nvidia":
-            return nvidia_model
-        if provider == "groq":
-            return (
-                groq_custom_model.strip()
-                if groq_model == "custom" and groq_custom_model
-                else groq_model
-            )
-        if provider == "anthropic":
-            return (
-                anthropic_custom_model.strip()
-                if anthropic_model == "custom" and anthropic_custom_model
-                else anthropic_model
-            )
-        if provider == "local":
-            return llm_model
-        return None
-
-    @app.callback(
-        Output("active-llm-banner", "children"),
-        [
-            Input("llm-settings-store", "data"),
-            Input("llm-config-status", "children"),
-            Input("llm-save-status", "children"),
-            Input("llm-provider-selector", "value"),
-            Input("openai-model-selector", "value"),
-            Input("openai-custom-model-input", "value"),
-            Input("google-model-selector", "value"),
-            Input("openrouter-model-selector", "value"),
-            Input("openrouter-custom-model-input", "value"),
-            Input("nvidia-model-selector", "value"),
-            Input("groq-model-selector", "value"),
-            Input("groq-custom-model-input", "value"),
-            Input("anthropic-model-selector", "value"),
-            Input("anthropic-custom-model-input", "value"),
-            Input("llm-model-input", "value"),
-        ],
-        prevent_initial_call=False,
-    )
-    def show_active_llm_banner(
-        _store,
-        verify_status,
-        _save_status,
-        selected_provider,
-        openai_model,
-        openai_custom_model,
-        google_model,
-        openrouter_model,
-        openrouter_custom_model,
-        nvidia_model,
-        groq_model,
-        groq_custom_model,
-        anthropic_model,
-        anthropic_custom_model,
-        llm_model,
-    ):
-        is_active = llm_client.client or llm_client.anthropic_client
-        active_provider = llm_client.provider if is_active else None
-
-        if is_active:
-            is_ui_verified = isinstance(verify_status, str) and verify_status.startswith("✅")
-            source_text = "Verified via UI" if is_ui_verified else "Loaded from server environment"
-
-            provider_differs = bool(selected_provider) and selected_provider != active_provider
-            selected_model = _selected_model_for_provider(
-                selected_provider,
-                openai_model,
-                openai_custom_model,
-                google_model,
-                openrouter_model,
-                openrouter_custom_model,
-                nvidia_model,
-                groq_model,
-                groq_custom_model,
-                anthropic_model,
-                anthropic_custom_model,
-                llm_model,
-            )
-            model_differs = (
-                not provider_differs
-                and selected_model
-                and selected_model != "custom"
-                and selected_model != llm_client.model
-            )
-
-            # Selected provider or model differs from what's actually active → pending warning.
-            # Without this, changing the model dropdown left the banner claiming the OLD
-            # model was still active until the user clicked Submit/Verify Connection.
-            if provider_differs or model_differs:
-                provider_label = {
-                    "google": "Google Gemini",
-                    "openai": "OpenAI",
-                    "openrouter": "OpenRouter",
-                    "nvidia": "NVIDIA NIM",
-                    "groq": "Groq",
-                    "anthropic": "Anthropic Claude",
-                    "local": "Local Ollama",
-                }.get(selected_provider, (selected_provider or "").title())
-                pending_text = (
-                    f"{provider_label} selected — click Submit or Verify Connection to activate"
-                    if provider_differs
-                    else (
-                        f"{selected_model} selected — click Submit or Verify Connection to activate"
-                    )
-                )
-                return dbc.Alert(
-                    [
-                        html.Span("🟡 ", style={"fontSize": "0.9rem"}),
-                        html.Strong("Active: "),
-                        html.Span(f"{active_provider.title()} / {llm_client.model}"),
-                        html.Br(),
-                        html.Small(pending_text, className="text-muted"),
-                    ],
-                    color="warning",
-                    className="py-2 px-3 mb-0",
-                    style={"fontSize": "0.85rem"},
-                )
-
-            return dbc.Alert(
-                [
-                    html.Span("🟢 ", style={"fontSize": "0.9rem"}),
-                    html.Strong("Active: "),
-                    html.Span(f"{active_provider.title()} / {llm_client.model}"),
-                    html.Br(),
-                    html.Small(source_text, className="text-muted"),
-                ],
-                color="success",
-                className="py-2 px-3 mb-0",
-                style={"fontSize": "0.85rem"},
-            )
-        return dbc.Alert(
-            [
-                html.Span("⚪ ", style={"fontSize": "0.9rem"}),
-                html.Strong("No LLM configured"),
-                html.Br(),
-                html.Small("Configure below or set in .env", className="text-muted"),
-            ],
-            color="secondary",
-            className="py-2 px-3 mb-0",
-            style={"fontSize": "0.85rem"},
-        )
+        return keys_output
 
     @app.callback(
         Output("ai-search-toggle", "value"),
@@ -947,7 +700,7 @@ def callbacks(app):
         """
         if llm_client.client or llm_client.anthropic_client:
             return ["enabled"]
-        if isinstance(verify_status, str) and verify_status.startswith("✅"):
+        if isinstance(verify_status, str) and verify_status.startswith("Connected"):
             return ["enabled"]
         return []
 
@@ -1018,7 +771,7 @@ def callbacks(app):
                     ]
                 options = [o for o in options if o["value"] and o["value"] != "unknown"]
                 if options:
-                    return options, f"✅ Found {len(options)} models"
+                    return options, f"{len(options)} models available"
 
             return (
                 no_update,
@@ -1054,7 +807,7 @@ def callbacks(app):
             new_value = current_value
             if current_value not in models and current_value != "custom":
                 new_value = "openai/gpt-4o-mini" if "openai/gpt-4o-mini" in models else models[0]
-            return new_options, f"✅ Found {len(models)} models", new_value
+            return new_options, f"{len(models)} models available", new_value
         except Exception as e:
             logger.error(f"Error fetching OpenRouter models: {_sanitize_error_message(str(e))}")
             return no_update, f"❌ Fetch failed: {_sanitize_error_message(str(e))}", no_update
@@ -1097,7 +850,7 @@ def callbacks(app):
                 if any(o["value"] == current_value for o in options)
                 else options[0]["value"]
             )
-            return options, f"✅ Found {len(options)} models", new_value
+            return options, f"{len(options)} models available", new_value
         except Exception as e:
             logger.error(f"Error fetching NVIDIA NIM models: {_sanitize_error_message(str(e))}")
             return no_update, f"❌ {_sanitize_error_message(str(e))}", no_update
@@ -1252,7 +1005,7 @@ def callbacks(app):
         options = [{"label": m, "value": m} for m in models]
         options.append({"label": "Custom...", "value": "custom"})
         new_value = current_value if current_value in models else models[0]
-        return options, f"✅ Found {len(models)} models", new_value
+        return options, f"{len(models)} models available", new_value
 
     @app.callback(
         [
@@ -1308,7 +1061,55 @@ def callbacks(app):
         options = [{"label": m, "value": m} for m in models]
         options.append({"label": "Custom...", "value": "custom"})
         new_value = current_value if current_value in models else models[0]
-        return options, f"✅ Found {len(models)} models", new_value
+        return options, f"{len(models)} models available", new_value
+
+    def _selected_model_for_provider(
+        provider,
+        openai_model,
+        openai_custom_model,
+        google_model,
+        openrouter_model,
+        openrouter_custom_model,
+        nvidia_model,
+        groq_model,
+        groq_custom_model,
+        anthropic_model,
+        anthropic_custom_model,
+        llm_model,
+    ):
+        """Resolve custom model names for chat and relation verifier defaults."""
+        provider = (provider or "openai").strip().lower()
+        if provider == "openai":
+            return (
+                openai_custom_model.strip()
+                if openai_model == "custom" and openai_custom_model
+                else openai_model
+            )
+        if provider == "google":
+            return google_model
+        if provider == "openrouter":
+            return (
+                openrouter_custom_model.strip()
+                if openrouter_model == "custom" and openrouter_custom_model
+                else openrouter_model
+            )
+        if provider == "nvidia":
+            return nvidia_model
+        if provider == "groq":
+            return (
+                groq_custom_model.strip()
+                if groq_model == "custom" and groq_custom_model
+                else groq_model
+            )
+        if provider == "anthropic":
+            return (
+                anthropic_custom_model.strip()
+                if anthropic_model == "custom" and anthropic_custom_model
+                else anthropic_model
+            )
+        if provider == "local":
+            return llm_model
+        return None
 
     def _default_main_model_options(main_provider, override_provider, *model_fields):
         """Shared body for the two "default to main provider's model" sync
@@ -1425,7 +1226,7 @@ def callbacks(app):
         if current_value not in models and current_value != "custom":
             new_value = "gpt-4o-mini" if "gpt-4o-mini" in models else models[0]
 
-        status = f"✅ {'Auto-synced' if auto else 'Found'} {len(models)} models"
+        status = f"{len(models)} models available"
         return new_options, status, new_value
 
     def _build_google_model_options(api_key, current_value, auto=False):
@@ -1445,7 +1246,7 @@ def callbacks(app):
         new_value = current_value
         if current_value not in models:
             new_value = models[0]
-        status = f"✅ {'Auto-synced' if auto else 'Found'} {len(models)} Gemini models"
+        status = f"{len(models)} Gemini models available"
         return new_options, status, new_value
 
     @app.callback(
@@ -1551,261 +1352,6 @@ def callbacks(app):
             return no_update, f"❌ Auto-sync failed: {_sanitize_error_message(str(e))}", no_update
 
     @app.callback(
-        Output("llm-save-status", "children"),
-        Input("save-llm-config-btn", "n_clicks"),
-        [
-            State("llm-provider-selector", "value"),
-            State("openai-api-key-input", "value"),
-            State("openai-model-selector", "value"),
-            State("openai-custom-model-input", "value"),
-            State("google-api-key-input", "value"),
-            State("google-model-selector", "value"),
-            State("google-safety-setting", "value"),
-            State("llm-base-url-input", "value"),
-            State("llm-model-input", "value"),
-            State("openrouter-api-key-input", "value"),
-            State("openrouter-model-selector", "value"),
-            State("openrouter-custom-model-input", "value"),
-            State("nvidia-api-key-input", "value"),
-            State("nvidia-nim-base-url-input", "value"),
-            State("nvidia-model-selector", "value"),
-            State("groq-api-key-input", "value"),
-            State("groq-model-selector", "value"),
-            State("groq-custom-model-input", "value"),
-            State("anthropic-api-key-input", "value"),
-            State("anthropic-model-selector", "value"),
-            State("anthropic-custom-model-input", "value"),
-        ],
-        prevent_initial_call=True,
-    )
-    def save_llm_configuration(
-        n_clicks,
-        provider,
-        openai_api_key,
-        openai_model,
-        openai_custom_model,
-        google_api_key,
-        google_model,
-        google_safety_setting,
-        local_base_url,
-        local_model,
-        openrouter_api_key,
-        openrouter_model,
-        openrouter_custom_model,
-        nvidia_api_key,
-        nvidia_nim_base_url,
-        nvidia_model,
-        groq_api_key,
-        groq_model,
-        groq_custom_model,
-        anthropic_api_key,
-        anthropic_model,
-        anthropic_custom_model,
-    ):
-        if not n_clicks:
-            return ""
-        if os.getenv("NETMEDEX_ALLOW_WEB_ENV_WRITE", "false").lower() not in {
-            "1",
-            "true",
-            "yes",
-        }:
-            return (
-                "⚠️ Saving server .env from the web UI is disabled. "
-                "Use the current session fields or set NETMEDEX_ALLOW_WEB_ENV_WRITE=true for trusted local use."
-            )
-        try:
-            env_path = Path(__file__).resolve().parents[2] / ".env"
-            env_vars = {}
-            if env_path.exists():
-                with open(env_path) as f:
-                    for line in f:
-                        line = line.strip()
-                        if line and not line.startswith("#") and "=" in line:
-                            key, value = line.split("=", 1)
-                            env_vars[key.strip()] = value.strip()
-
-            env_vars["LLM_PROVIDER"] = provider
-            if provider == "openai":
-                env_openai_key = os.getenv("OPENAI_API_KEY", "").strip()
-                if env_openai_key == "local-dummy-key":
-                    env_openai_key = ""
-                openai_api_key = (openai_api_key or "").strip() or env_openai_key
-                if not openai_api_key or not openai_api_key.startswith("sk-"):
-                    return "⚠️ Please enter a valid OpenAI API key before saving"
-                model = (
-                    openai_custom_model.strip()
-                    if openai_model == "custom" and openai_custom_model
-                    else (openai_model or "gpt-4o-mini")
-                )
-                model = normalize_model_for_provider("openai", model)
-                env_vars["OPENAI_API_KEY"] = openai_api_key
-                env_vars["OPENAI_BASE_URL"] = OPENAI_BASE_URL
-                env_vars["OPENAI_MODEL"] = model
-                env_vars["EMBEDDING_MODEL"] = "text-embedding-3-small"
-            elif provider == "google":
-                if not google_api_key:
-                    return "⚠️ Please enter Gemini API key before saving"
-                # Keep provider-specific keys separate.
-                env_vars["GEMINI_API_KEY"] = google_api_key
-                env_vars["OPENAI_BASE_URL"] = GEMINI_OPENAI_BASE_URL
-                env_vars["GOOGLE_MODEL"] = google_model or "gemini-1.5-pro"
-                env_vars["OPENAI_MODEL"] = google_model or "gemini-1.5-pro"
-                env_vars["EMBEDDING_MODEL"] = "text-embedding-004"
-                env_vars["GOOGLE_SAFETY_SETTING"] = google_safety_setting or "medium"
-            elif provider == "openrouter":
-                if not openrouter_api_key:
-                    return "⚠️ Please enter OpenRouter API key before saving"
-                model = (
-                    openrouter_custom_model.strip()
-                    if openrouter_model == "custom" and openrouter_custom_model
-                    else (openrouter_model or "openai/gpt-4o-mini")
-                )
-                model = normalize_model_for_provider("openrouter", model)
-                env_vars["OPENROUTER_API_KEY"] = openrouter_api_key
-                env_vars["OPENROUTER_MODEL"] = model
-                env_vars["OPENAI_BASE_URL"] = OPENROUTER_BASE_URL
-                env_vars["OPENAI_MODEL"] = model
-                env_vars["EMBEDDING_MODEL"] = "text-embedding-3-small"
-            elif provider == "nvidia":
-                nvidia_api_key = nvidia_api_key or os.getenv("NVIDIA_API_KEY", "").strip()
-                if not nvidia_api_key:
-                    return "⚠️ Please enter NVIDIA API key before saving"
-                nim_base_url = (nvidia_nim_base_url or NVIDIA_NIM_BASE_URL).rstrip("/")
-                nim_model = nvidia_model or "meta/llama-3.1-70b-instruct"
-                env_vars["NVIDIA_API_KEY"] = nvidia_api_key
-                env_vars["NVIDIA_NIM_BASE_URL"] = nim_base_url
-                env_vars["NVIDIA_NIM_MODEL"] = nim_model
-                env_vars["OPENAI_BASE_URL"] = nim_base_url
-                env_vars["OPENAI_MODEL"] = nim_model
-                env_vars["EMBEDDING_MODEL"] = "NV-Embed-QA"
-            elif provider == "groq":
-                groq_api_key = groq_api_key or os.getenv("GROQ_API_KEY", "").strip()
-                if not groq_api_key:
-                    return "⚠️ Please enter a Groq API key before saving"
-                model = (
-                    groq_custom_model.strip()
-                    if groq_model == "custom" and groq_custom_model
-                    else (groq_model or "llama-3.3-70b-versatile")
-                )
-                env_vars["GROQ_API_KEY"] = groq_api_key
-                env_vars["GROQ_MODEL"] = model
-                env_vars["OPENAI_BASE_URL"] = GROQ_BASE_URL
-                env_vars["OPENAI_MODEL"] = model
-                env_vars["EMBEDDING_MODEL"] = "text-embedding-3-small"
-            elif provider == "anthropic":
-                anthropic_api_key = anthropic_api_key or os.getenv("ANTHROPIC_API_KEY", "").strip()
-                if not anthropic_api_key:
-                    return "⚠️ Please enter an Anthropic API key before saving"
-                model = (
-                    anthropic_custom_model.strip()
-                    if anthropic_model == "custom" and anthropic_custom_model
-                    else (anthropic_model or "claude-sonnet-4-6")
-                )
-                env_vars["ANTHROPIC_API_KEY"] = anthropic_api_key
-                env_vars["ANTHROPIC_MODEL"] = model
-                env_vars["OPENAI_MODEL"] = model
-            else:
-                if not local_base_url or not local_model:
-                    return "⚠️ Please enter both base URL and model name before saving"
-                resolved_local_url = _normalize_local_base_url(local_base_url)
-                env_vars["LOCAL_LLM_API_KEY"] = "local-dummy-key"
-                env_vars["LOCAL_LLM_BASE_URL"] = resolved_local_url
-                env_vars["LOCAL_LLM_MODEL"] = local_model
-                # Do NOT overwrite real OPENAI_API_KEY with local-dummy-key.
-                if env_vars.get("OPENAI_API_KEY") == "local-dummy-key":
-                    env_vars.pop("OPENAI_API_KEY", None)
-                env_vars["OPENAI_BASE_URL"] = resolved_local_url
-                env_vars["OPENAI_MODEL"] = local_model
-                env_vars["EMBEDDING_MODEL"] = "nomic-embed-text"
-
-            _LLM_KEYS = {
-                "LLM_PROVIDER",
-                "OPENAI_API_KEY",
-                "OPENROUTER_API_KEY",
-                "GEMINI_API_KEY",
-                "GROQ_API_KEY",
-                "NVIDIA_API_KEY",
-                "NVIDIA_NIM_BASE_URL",
-                "NVIDIA_NIM_MODEL",
-                "ANTHROPIC_API_KEY",
-                "ANTHROPIC_MODEL",
-                "OPENAI_BASE_URL",
-                "OPENAI_MODEL",
-                "OPENROUTER_MODEL",
-                "GOOGLE_MODEL",
-                "EMBEDDING_MODEL",
-                "GOOGLE_SAFETY_SETTING",
-                "LOCAL_LLM_API_KEY",
-                "LOCAL_LLM_BASE_URL",
-                "LOCAL_LLM_MODEL",
-                "GROQ_MODEL",
-            }
-            with open(env_path, "w") as f:
-                f.write("# NetMedEx LLM Configuration\n")
-                for key in [
-                    "LLM_PROVIDER",
-                    "OPENAI_API_KEY",
-                    "OPENROUTER_API_KEY",
-                    "GEMINI_API_KEY",
-                    "GROQ_API_KEY",
-                    "GROQ_MODEL",
-                    "ANTHROPIC_API_KEY",
-                    "ANTHROPIC_MODEL",
-                    "NVIDIA_API_KEY",
-                    "OPENAI_BASE_URL",
-                    "OPENAI_MODEL",
-                    "OPENROUTER_MODEL",
-                    "GOOGLE_MODEL",
-                    "EMBEDDING_MODEL",
-                    "GOOGLE_SAFETY_SETTING",
-                    "LOCAL_LLM_API_KEY",
-                    "LOCAL_LLM_BASE_URL",
-                    "LOCAL_LLM_MODEL",
-                    "NVIDIA_NIM_BASE_URL",
-                    "NVIDIA_NIM_MODEL",
-                ]:
-                    if key in env_vars:
-                        f.write(f"{key}={env_vars[key]}\n")
-                other_vars = {k: v for k, v in env_vars.items() if k not in _LLM_KEYS}
-                if other_vars:
-                    f.write("\n# Other Configuration\n")
-                    for key, value in other_vars.items():
-                        f.write(f"{key}={value}\n")
-            os.chmod(env_path, 0o600)
-
-            from webapp.llm import initialize_llm_client_from_settings
-
-            initialize_llm_client_from_settings(
-                llm_client,
-                provider=provider,
-                openai_api_key=openai_api_key,
-                openai_model=openai_model,
-                openai_custom_model=openai_custom_model,
-                google_api_key=google_api_key,
-                google_model=google_model,
-                google_safety_setting=google_safety_setting,
-                local_base_url=local_base_url,
-                local_model=local_model,
-                openrouter_api_key=openrouter_api_key,
-                openrouter_model=openrouter_model,
-                openrouter_custom_model=openrouter_custom_model,
-                nvidia_api_key=nvidia_api_key,
-                nvidia_nim_base_url=nvidia_nim_base_url,
-                nvidia_model=nvidia_model,
-                groq_api_key=groq_api_key,
-                groq_model=groq_model,
-                groq_custom_model=groq_custom_model,
-                anthropic_api_key=anthropic_api_key,
-                anthropic_model=anthropic_model,
-                anthropic_custom_model=anthropic_custom_model,
-            )
-
-            return f"✅ LLM settings saved to {env_path.name} ({provider})"
-        except Exception as e:
-            logger.error(f"Failed to save LLM configuration: {_sanitize_error_message(str(e))}")
-            return f"❌ Failed to save settings: {str(e)}"
-
-    @app.callback(
         [
             Output("groq-model-selector", "options", allow_duplicate=True),
             Output("groq-model-fetch-status", "children", allow_duplicate=True),
@@ -1829,7 +1375,7 @@ def callbacks(app):
             new_options = [{"label": m, "value": m} for m in models]
             if not any(m == current_value for m in models):
                 current_value = models[0] if models else dash.no_update
-            return new_options, f"✅ Found {len(models)} models", current_value
+            return new_options, f"{len(models)} models available", current_value
         except Exception as e:
             logger.error(f"Error fetching Groq models: {_sanitize_error_message(str(e))}")
             return dash.no_update, "❌ Error: Could not connect", dash.no_update
@@ -1858,7 +1404,7 @@ def callbacks(app):
             new_options = [{"label": m, "value": m} for m in models]
             new_options.append({"label": "Custom Model...", "value": "custom"})
             new_value = current_value if any(m == current_value for m in models) else models[0]
-            return new_options, f"✅ Found {len(models)} models", new_value
+            return new_options, f"{len(models)} models available", new_value
         except Exception as e:
             logger.error(f"Error fetching Anthropic models: {_sanitize_error_message(str(e))}")
             return dash.no_update, f"❌ Error: {_sanitize_error_message(str(e))}", dash.no_update

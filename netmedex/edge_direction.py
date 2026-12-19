@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 
-def edge_source_node(G, node_1, node_2, edge_data: dict | None = None):
+def edge_source_node(G, node_1, node_2, edge_data: dict | None = None, source_id: str | None = None):
     """Which endpoint a directed edge starts from, or None when unknown.
 
     `source_id` normally is one of the endpoints. In graphs saved before the
@@ -13,12 +13,12 @@ def edge_source_node(G, node_1, node_2, edge_data: dict | None = None):
     endpoint's aliases."""
     if edge_data is None:
         edge_data = G.edges[node_1, node_2]
-    source_id = edge_data.get("source_id")
-    if source_id is None:
+    resolved_source_id = source_id if source_id is not None else edge_data.get("source_id")
+    if resolved_source_id is None:
         return None
-    if source_id in (node_1, node_2):
-        return source_id
-    sid = str(source_id)
+    if resolved_source_id in (node_1, node_2):
+        return resolved_source_id
+    sid = str(resolved_source_id)
     suffix = sid.rsplit("_", 1)[-1].lower() if "_" in sid else ""
     by_type = [n for n in (node_1, node_2) if str(G.nodes[n].get("type", "")).lower() == suffix]
     if len(by_type) == 1:

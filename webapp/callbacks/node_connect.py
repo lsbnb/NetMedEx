@@ -4,7 +4,7 @@ For a large knowledge graph the view can start with only its core entities
 (graph.graph["initial_view"] == "anchors"). A user then names an entity --
 any of the full graph's nodes, not just those on screen -- and its best path
 to each core node within a hop limit is added to the view. Path cost favours
-fewer hops and edges backed by more papers, and penalises detours through
+fewer hops and edges backed by more papers, and excludes detours through
 generic hubs (a two-hop link via "patient" or "inflammation" says little), so
 the paths shown are the informative ones.
 """
@@ -25,7 +25,8 @@ from netmedex.cytoscape_js import (
     create_cytoscape_node,
 )
 from netmedex.edge_direction import edge_source_node
-from netmedex.question_focus import find_question_anchors, is_generic_node, is_generic_species
+from netmedex.path_discovery import directional_events
+from netmedex.question_focus import find_question_anchors, is_generic_intermediate
 from netmedex.relation_types import get_relation_display_name, is_directional_relation
 from netmedex.utils import generate_stable_id
 from webapp.callbacks.graph_update import get_layout_config
@@ -90,15 +91,16 @@ def _edge_cost(G, root):
     """Cost of an edge on a path grown from ``root`` (a core node)."""
 
     def cost(u, v, data):
+        # Reject departure only, so an explicitly requested endpoint is reachable.
+        if u != root and (
+            G.nodes[u].get("type") in NEVER_INTERMEDIATE_TYPES or is_generic_intermediate(G.nodes[u], u)
+        ):
+            return None
         support = len(data.get("relations") or {}) or 1
         c = 1.0 + 1.0 / support
         for x in (u, v):
             if x == root:
                 continue
-            if G.nodes[x].get("type") in NEVER_INTERMEDIATE_TYPES:
-                return None  # hide edge
-            if is_generic_species(G.nodes[x], x) or (is_generic_node(G.nodes[x], x) and G.degree(x) >= 5):
-                c += 8.0
             c += HUB_PENALTY * math.log1p(G.degree(x))
         return c
 
@@ -178,7 +180,7 @@ def find_bridge_paths(
     scored_two_hop: list[tuple[float, str, list]] = []
 
     for b in common_neighbors:
-        if G.nodes[b].get("type") in NEVER_INTERMEDIATE_TYPES or is_generic_node(G.nodes[b], b):
+        if G.nodes[b].get("type") in NEVER_INTERMEDIATE_TYPES or is_generic_intermediate(G.nodes[b], b):
             continue
         c1 = edge_cost(u, b, G.edges[u, b])
         c2 = edge_cost(b, v, G.edges[b, v])
@@ -391,18 +393,31 @@ def hop_arrow(G, u, v) -> tuple[str, str]:
     return " — ", f"{name(u)} {shown} {name(v)}"
 
 
-def chain_label(G, path) -> tuple[str, str]:
+def chain_label(G, path, *, event_details=False) -> tuple[str, str]:
     """Path label with each hop's real direction, and its relations for a tooltip."""
     label, hops = str(G.nodes[path[0]].get("name", path[0])), []
     for u, v in zip(path, path[1:]):  # noqa: B905
         arrow, desc = hop_arrow(G, u, v)
+        if event_details and G.has_edge(u, v):
+            forward, reverse = directional_events(G.edges[u, v], u, v)
+            if forward or reverse:
+                left, right = (str(G.nodes[n].get("name", n)) for n in (u, v))
+                arrow = " ↔ " if forward and reverse else " → " if forward else " ← "
+                statements = []
+                for source, target, events in ((left, right, forward), (right, left, reverse)):
+                    for relation in sorted({r for r, _ in events}):
+                        papers = [p for r, p in events if r == relation]
+                        refs = ", ".join(papers[:3]) + ("…" if len(papers) > 3 else "")
+                        statements.append(f"{source} {relation} {target} (PMID {refs})")
+                desc = " / ".join(statements)
         label += arrow + str(G.nodes[v].get("name", v))
         hops.append(desc)
     return label, "; ".join(hops)
 
 
 def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: list[dict], shown_ids: dict,
-                                    all_active: bool = True, bridge_addition: bool = False):
+                                    all_active: bool = True, bridge_addition: bool = False,
+                                    path_evidence: dict | None = None, include_all: bool = True):
     """Build structured ``twohop-highlight-paths`` payloads and clickable ``.path-focus-btn`` pills."""
     cy_id_for = lambda n: (  # noqa: E731
         shown_ids.get(n) or shown_ids.get(str(n)) or generate_stable_id(f"node_{n}")
@@ -447,7 +462,7 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
 
     extra_attrs = {"data-bridge-addition": "true"} if bridge_addition else {}
     pills = []
-    if len(highlight_paths) > 1:
+    if include_all and len(highlight_paths) > 1:
         pills.append(
             html.Button(
                 [
@@ -469,9 +484,44 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
                 },
             )
         )
+    excerpts = []
     for item in highlight_paths:
         raw_path = [by_str.get(r, r) for r in item["raw"]]
-        label, relations = chain_label(G, raw_path)
+        label, relations = chain_label(G, raw_path, event_details=path_evidence is not None)
+        if path_evidence is not None:
+            record = path_evidence[tuple(raw_path)]
+            count = record["quoted_hops"]
+            support = record.get("endpoint_support")
+            if support:
+                node = support["node"]
+                name = G.nodes[node].get("name", node)
+                label += f" · {support['side']} · {support['papers']} papers"
+                relations += (f"\n{support['papers']} papers mention {name} together with the "
+                              f"{support['side'].lower()} node. This count applies to one edge only.")
+            else:
+                label += f" · {count}/{item['hop_count']} quoted"
+            if record.get("text_support"):
+                label += " · cross-paper"
+                relations += "\nEach step has a same-sentence co-mention. Direction is unverified."
+                steps = []
+                for i, hit in enumerate(record["text_support"]):
+                    left, right = item["names"][i:i + 2]
+                    steps.append(html.Li([
+                        f"{left} — {right} · ",
+                        html.A(f"PMID {hit['pmid']}", href=f"https://pubmed.ncbi.nlm.nih.gov/{hit['pmid']}/",
+                               target="_blank", rel="noopener noreferrer", title=hit["source"]),
+                        html.Div(hit["sentence"]),
+                    ]))
+                excerpts.append(html.Details([
+                    html.Summary("Co-mentions · " + " — ".join(item["names"])),
+                    html.Div("Different papers support individual steps. Direction and causality are unverified."),
+                    html.Ol(steps),
+                ], className="w-100 small"))
+            if record["shared_pmids"] and item["hop_count"] > 1:
+                label += " · same paper"
+                relations += "\nCommon PMID " + ", ".join(record["shared_pmids"][:5])
+            if not support:
+                relations += "\nCounts forward steps with aligned quotes. Canvas edges show the primary relation."
         pills.append(
             html.Button(
                 [
@@ -491,7 +541,7 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
                 },
             )
         )
-    return highlight_paths, html.Div(pills, className="d-flex flex-wrap mt-1") if pills else None
+    return highlight_paths, html.Div(pills + excerpts, className="d-flex flex-wrap mt-1") if pills else None
 
 
 def _select_core_anchors(
