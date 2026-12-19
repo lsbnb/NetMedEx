@@ -123,9 +123,13 @@ Open **NEXIA** on the right edge of the graph. [Connect a model](#connect-a-mode
 
 For the autophagy route, try this question.
 
-> For each step in the highlighted path, list the PMIDs and quote the supporting sentences. Which papers cover both steps? Flag any step supported only by co-mention.
+> Which papers cover both steps of the highlighted path? Do they establish direction?
 
-**How to check the answer.** NEXIA uses the selected node IDs to look up each edge, its recorded relation, PMIDs and any stored quotations. In this example, [PMID 34644456](https://pubmed.ncbi.nlm.nih.gov/34644456/) appears on both edges. Both are symmetric co-mentions with no stored directional quotation. That explains the **0/2 quoted** label even though the edges share a paper.
+![Expanded NEXIA example answer with five shared PMIDs, a table comparing the two steps and buttons to highlight the three entities in Graph](docs/img/readme/nexia-answer.png)
+
+*This example answer was written for the guide using the sample graph and displayed in NEXIA. The sidebar excerpt below shows the same exchange. Live model replies vary.*
+
+**How to check the answer.** The graph records five PMIDs on both edges, including [PMID 34644456](https://pubmed.ncbi.nlm.nih.gov/34644456/). Both edges are symmetric co-mentions without a stored directional quotation. That explains the **0/2 quoted** label. Open a PMID to review the paper, then select **autophagy** under **Highlight Entity in Network** to locate the intermediate on the graph.
 
 ### From an answer back to the graph
 
@@ -140,9 +144,9 @@ Open the gear under **NEXIA** and choose **AI Connection**. Select OpenAI, Anthr
 
 For server configuration, see [`.env.example`](.env.example). Keep credentials out of version control. **Save as server default** writes the verified settings, including the key, to the server's `.env`. Leave `NETMEDEX_ALLOW_WEB_ENV_WRITE` disabled on shared deployments. The loopback check does not authenticate administrators.
 
-| Connect a model | Prepare a question about the highlighted path |
+| Connect a model | NEXIA sidebar with the question and reply excerpt |
 | --- | --- |
-| ![AI Connection showing provider choices, model selection and Test & Connect](docs/img/readme/connection.png) | ![NEXIA with full network scope and a draft question asking for quotations and PMIDs for the highlighted path](docs/img/readme/nexia.png) |
+| ![AI Connection showing provider choices, model selection and Test & Connect](docs/img/readme/connection.png) | ![NEXIA showing the question, five shared PMIDs and an excerpt of the example answer](docs/img/readme/nexia.png) |
 
 ### Resume or share a session
 
