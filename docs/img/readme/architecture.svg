@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1280" viewBox="0 0 1080 1280" role="img" aria-labelledby="title desc">
+<title id="title">NetMedEx from user question to evidence review</title>
+<desc id="desc">AI Search optimizes a question into a PubTator3 Boolean query. The annotated literature becomes a network. NEXIA combines text and graph retrieval and links answers back to the graph and follow-up searches.</desc>
+<rect width="1080" height="1280" fill="#fff" rx="22"/>
+<g font-family="Lato, Arial, sans-serif">
+<rect x="12" y="12" width="1056" height="403" fill="#EDF5FF" stroke="#BDD6F1" stroke-width="1.5" rx="22"/>
+<rect x="40" y="30" width="48" height="35" fill="#1559A1" stroke="none" stroke-width="1.5" rx="10"/>
+<text x="64" y="55" font-size="21" font-weight="700" fill="white" text-anchor="middle">01</text>
+<text x="104" y="57" font-size="30" font-weight="700" fill="#1559A1" text-anchor="start">Search</text>
+<text x="1036" y="55" font-size="20" font-weight="700" fill="#1559A1" text-anchor="end">Natural language to PubTator3</text>
+<rect x="42" y="82" width="996" height="62" fill="white" stroke="#BAD3EE" stroke-width="1.5" rx="14"/>
+<text x="65" y="121" font-size="22" font-weight="700" fill="#1559A1" text-anchor="start">User question</text>
+<path d="M330 95v36" stroke="#BAD3EE" stroke-width="2"/>
+<text x="353" y="121" font-size="21" font-weight="400" fill="#132F46" text-anchor="start">How is metformin related to breast cancer?</text>
+<path d="M540 144 V158" fill="none" stroke="#1559A1" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M533 155h14l-7 10Z" fill="#1559A1"/>
+<rect x="42" y="165" width="996" height="62" fill="white" stroke="#BAD3EE" stroke-width="1.5" rx="14"/>
+<text x="65" y="204" font-size="22" font-weight="700" fill="#1559A1" text-anchor="start">AI Search</text>
+<path d="M330 178v36" stroke="#BAD3EE" stroke-width="2"/>
+<text x="353" y="204" font-size="21" font-weight="400" fill="#132F46" text-anchor="start">The LLM selects key terms and optimizes the query.</text>
+<path d="M540 227 V241" fill="none" stroke="#1559A1" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M533 238h14l-7 10Z" fill="#1559A1"/>
+<rect x="42" y="248" width="996" height="62" fill="white" stroke="#BAD3EE" stroke-width="1.5" rx="14"/>
+<text x="65" y="287" font-size="22" font-weight="700" fill="#1559A1" text-anchor="start">PubTator3 Boolean query</text>
+<path d="M330 261v36" stroke="#BAD3EE" stroke-width="2"/>
+<text x="353" y="287" font-size="21" font-weight="400" fill="#132F46" text-anchor="start">&quot;metformin&quot; AND &quot;breast cancer&quot;</text>
+<path d="M540 310 V324" fill="none" stroke="#1559A1" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M533 321h14l-7 10Z" fill="#1559A1"/>
+<rect x="42" y="331" width="996" height="62" fill="white" stroke="#BAD3EE" stroke-width="1.5" rx="14"/>
+<text x="65" y="370" font-size="22" font-weight="700" fill="#1559A1" text-anchor="start">PubTator3 API</text>
+<path d="M330 344v36" stroke="#BAD3EE" stroke-width="2"/>
+<text x="353" y="370" font-size="21" font-weight="400" fill="#132F46" text-anchor="start">Retrieve articles, PMIDs and annotated biomedical entities.</text>
+<rect x="12" y="437" width="1056" height="498" fill="#EBF8F4" stroke="#ABDCD0" stroke-width="1.5" rx="22"/>
+<rect x="40" y="455" width="48" height="35" fill="#00685E" stroke="none" stroke-width="1.5" rx="10"/>
+<text x="64" y="480" font-size="21" font-weight="700" fill="white" text-anchor="middle">02</text>
+<text x="104" y="482" font-size="30" font-weight="700" fill="#00685E" text-anchor="start">Graph</text>
+<text x="1036" y="480" font-size="20" font-weight="700" fill="#00685E" text-anchor="end">Network exploration and evidence retrieval</text>
+<path d="M540 393 V428" fill="none" stroke="#1559A1" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M533 425h14l-7 10Z" fill="#1559A1"/>
+<rect x="42" y="505" width="996" height="62" fill="white" stroke="#ACDCD2" stroke-width="1.5" rx="14"/>
+<text x="65" y="544" font-size="22" font-weight="700" fill="#00685E" text-anchor="start">Network construction</text>
+<path d="M330 518v36" stroke="#ACDCD2" stroke-width="2"/>
+<text x="353" y="544" font-size="21" font-weight="400" fill="#132F46" text-anchor="start">Parse annotations, weight edges and retain PMID evidence.</text>
+<path d="M540 567 V584" fill="none" stroke="#00685E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M533 581h14l-7 10Z" fill="#00685E"/>
+<rect x="42" y="592" width="996" height="106" fill="white" stroke="#ACDCD2" stroke-width="1.5" rx="14"/>
+<path d="M78 633L120 619L147 655L100 675Z M78 633L147 655 M120 619L100 675" fill="none" stroke="#00685E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="78" cy="633" r="9" fill="#00685E"/>
+<circle cx="120" cy="619" r="8" fill="#00685E"/>
+<circle cx="147" cy="655" r="10" fill="#00685E"/>
+<circle cx="100" cy="675" r="7" fill="#00685E"/>
+<text x="183" y="632" font-size="25" font-weight="700" fill="#00685E" text-anchor="start">Graph and Path Finder</text>
+<text x="183" y="670" font-size="22" font-weight="400" fill="#132F46" text-anchor="start">Select endpoints, compare paths and set the scope in NEXIA.</text>
+<path d="M540 698V724H288 M540 724H792" fill="none" stroke="#00685E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M288 724 V740" fill="none" stroke="#00685E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M281 737h14l-7 10Z" fill="#00685E"/>
+<path d="M792 724 V740" fill="none" stroke="#00685E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M785 737h14l-7 10Z" fill="#00685E"/>
+<rect x="42" y="748" width="486" height="136" fill="white" stroke="#ACDCD2" stroke-width="1.5" rx="14"/>
+<text x="67" y="788" font-size="26" font-weight="700" fill="#00685E" text-anchor="start">Text RAG</text>
+<text x="67" y="825" font-size="22" font-weight="400" fill="#334E63" text-anchor="start">Search abstract embeddings for</text>
+<text x="67" y="855" font-size="22" font-weight="400" fill="#334E63" text-anchor="start">relevant passages and their PMIDs.</text>
+<rect x="552" y="748" width="486" height="136" fill="white" stroke="#ACDCD2" stroke-width="1.5" rx="14"/>
+<text x="577" y="788" font-size="26" font-weight="700" fill="#00685E" text-anchor="start">Graph RAG</text>
+<text x="577" y="825" font-size="22" font-weight="400" fill="#334E63" text-anchor="start">Retrieve related entities, paths and</text>
+<text x="577" y="855" font-size="22" font-weight="400" fill="#334E63" text-anchor="start">the evidence behind each edge.</text>
+<path d="M288 884V910H792V884" fill="none" stroke="#00685E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="12" y="957" width="1056" height="311" fill="#F4F1FF" stroke="#D5CAF7" stroke-width="1.5" rx="22"/>
+<rect x="40" y="975" width="48" height="35" fill="#56409D" stroke="none" stroke-width="1.5" rx="10"/>
+<text x="64" y="1000" font-size="21" font-weight="700" fill="white" text-anchor="middle">03</text>
+<text x="104" y="1002" font-size="30" font-weight="700" fill="#56409D" text-anchor="start">NEXIA</text>
+<text x="1036" y="1000" font-size="20" font-weight="700" fill="#56409D" text-anchor="end">Hybrid RAG and follow-up questions</text>
+<path d="M540 910 V948" fill="none" stroke="#00685E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M533 945h14l-7 10Z" fill="#00685E"/>
+<rect x="42" y="1025" width="996" height="88" fill="#56409D" stroke="none" stroke-width="1.5" rx="14"/>
+<text x="540" y="1060" font-size="24" font-weight="700" fill="white" text-anchor="middle">Combine text and graph evidence with the selected view</text>
+<text x="540" y="1092" font-size="21" font-weight="400" fill="white" text-anchor="middle">The LLM answers the question with links to the supporting papers.</text>
+<path d="M285 1113 V1131" fill="none" stroke="#56409D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M278 1128h14l-7 10Z" fill="#56409D"/>
+<rect x="42" y="1139" width="486" height="111" fill="white" stroke="#D5CAF7" stroke-width="1.5" rx="14"/>
+<text x="64" y="1173" font-size="23" font-weight="700" fill="#56409D" text-anchor="start">Inspect a reply</text>
+<text x="64" y="1206" font-size="21" font-weight="400" fill="#334E63" text-anchor="start">Click a recognized path to highlight</text>
+<text x="64" y="1233" font-size="21" font-weight="400" fill="#334E63" text-anchor="start">its nodes and inspect the edges.</text>
+<path d="M461 1169v-8h-15m6 -6l-6 6 6 6" fill="none" stroke="#00685E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="494" y="1172" font-size="20" font-weight="700" fill="#00685E" text-anchor="middle">02</text>
+<path d="M795 1113 V1131" fill="none" stroke="#56409D" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M788 1128h14l-7 10Z" fill="#56409D"/>
+<rect x="552" y="1139" width="486" height="111" fill="white" stroke="#D5CAF7" stroke-width="1.5" rx="14"/>
+<text x="574" y="1173" font-size="23" font-weight="700" fill="#56409D" text-anchor="start">Supplement a weak link</text>
+<text x="574" y="1206" font-size="21" font-weight="400" fill="#334E63" text-anchor="start">Review and submit a follow-up query</text>
+<text x="574" y="1233" font-size="21" font-weight="400" fill="#334E63" text-anchor="start">to build a new network version.</text>
+<path d="M971 1169v-8h-15m6 -6l-6 6 6 6" fill="none" stroke="#1559A1" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1004" y="1172" font-size="20" font-weight="700" fill="#1559A1" text-anchor="middle">01</text>
+</g></svg>

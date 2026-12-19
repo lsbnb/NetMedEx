@@ -159,31 +159,17 @@ Use **Save** in NEXIA to download an offline HTML report with the conversation, 
 
 ## Architecture
 
-The Dash application and CLI share the Python graph builder. The web application adds interactive views, saved searches and conversation history. NEXIA combines graph traversal with retrieval over the selected literature.
+With **AI Search** enabled, start with a question such as “How is metformin related to breast cancer?” The language model identifies the main concepts, translates them into English when needed and builds a PubTator3 Boolean query. One possible query is `"metformin" AND "breast cancer"`.
 
-```mermaid
-flowchart TD
-    A["Keywords or PMIDs"] --> B["PubTator3 API"]
-    B --> C["Parse annotated articles"]
-    D["PubTator file"] --> C
-    C --> E["Build and weight edges"]
-    E --> F["NetworkX graph with PMID evidence"]
-    G["Saved graph"] --> F
-    F --> H["Graph and Path Finder"]
-    F --> I["Applied evidence scope"]
-    I --> J["Graph and abstract retrieval"]
-    H -->|Current view and paths| K["NEXIA"]
-    J --> K
-    K -->|Click a recognized path| H
-    K -->|User submits a supplement| A
-    F --> L["Network exports"]
-    H --> M["Offline research report"]
-    K --> M
-```
+![A user question becomes a PubTator3 Boolean query through AI Search. Annotated articles form a network. Text RAG and Graph RAG supply evidence to NEXIA, where the user can revisit a path or submit a follow-up search.](docs/img/readme/architecture.svg)
+
+**How NEXIA combines evidence.** Text RAG finds relevant passages in abstracts. Graph RAG follows entities and relationships, including paths selected in Path Finder. Within the applied literature scope, NEXIA combines these sources to answer the question. The return arrows lead to **02 Graph** for checking a path and **01 Search** for a user-approved supplement.
+
+**Other entry points.** The Dash app and CLI share the same graph builder. With AI Search off, you can submit English keywords or PMIDs directly to PubTator3. A PubTator file enters at network construction. A saved graph opens at graph exploration. From there you can export the network or save the graph views and conversation in an offline report.
 
 | Component | Responsibility | Source |
 | --- | --- | --- |
-| Search and ingestion | Fetch annotations, parse files and coordinate web searches | [PubTator client](netmedex/pubtator.py), [parser](netmedex/pubtator_parser.py), [pipeline](webapp/callbacks/pipeline.py) |
+| Search and ingestion | Fetch annotations, parse files and coordinate web searches | [AI query translation](webapp/llm.py), [PubTator client](netmedex/pubtator.py), [parser](netmedex/pubtator_parser.py), [pipeline](webapp/callbacks/pipeline.py) |
 | Network construction | Build the graph, normalize concepts and retain evidence for each edge | [Graph builder](netmedex/graph.py), [normalization](netmedex/normalization.py), [edge evidence](netmedex/edge_evidence.py) |
 | Graph exploration | Render the Cytoscape.js canvas, rank paths and expose supporting passages | [Graph UI](webapp/components/graph.py), [path search](webapp/callbacks/path_search.py), [path discovery](netmedex/path_discovery.py) |
 | NEXIA | Restrict evidence by scope, retrieve graph context and search abstracts using ChromaDB | [Scope](webapp/chat_scope.py), [graph retrieval](netmedex/graph_rag.py), [abstract retrieval](netmedex/rag.py), [chat callbacks](webapp/callbacks/chat_callbacks.py), [path highlighting](webapp/callbacks/chat_path_show.py) |
