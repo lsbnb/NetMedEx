@@ -1,10 +1,12 @@
 # NetMedEx
 
-**Explore biomedical literature as a network and trace each connection back to its sources.**
+**V2.7 · From Questions to Discovery**
+
+Explore biomedical literature as a network and trace each connection back to its sources.
 
 NetMedEx turns PubTator3 annotations into an interactive network. Pick two concepts in **Graph**, compare the routes between them in **Path Finder**, then ask **NEXIA** to check the papers behind each step. Click a recognized path in the answer to highlight it back on the graph.
 
-[Quick start](#quick-start) · [Path Finder](#find-paths-between-two-concepts) · [Network topology](#explore-network-topology) · [NEXIA](#work-with-nexia) · [Architecture](#architecture) · [Command line](#command-line) · [Changelog](CHANGELOG.md)
+[Quick start](#quick-start) · [Path Finder](#find-paths-between-two-concepts) · [Discovery](#review-a-hypothesis) · [Network topology](#explore-network-topology) · [NEXIA](#work-with-nexia) · [Architecture](#architecture) · [Command line](#command-line) · [Changelog](CHANGELOG.md)
 
 ![Path Finder with metformin and the breast cancer pathway as endpoints, a full network of 41 nodes and 154 edges, and a NEXIA example answer citing five PMIDs](docs/img/readme/linked.png)
 
@@ -70,13 +72,35 @@ The web form defaults to **Semantic Analysis**. The CLI defaults to **co-occurre
 Open **Graph → View & Explore → Path Finder (A → B)**. Use this example to investigate which concepts connect metformin to the breast cancer pathway. The [CLI example](#command-line) describes how the graph in the screenshots was built.
 
 1. Set **Start A** to **metformin** (Chemical, `MESH:D008687`) and **End B** to **breast cancer** (Pathway, `map05224`). Check the type and ID when names overlap. For a broader search, enter `@pathway` as an endpoint to consider a group of pathways.
-2. Leave **Via** empty, set **Max hops** to **3** and click **Find Paths**. A hop is one edge. The selector also offers 4 and 5 hops. Use the swap button to explore the reverse direction.
+2. Leave **Via** empty, set **Max hops** to **3** and click **Find Paths**. A hop is one edge. Choose **2** for a single intermediate with **Via**, or **4–5** for wider exploration. Use the swap button to explore the reverse direction.
 3. Select **All (10) Paths** to compare the returned routes in this example. Click an individual result to highlight just that route. If the search adds temporary nodes, **Pin** keeps them when you click **Clear**.
 4. To require an intermediate, choose **autophagy** under **Via** and search again. Use **+** to add a second intermediate and choose **In order** or **Any order**. **Exclude generic intermediates** helps keep broad terms out of the results.
 
 ![Graph panel with metformin and the breast cancer pathway selected as endpoints, three hops allowed and ten routes arranged from left to right](docs/img/readme/comparison.png)
 
 *Pathway Flow places the endpoints on opposite sides. The upper route passes through autophagy. The lower three-hop route passes through cell cycle and cell cycle arrest. Left-to-right placement alone carries no biological direction.*
+
+For a three-column comparison, set **Start** to `@Chemical`, **End** to `@Disease`, **Via** to `@Gene` and **Max hops** to **2**. Click **Find Paths** to arrange matching chemicals on the left, genes in the middle and diseases on the right. Click again to restore the columns after dragging nodes. The columns indicate search order. A co-mention does not establish a causal relationship.
+
+![Seven two-hop paths from two chemicals through three genes to two diseases](docs/img/readme/path-groups.png)
+
+Select a **Via** to choose how **Max hops** applies. **Total hops** (default 3) limits the entire route. **Hops per segment** resets the same limit at each required Via. With 3 hops per segment, A → X → Y → Gene → Z → W → B qualifies. A route with 4 hops before Gene and 2 after it does not. Two Via filters create three segments. Clearing all Via filters restores **Total hops**. Longer routes can reach the search budget, so check the coverage report.
+
+### Inspect the V2.6 ranking
+
+**Question + evidence** is the default in Path Finder. Expand **How are paths ranked?** for the ordering rules, then **View evidence** below any result to check each step, its quotations and linked PMIDs. In the example below, shared papers contain co-mentions and provide no aligned forward quotations.
+
+![V2.6 Path Finder showing the evidence behind an exploratory association](docs/img/readme/path-evidence.png)
+
+| Evidence label | What NetMedEx found in the graph |
+| --- | --- |
+| Evidence-supported steps | Each step has a matching forward relation and aligned quotation. No reverse quotation, opposing regulatory signs or explicit no-effect annotation was flagged. |
+| Potential mechanism | At least one step has a forward quotation. Other steps lack one, or a warning needs review. |
+| Exploratory association | No step has a matching forward quotation. The link may be undirected, unquoted or supported only in reverse. |
+
+The ranking compares these tiers first, then counts distinct terms from the recorded question in intermediate names and aliases, followed by additional matches in article titles. It excludes endpoint terms. Matching uses words already present in the graph and may miss synonyms or translations. Next come the fraction of steps with aligned forward quotes, absence of warnings, and whether one PMID provides forward quotes for every step of a multi-step route. Remaining ties use the Balanced score. Search limits still apply before ranking. **Balanced**, **High Impact** and **Recent** remain available.
+
+Use the labels to prioritize reading. A shared PMID or a fully quoted route alone cannot confirm the entire mechanism. Check the original text, experimental conditions and direction of each relation.
 
 ### Read a path one step at a time
 
@@ -91,11 +115,28 @@ For a path `A → B → C`, check the sources for both steps. The papers may des
 - **Same paper** means at least one PMID supports every step with directional quotations. Even so, the paper may never have tested the complete chain.
 - **Coverage** shows how many candidates the search explored, retained and displayed. Check for truncation before interpreting an empty result.
 
+## Review a hypothesis
+
+Open **NEXIA → Discovery** or use **Graph → View & Explore → Path Finder → Discover hypotheses**. Both open the same review panel alongside the network. Start with a highlighted path, or leave the graph unselected to look for bridges between two to six concepts recognized in the original question. If there are no candidates, use **Find Paths** to select a route. Discovery ranks up to ten candidates by step evidence and question matches. It uses the session graph, including nodes outside the current view.
+
+![V2.7 Discovery panel showing a candidate question, two evidence gaps and separate PubMed checks](docs/img/readme/discovery.png)
+
+1. Select a route. The proposed question follows the node order. Expand each paper count to inspect PMIDs and directional quotes. **Review first** prioritizes a step without a forward quote, then warnings and limited support. Reverse evidence, opposing effects and reported null results are separate flags.
+2. Preview the two queries. **Check PubMed** sends the displayed terms to NCBI. The novelty check looks for all path terms in titles or abstracts. The second query looks for null or opposing language around the priority step. Each search screens up to 100 results, excludes session PMIDs locally and retrieves titles and abstracts for up to five additional papers. Expand a title to check literal sentence matches. PubMed records outside the session may still describe the same study.
+3. Click a step to focus its nodes and click it again to see the route. **Ask NEXIA** submits a question about just this path. Suggested questions fill the composer for editing. Discovery uses papers on consecutive edges within the applied scope and leaves prior conversation out of the model prompt. After a Discovery reply, choose **Show Discovery controls** to reopen the path and evidence checks.
+4. **Research timeline** keeps review notes separate from chat memory. **Report** downloads the combined offline HTML, including network history, chat and Discovery checks. External search results remain separate from model evidence. Switch to **Answer** or **Explore** to leave the preview and restore the previous highlights.
+
+A match can concern a different model, intervention or outcome. Missing results can reflect synonyms, indexing gaps or search limits. Neither a match nor an empty search establishes novelty, causality or contradiction.
+
 ## Explore network topology
 
-![Question focus in the Graph panel with the two query concepts outlined and their neighboring nodes arranged around them](docs/img/readme/overview.png)
+![Question focus with metformin and the breast cancer pathway outlined in orange and five exploratory bridges collapsed below Find Paths](docs/img/readme/overview.png)
 
-*Question focus initially shows 15 of 41 nodes. Path Finder brings two more into view in the example above. Switch to Full network to see every node that passes the current filters.*
+**Question focus** opens with the question entities and their local context. Below **Find Paths**, expand **Exploratory bridges** to inspect candidate two-hop routes. Expanding the list leaves the graph unchanged. Select a route to add it in violet. Use **Undo** on the canvas to remove the latest addition.
+
+The list shows up to **5** candidates per pair for two question entities, **3** for three or four, and **2** for five or more. It uses the same evidence and question criteria, then breaks ties by article support and a penalty for highly connected nodes. For automatically paired entities it compares both directions before displaying the better-supported orientation. To search the full graph for a different pair, select an edge and use **Find Bridges**.
+
+For example, **5 / 5 PMIDs · 5 shared** means five articles are associated with each step and the same five occur on both edges. Shared PMIDs alone cannot establish direction or causality.
 
 | Graph → View & Explore → View & Arrange | Graph → Display & Expand → Advanced |
 | --- | --- |
@@ -111,14 +152,36 @@ For a path `A → B → C`, check the sources for both steps. The papers may des
 
 ## Work with NEXIA
 
+### The animated companion
+
+NEXIA greets you on the search screen, follows the mouse and changes poses as NetMedEx retrieves articles, builds a graph, searches paths and prepares replies. The animation runs locally in the browser. It requires no model connection or ChatGPT Pets installation.
+
+![NEXIA riding a moving wave while the chat prepares a reply](docs/img/readme/nexia-surf.gif)
+
+NEXIA surfs during literature search and while preparing a reply. Click or tap the wave to jump. You can also focus the wave with the keyboard and press **Space**. Click NEXIA on the welcome screen or in the chat header for a surprise jump. Try again for a different hop or a midair wave. While surfing, NEXIA performs a random trick on the board. Neither action submits a question or changes the network.
+
+Choose **NEXIA → ⋯ → Pause animation** to keep the robot still. Choose **Resume animation** to turn motion back on. This preference stays in your browser. When your system requests reduced motion, NEXIA stays still automatically.
+
 ### From the graph to a question
 
-Open **NEXIA** on the right edge of the graph. [Connect a model](#connect-a-model) before sending your first question. Keep the panel docked to see the selected path alongside your conversation.
+Click the **NEXIA** robot above the graph legend to open or restore the assistant. On smaller screens, look near the upper-right edge of the graph. [Connect a model](#connect-a-model) before sending your first question. Keep the panel docked to see the selected path alongside your conversation.
+
+Choose **Answer**, **Explore** or **Discovery** above the input box. Switching modes affects the next question. Each numbered question and its reply stay together with the mode, literature scope and citation count recorded for that turn. Click the question to collapse or reopen it.
+
+For long answers, click the expand icon in the NEXIA header to enter **Reading mode**. Use **Jump to question** to reopen a previous answer. Click the same icon to return to the graph.
+
+Use **Refine question** to bring a candidate path back to Answer as an editable question. An existing draft takes priority.
+
+NEXIA follows the language of each question. For automatic view analysis and Discovery prompts, it uses the original research question. Quoted evidence and biomedical names can remain in the source language.
+
+**Answer** is the default for each session. NEXIA uses the current question, conversation history and applied literature scope. It prioritizes the original research question over the optimized search query when setting the topic. Highlighting a path adds no extra evidence to a focused question. A study or entity on that path can still come up independently through retrieval.
+
+![Explore selected in NEXIA with the autophagy bridge highlighted in violet and five shared PMIDs shown in the sidebar](docs/img/readme/exploratory.png)
 
 | What you want to do | What to select |
 | --- | --- |
-| Check a particular path | Click a Path Finder result, turn on **Use current view** and check the green path count above the input. Ask about “this path” or name a node on it. Click **×** on the notice to skip the highlighted paths for the next message. |
-| Summarize the visible network | Click **Synthesize Answer from View** above the graph. To compare a smaller set of routes, highlight them first. |
+| Check a particular path | Select a path and choose **Explore** above the input box. Check the green path count, then ask about “this path” or name a node on it. Switch back to **Answer** to leave the current view out of subsequent questions. |
+| Summarize the visible network once | Click **Synthesize Answer from View** or **Analyze this network**. In Answer or Explore this uses the current view for one request. Discovery keeps the selected path as its scope. |
 | Restrict the papers searched | Shift-drag over nodes and apply the selection under **Scope**. Clicking a node or changing the layout alone leaves the applied literature scope unchanged. Return to **Full Network** to broaden retrieval. |
 
 For the autophagy route, try this question.
@@ -173,6 +236,7 @@ With **AI Search** enabled, start with a question such as “How is metformin re
 | Network construction | Build the graph, normalize concepts and retain evidence for each edge | [Graph builder](netmedex/graph.py), [normalization](netmedex/normalization.py), [edge evidence](netmedex/edge_evidence.py) |
 | Graph exploration | Render the Cytoscape.js canvas, rank paths and expose supporting passages | [Graph UI](webapp/components/graph.py), [path search](webapp/callbacks/path_search.py), [path discovery](netmedex/path_discovery.py) |
 | NEXIA | Restrict evidence by scope, retrieve graph context and search abstracts using ChromaDB | [Scope](webapp/chat_scope.py), [graph retrieval](netmedex/graph_rag.py), [abstract retrieval](netmedex/rag.py), [chat callbacks](webapp/callbacks/chat_callbacks.py), [path highlighting](webapp/callbacks/chat_path_show.py) |
+| Discovery | Generate path-based questions, compare step evidence, screen outside papers and export a report | [Review and screening](netmedex/discovery.py), [Discovery panel](webapp/components/discovery.py), [callbacks](webapp/callbacks/discovery.py) |
 | Research history | Restore sessions, merge supplemental evidence and export reports | [History](webapp/search_history.py), [supplements](webapp/supplement.py), [graph merge](netmedex/graph_merge.py), [reports](webapp/research_report.py) |
 
 ## Command line
