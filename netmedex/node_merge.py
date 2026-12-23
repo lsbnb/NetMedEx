@@ -39,6 +39,7 @@ import networkx as nx
 
 CONCEPT_TYPES = {"Disease", "Phenotype", "BiologicalProcess", "Pathway", "CellularComponent"}
 _PER_PMID_FIELDS = ("relations", "confidences", "evidences", "mechanism_events")
+_ACRONYM_STOPWORDS = {"of", "the", "and", "in", "for", "to", "with", "by", "on", "at"}
 _MIRNA_NUMBER = re.compile(r"(?:mir|microrna|mirna)[-\s]?(\d+[a-z]?)")
 _MIRNA_KEY_RE = re.compile(
     r"^(?:(?:hsa|mmu|rno|dme|cel|has)[-_])?"
@@ -133,6 +134,13 @@ def merge_into(G: nx.Graph, keep: str, drop: str, reason: str | None = None) -> 
         reasons = dict(kd.get("merge_reasons") or {})
         reasons[str(drop)] = reason
         kd["merge_reasons"] = reasons
+    if reason == "rule:acronym_full_name" and _is_acronym_of(
+        _canonical_key(kd.get("name", "")), _canonical_key(dd.get("name", ""))
+    ):
+        old_name = kd.get("name")
+        if old_name:
+            kd["aliases"] = {a for a in (set(kd.get("aliases") or ()) | {old_name}) if a}
+        kd["name"] = dd["name"]
     if kd.get("source_sessions") or dd.get("source_sessions"):
         merged_sources = list(
             dict.fromkeys(list(kd.get("source_sessions") or ()) + list(dd.get("source_sessions") or ()))
@@ -202,6 +210,103 @@ def _name_groups(G, protected, concepts_only: bool = False) -> list[list[str]]:
             for b, m in buckets.items()
             if len(m) > 1 and (b == "concept" or (b == "Gene" and is_mirna) or not concepts_only)
         ]
+    return groups
+
+
+def _is_acronym_of(short: str, long: str) -> bool:
+    s = _canonical_key(short)
+    l = _canonical_key(long)
+    if not s or not l or len(l) <= len(s) + 2:
+        return False
+    if not re.fullmatch(r"[a-z0-9]{2,8}", s) or sum(c.isalpha() for c in s) < 2:
+        return False
+    words = re.findall(r"[a-z0-9]+", l)
+    if len(words) < 2:
+        return False
+    full_initials = "".join(w[0] for w in words)
+    no_stop_initials = "".join(w[0] for w in words if w not in _ACRONYM_STOPWORDS)
+    return s in (full_initials, no_stop_initials)
+
+
+def _compatible_concept_pair(G: nx.Graph, a: str, b: str) -> bool:
+    ta, tb = G.nodes[a].get("type"), G.nodes[b].get("type")
+    if ta == "Gene" or tb == "Gene":
+        return False
+    if ta == tb:
+        return True
+    if ta in CONCEPT_TYPES and tb in CONCEPT_TYPES:
+        return True
+    if _is_adhoc(G, a) and not _is_adhoc(G, b) and tb in CONCEPT_TYPES:
+        return True
+    if _is_adhoc(G, b) and not _is_adhoc(G, a) and ta in CONCEPT_TYPES:
+        return True
+    return False
+
+
+def _concept_acronym_pairs(G: nx.Graph) -> list[tuple[str, str]]:
+    """Find verified acronym <-> full-name (or mutual-alias) non-Gene concept pairs."""
+    alias_keys = {
+        n: {_canonical_key(a) for a in (G.nodes[n].get("aliases") or ()) if a}
+        for n in G.nodes
+    }
+    by_name = defaultdict(list)
+    for n in G.nodes:
+        if G.nodes[n].get("type") == "Gene":
+            continue
+        k = _canonical_key(_name(G, n))
+        if len(k) >= 2:
+            by_name[k].append(n)
+    pairs: set[tuple[str, str]] = set()
+    for n in G.nodes:
+        if G.nodes[n].get("type") == "Gene":
+            continue
+        na = _canonical_key(_name(G, n))
+        if len(na) < 2:
+            continue
+        for ak in alias_keys[n]:
+            if ak == na or ak not in by_name:
+                continue
+            for m in by_name[ak]:
+                if m == n or not _compatible_concept_pair(G, n, m):
+                    continue
+                nb = ak
+                short_n, long_n = (n, m) if len(na) <= len(nb) else (m, n)
+                ns, nl = (na, nb) if len(na) <= len(nb) else (nb, na)
+                is_acr = _is_acronym_of(ns, nl) and (nl in alias_keys[short_n] or ns in alias_keys[long_n])
+                is_mutual = len(ns) >= 3 and nl in alias_keys[short_n] and ns in alias_keys[long_n]
+                if is_acr or is_mutual:
+                    pairs.add(tuple(sorted((str(n), str(m)))))
+    return sorted(pairs)
+
+
+def _concept_acronym_groups(G: nx.Graph, protected: set[str]) -> list[list[str]]:
+    rank = _keep_rank(G, protected)
+    pairs = _concept_acronym_pairs(G)
+    if not pairs:
+        return []
+    # Map string IDs back to actual graph node keys (in case nodes are non-str).
+    node_by_str = {str(n): n for n in G.nodes}
+    adj: dict[str, set[str]] = defaultdict(set)
+    for a, b in pairs:
+        if a in node_by_str and b in node_by_str:
+            adj[a].add(b)
+            adj[b].add(a)
+    seen: set[str] = set()
+    groups: list[list[str]] = []
+    for start in sorted(adj):
+        if start in seen:
+            continue
+        comp, stack = [], [start]
+        seen.add(start)
+        while stack:
+            cur = stack.pop()
+            comp.append(node_by_str[cur])
+            for nxt in adj[cur]:
+                if nxt not in seen:
+                    seen.add(nxt)
+                    stack.append(nxt)
+        if len(comp) > 1:
+            groups.append(sorted(comp, key=rank, reverse=True))
     return groups
 
 
@@ -310,6 +415,12 @@ def find_duplicate_candidates(
                 else:
                     _add(a, b, "rule:same_canonical_name", 1)
 
+    # 1b. Verified acronym <-> full-name (or mutual-alias) concept pairs
+    node_by_str = {str(n): n for n in G.nodes}
+    for a_str, b_str in _concept_acronym_pairs(G):
+        if a_str in node_by_str and b_str in node_by_str:
+            _add(node_by_str[a_str], node_by_str[b_str], "rule:acronym_full_name", 0)
+
     # 2. Exact alias == name matches (cross-ontology or spelling synonym)
     alias_owners = defaultdict(set)
     for n, d in G.nodes(data=True):
@@ -329,7 +440,9 @@ def find_duplicate_candidates(
     if not include_auto:
         candidates = [
             c for c in candidates
-            if c["reason"] not in ("rule:mirna_variant", "rule:same_canonical_name")
+            if c["reason"] not in (
+                "rule:mirna_variant", "rule:same_canonical_name", "rule:acronym_full_name"
+            )
         ]
     for c in candidates:
         c.pop("_priority", None)
@@ -347,6 +460,7 @@ def merge_duplicate_nodes(
     stats = {"name_groups": 0, "gene_alias_pairs": 0, "nodes_removed": 0}
     steps = [
         ("name_groups", lambda G, p: _name_groups(G, p, concepts_only), "rule:canonical_name"),
+        ("name_groups", _concept_acronym_groups, "rule:acronym_full_name"),
     ]
     if not concepts_only:
         steps.append(("gene_alias_pairs", _gene_alias_pairs, "rule:mutual_alias"))
@@ -355,6 +469,6 @@ def merge_duplicate_nodes(
         for keep, *drops in found:
             for n in drops:
                 merge_into(G, keep, n, reason=reason)
-        stats[key] = len(found)
+        stats[key] += len(found)
         stats["nodes_removed"] += sum(len(g) - 1 for g in found)
     return stats
