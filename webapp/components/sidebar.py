@@ -845,11 +845,11 @@ find_focus_section = _graph_section(
                         html.Div(
                             [
                                 html.Span(
-                                    "Mode",
+                                    "Search",
                                     className="small text-muted me-1",
                                 ),
                                 dbc.Button(
-                                    [html.I(className="bi bi-compass me-1"), "Explore"],
+                                    [html.I(className="bi bi-arrows-expand me-1"), "Broad"],
                                     id="path-mode-explore-btn",
                                     color="primary",
                                     outline=True,
@@ -858,12 +858,12 @@ find_focus_section = _graph_section(
                                     style={"fontSize": "0.78rem"},
                                 ),
                                 dbc.Tooltip(
-                                    "Explore: Follow arrows OFF, Exclude generic OFF, Max hops 3, Rank by Balanced.",
+                                    "Broad search: Follow arrows OFF, Exclude generic OFF, Max hops 3, Rank by Balanced.",
                                     target="path-mode-explore-btn",
                                     placement="top",
                                 ),
                                 dbc.Button(
-                                    [html.I(className="bi bi-shield-check me-1"), "Verify"],
+                                    [html.I(className="bi bi-shield-check me-1"), "Strict"],
                                     id="path-mode-verify-btn",
                                     color="primary",
                                     outline=False,
@@ -872,7 +872,7 @@ find_focus_section = _graph_section(
                                     style={"fontSize": "0.78rem"},
                                 ),
                                 dbc.Tooltip(
-                                    "Verify: Follow arrows ON, Exclude generic ON, Max hops 3, Rank by Question + evidence.",
+                                    "Strict search: Follow arrows ON, Exclude generic ON, Max hops 3, Rank by Question + evidence.",
                                     target="path-mode-verify-btn",
                                     placement="top",
                                 ),

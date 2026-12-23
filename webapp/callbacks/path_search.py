@@ -170,12 +170,12 @@ def format_no_paths_message(
         skipped_note = f"{generic_skipped} generic intermediate {noun} skipped"
         if not tip or "Exclude generic intermediates" not in tip:
             actions.append(
-                f"{skipped_note} — try turning off 'Exclude generic intermediates' (or switch to Explore) to allow broad terms."
+                f"{skipped_note} — try turning off 'Exclude generic intermediates' (or switch to Broad) to allow broad terms."
             )
         else:
             actions[0] = f"{skipped_note}. {actions[0]}"
     elif not actions:
-        actions.append("Try switching to Explore mode, turning off 'Follow arrows', or increasing Max hops.")
+        actions.append("Try switching to Broad search, turning off 'Follow arrows', or increasing Max hops.")
 
     lines = [headline, f"Suggestion: {' '.join(actions)}"]
     if report:
@@ -1707,7 +1707,7 @@ def callbacks(app):
                     rank_mode=r_mode,
                 )
                 if relaxed:
-                    hint = "Undirected/reverse paths exist — try turning off 'Follow arrows', switching to Explore, or swapping A ↔ B."
+                    hint = "Undirected/reverse paths exist — try turning off 'Follow arrows', switching to Broad, or swapping A ↔ B."
             if not hint and len(active_vias) >= 2 and via_ordered:
                 reordered = find_multi_endpoint_paths(
                     G,
@@ -1725,7 +1725,7 @@ def callbacks(app):
                 if reordered:
                     hint = "Paths exist in the reverse Via order — try switching Via order to 'Any order'."
             if not hint and exclude_generic and coverage["generic_skipped"]:
-                hint = "Try turning off 'Exclude generic intermediates' (or switch to Explore) to allow broad terms."
+                hint = "Try turning off 'Exclude generic intermediates' (or switch to Broad) to allow broad terms."
             no_paths_msg = format_no_paths_message(
                 src_label,
                 tgt_label,
