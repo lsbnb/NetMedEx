@@ -432,13 +432,13 @@
 #chat-modal:not(.is-minimized) #discovery-panel.is-open {
   display:flex!important;flex-direction:column;flex:0 1 auto;
   max-height:48dvh;min-height:125px;background:#f5fafb;
-  padding:8px 12px;border-bottom:1px solid #cbdce3;gap:5px;
+  padding:8px 12px;border-bottom:2px solid #cbdce3;gap:5px;
 }
 #chat-modal:not(.is-minimized):has(#discovery-details[open]):has(#discovery-panel.is-open) #chat-messages:empty {display:none!important}
 #chat-modal:has(#discovery-panel.is-open) #floating-chat-scope-badge {display:none}
 #chat-modal:has(#discovery-panel.is-open) #chat-input-box {height:56px!important;min-height:48px!important}
 #chat-modal:has(#discovery-panel.is-open) #nexia-greet + div > .modal-title-text::after {
-  content:"Discovery";font-size:11px;color:#09675e;background:#dcf4ee;border-radius:5px;margin-left:8px;padding:3px 6px
+  content:"Discovery";font-size:11px;color:#60379b;background:#eee8ff;border:1px solid #d5c5fc;border-radius:5px;margin-left:8px;padding:2px 6px
 }
 #chat-modal:has(#discovery-panel.is-open) #chat-modal-footer {padding-block:5px}
 #discovery-panel .Select-control {font-size:13px}
@@ -446,7 +446,7 @@
   flex:1 1 auto;max-height:none;min-height:205px
 }
 #discovery-panel > * {width:100%;max-width:940px;margin-inline:auto}
-#discovery-details {min-height:25px;overflow:auto;overscroll-behavior:contain}
+#discovery-details {min-height:25px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
 #discovery-details[open] {flex:1}
 #discovery-details>summary {position:sticky;top:0;z-index:1;font-size:13px;cursor:pointer;
   color:#115e59;font-weight:650;background:#f5fafb;padding:4px 0}
@@ -489,8 +489,51 @@
 #chat-use-graph-network:has([value="discovery"]:checked) + #nexia-guide .guide-discovery {display:block}
 #nexia-guide-help,.nexia-next {border:0;background:transparent;color:#096760;font-weight:600}
 #nexia-guide-help {margin-left:auto;font-size:15px;line-height:1.1}
-#chat-use-graph-network {border-top:1px solid #d5e2e9}
+#chat-use-graph-network {border-bottom:1px solid #d5e2e9}
 #chat-use-graph-network .form-check {position:relative}
+#chat-use-graph-network .form-check-input[value="focused"]:checked + .form-check-label {
+  border-bottom-color:#1d6fa5;color:#14557c;background:#f0f8ff;
+}
+#chat-use-graph-network .form-check-input[value="explore"]:checked + .form-check-label {
+  border-bottom-color:#0f766e;color:#0f766e;background:#edfaf6;
+}
+#chat-use-graph-network .form-check-input[value="discovery"]:checked + .form-check-label {
+  border-bottom-color:#6d28d9;color:#60379b;background:#f5f0ff;
+}
+#chat-use-graph-network:has([value="focused"]:checked) + #nexia-guide {
+  background:#f2f8fc;color:#14557c;
+}
+#chat-use-graph-network:has([value="explore"]:checked) + #nexia-guide {
+  background:#e9f9f4;color:#0f5d56;
+}
+#chat-use-graph-network:has([value="discovery"]:checked) + #nexia-guide {
+  background:#f5f1ff;color:#532e8a;
+}
+.nexia-composer-mode-badge { display:flex; align-items:center; min-height:0; }
+.nexia-mode-pill {
+  display:none;align-items:center;gap:4px;font-size:11.5px;font-weight:600;
+  padding:3px 9px;border-radius:999px;margin-bottom:6px;line-height:1.35;
+  width:fit-content;max-width:100%;overflow-wrap:anywhere;
+}
+#chat-modal:has(#chat-use-graph-network [value="focused"]:checked) .mode-badge-focused {
+  display:inline-flex;background:#e0f2fe;color:#14557c;border:1px solid #bae6fd;
+}
+#chat-modal:has(#chat-use-graph-network [value="explore"]:checked) .mode-badge-explore {
+  display:inline-flex;background:#d8f5ef;color:#0f5d56;border:1px solid #99e2d4;
+}
+#chat-modal:has(#chat-use-graph-network [value="discovery"]:checked) .mode-badge-discovery {
+  display:inline-flex;background:#eee8ff;color:#60379b;border:1px solid #d5c5fc;
+}
+.nexia-view-count:not(:empty)::before { content:" · "; opacity:0.7; }
+#chat-modal:has(#chat-use-graph-network [value="focused"]:checked) #chat-input-box {
+  border-color:#93c5fd;
+}
+#chat-modal:has(#chat-use-graph-network [value="explore"]:checked) #chat-input-box {
+  border-color:#14b8a6;background:#f7fefc;
+}
+#chat-modal:has(#chat-use-graph-network [value="discovery"]:checked) #chat-input-box {
+  border-color:#a78bfa;background:#fbf9ff;
+}
 #chat-modal #chat-messages {counter-reset:question}
 .nexia-turn {
   counter-increment:question;
@@ -581,7 +624,8 @@
 
 #chat-modal.is-maximized:not(.is-minimized) #nexia-reading-tools {
   display:flex;align-items:center;gap:12px;flex:none;
-  width:min(100%,850px);margin:auto;padding:8px 14px;color:#106861;font-size:14px;
+  width:min(100%,850px);margin-inline:auto;padding:8px 14px;color:#106861;font-size:14px;
+  border-bottom:1px solid #d5e2e9;
 }
 #nexia-question-index {
   flex:1;min-width:0;padding:5px;border-radius:6px;
@@ -589,6 +633,9 @@
 }
 #chat-modal.is-maximized :is(#chat-modal-footer,#nexia-guide,#chat-use-graph-network) {
   width:min(100%,850px);margin-inline:auto;
+}
+#chat-modal.is-maximized #discovery-panel > * {
+  max-width:850px;
 }
 #chat-modal.is-maximized:not(.is-minimized) #chat-messages {background:#f4f7f9!important}
 #chat-modal.is-maximized .nexia-turn .message-text {line-height:1.85}

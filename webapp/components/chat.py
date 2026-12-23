@@ -756,6 +756,30 @@ chat_messages = html.Div(
 # Chat input area
 chat_input = html.Div(
     [
+        html.Div(
+            [
+                html.Span(
+                    [html.I(className="bi bi-journal-text me-1"), "Literature · Applied literature scope only (canvas not attached)"],
+                    className="nexia-mode-pill mode-badge-focused",
+                ),
+                html.Span(
+                    [
+                        html.I(className="bi bi-diagram-3 me-1"),
+                        "Graph View · Canvas view attached",
+                        html.Span("", id="nexia-explore-view-count", className="nexia-view-count"),
+                    ],
+                    className="nexia-mode-pill mode-badge-explore",
+                ),
+                html.Span(
+                    [html.I(className="bi bi-compass me-1"), "Discovery · Single-path review (chat uses literature scope)"],
+                    className="nexia-mode-pill mode-badge-discovery",
+                ),
+            ],
+            id="nexia-composer-mode-badge",
+            className="nexia-composer-mode-badge",
+            role="status",
+            **{"aria-live": "polite"},
+        ),
         dbc.InputGroup(
             [
                 dbc.Textarea(
@@ -935,7 +959,7 @@ chat_modal = html.Div(
                         html.Div(
                             [
                                 dbc.Button(html.I(className="bi bi-download"), id="download-chat-btn",
-                                           title="Download offline HTML", className="floating-win-btn", color="link"),
+                                           title="Download offline HTML report (chat + Discovery reviews)", className="floating-win-btn", color="link"),
                                 html.Details([
                                     html.Summary(html.I(className="bi bi-three-dots"), title="More actions"),
                                     html.Div([
@@ -984,15 +1008,32 @@ chat_modal = html.Div(
         ], id="supplement-panel", hidden=True),
         html.Details([
             html.Summary("Scope"),
-            html.Small("Answer uses your applied literature scope. Explore adds the current view. Discovery reviews one path from the session graph. Chat still uses the applied literature scope. PubMed checks stay separate."),
+            html.Small("Literature uses your applied literature scope. Graph View adds the current canvas view. Discovery reviews one path from the session graph; chat still uses the applied literature scope. PubMed checks stay separate."),
 
             chat_stats_bar, scope_section,
             html.Div(id="chat-status", className="chat-status small"),
             html.Div(id="chat-context-banner", className="chat-context-banner", style=display.none),
         ], id="nexia-scope"),
+        dbc.RadioItems(
+            id="chat-use-graph-network",
+            options=[{"label": "Literature", "value": "focused"},
+                     {"label": "Graph View", "value": "explore"},
+                     {"label": "Discovery", "value": "discovery"}],
+            value="focused", inline=True, className="explore-mode-tabs",
+        ),
+        html.Div([
+            html.Span("Next question · Use the applied literature scope.", className="guide-focused"),
+            html.Span("Next question · Include visible nodes and selected paths.", className="guide-explore"),
+            html.Span("Next question · Review one path within the applied scope.", className="guide-discovery"),
+            html.Button("ⓘ", id="nexia-guide-help", type="button", **{"aria-label": "How question modes work"}),
+            dbc.Popover("All modes share this conversation. Switching changes the next question only. "
+                        "Graph View uses the current canvas network. Discovery hypotheses and independent PubMed "
+                        "checks stay outside the evidence used for Literature.",
+                        target="nexia-guide-help", trigger="legacy", placement="auto"),
+        ], id="nexia-guide"),
         discovery_panel,
         html.Nav([
-            html.Strong("Reading mode"),
+            html.Strong("Conversation"),
             html.Select([html.Option("Jump to question", value="")],
                         id="nexia-question-index", **{"aria-label": "Jump to question"}),
         ], id="nexia-reading-tools"),
@@ -1054,23 +1095,6 @@ chat_modal = html.Div(
             id="chat-start-choice",
             className="chat-start-choice",
         ),
-        dbc.RadioItems(
-            id="chat-use-graph-network",
-            options=[{"label": "Answer", "value": "focused"},
-                     {"label": "Explore", "value": "explore"},
-                     {"label": "Discovery", "value": "discovery"}],
-            value="focused", inline=True, className="explore-mode-tabs",
-        ),
-        html.Div([
-            html.Span("Next question · Use the applied literature scope.", className="guide-focused"),
-            html.Span("Next question · Include visible nodes and selected paths.", className="guide-explore"),
-            html.Span("Next question · Review one path within the applied scope.", className="guide-discovery"),
-            html.Button("ⓘ", id="nexia-guide-help", type="button", **{"aria-label": "How question modes work"}),
-            dbc.Popover("All modes share this conversation. Switching changes the next question only. "
-                        "Explore uses the current network. Discovery hypotheses and independent PubMed "
-                        "checks stay outside the evidence used for Answer.",
-                        target="nexia-guide-help", trigger="legacy", placement="auto"),
-        ], id="nexia-guide"),
         html.Div(chat_input, id="chat-modal-footer", className="floating-chat-footer"),
         dcc.Download(id="download-chat-history"),
         dcc.Store(id="chat-session-active", data=False),

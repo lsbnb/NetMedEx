@@ -5287,12 +5287,56 @@ document.addEventListener("click", function (e) {
       focusedIds,
     };
   }
+  function updateComposerModeUI(cy, sub) {
+    const checked = document.querySelector('#chat-use-graph-network input:checked')?.value || "focused";
+    const input = document.getElementById("chat-input-box");
+    if (input) {
+      const placeholder =
+        checked === "explore"
+          ? "Ask NEXIA about the visible graph & selected paths…"
+          : checked === "discovery"
+            ? "Ask NEXIA about this candidate path…"
+            : "Ask NEXIA about the literature scope…";
+      if (input.placeholder !== placeholder) input.placeholder = placeholder;
+    }
+    const countEl = document.getElementById("nexia-explore-view-count");
+    if (countEl) {
+      if (!cy) {
+        countEl.textContent = "";
+      } else {
+        const info = sub || collectCanvasSubnetwork(cy);
+        const visibleCount = info.visibleNodes.length;
+        if (!visibleCount) {
+          countEl.textContent = "";
+        } else {
+          const parts = [];
+          if (info.hasSpotlight) {
+            parts.push(info.spotlightNodes.length + " focused / " + visibleCount + " visible");
+          } else {
+            parts.push(visibleCount + " node" + (visibleCount === 1 ? "" : "s"));
+          }
+          const pathCount = info.nonChatPaths.filter(
+            (p) => (info.hasNonChatDimming || p.is_bridge_addition) && Array.isArray(p.raw) && p.raw.length >= 2
+          ).length;
+          if (pathCount > 0) {
+            parts.push(pathCount + " path" + (pathCount === 1 ? "" : "s"));
+          }
+          countEl.textContent = parts.join(" · ");
+        }
+      }
+    }
+  }
   function publish() {
     const cy = netmedexChatGraph();
     const dash = window.dash_clientside;
-    if (!cy || !dash || typeof dash.set_props !== "function") return;
-    const raw = (n) => n.data("raw_node_id");
+    if (!cy) {
+      updateComposerModeUI(null, null);
+      return;
+    }
     const sub = collectCanvasSubnetwork(cy);
+    updateComposerModeUI(cy, sub);
+    if (!dash || typeof dash.set_props !== "function") return;
+    const raw = (n) => n.data("raw_node_id");
     const visible = sub.visibleNodes;
     const selected = cy.nodes(":selected").filter((n) => !n.isParent());
     const spotlight = sub.spotlightNodes;
@@ -5482,8 +5526,14 @@ document.addEventListener("click", function (e) {
     true
   );
   document.addEventListener("change", (event) => {
-    if (event.target.closest("#chat-use-graph-network")) requestAnimationFrame(publish);
+    if (event.target.closest("#chat-use-graph-network")) {
+      requestAnimationFrame(() => {
+        updateComposerModeUI(netmedexChatGraph(), null);
+        publish();
+      });
+    }
   });
+  requestAnimationFrame(() => updateComposerModeUI(netmedexChatGraph(), null));
   // Events alone missed some rebuilds (the view switch replaced 27 nodes by
   // 443 without a later publish), so the view is also checked every 1.5 s;
   // publish() only sends when something changed.
