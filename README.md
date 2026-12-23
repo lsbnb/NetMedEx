@@ -117,7 +117,9 @@ For a path `A → B → C`, check the sources for both steps. The papers may des
 
 ## Review a hypothesis
 
-Open **NEXIA → Discovery** or use **Graph → View & Explore → Path Finder → Discover hypotheses**. Both open the same review panel alongside the network. Start with a highlighted path, or leave the graph unselected to look for bridges between two to six concepts recognized in the original question. If there are no candidates, use **Find Paths** to select a route. Discovery ranks up to ten candidates by step evidence and question matches. It uses the session graph, including nodes outside the current view.
+Open **NEXIA → Discovery** or use **Graph → View & Explore → Path Finder → Discover hypotheses**. Both open the same review panel alongside the network. Start with a highlighted path or leave the graph unselected. With one recognized topic, Discovery explores two steps outward. With multiple concepts it looks for bridges between them. Automatic recommendations show up to five distinct intermediates. Highlighted paths retain their separate ten-route limit. If there are no candidates, use **Find Paths** to select a route.
+
+Ranking checks for conflicting evidence, species mismatches, review-only support, directional quotes and question matches. Unquoted pairs retain the bridge cost based on article support and node degree. Further signals include separate papers and the absence of a direct edge. The review card and offline report show evidence gaps and a prediction to assess. Discovery uses the session graph, including nodes outside the current view. [Validation and limitations (繁體中文)](docs/discovery_validation_zh.md).
 
 ![V2.7 Discovery panel showing a candidate question, two evidence gaps and separate PubMed checks](docs/img/readme/discovery.png)
 
@@ -199,7 +201,7 @@ For the autophagy route, try this question.
 1. **Locate the claim.** Click a recognized path in a NEXIA reply. NetMedEx matches the names against the session graph and highlights the route. Matching nodes outside the current view can appear on the canvas. Use **Undo** to remove those additions.
 2. **Inspect the links.** Select each edge and compare the PMIDs with the answer. If the graph connects two named concepts through an intermediate, check each intervening edge before interpreting the claim as a direct relationship.
 3. **Search for missing evidence.** When available, choose **Supplement Weakest Link**. Review the proposed search and submit it to create a new graph version. NetMedEx merges nodes by ID and papers by PMID.
-4. **Compare versions.** Use **Changes only** to locate affected edges and **Research timeline** to inspect new PMIDs and conflicting relationships. Reprocessing an existing article adds no independent source.
+4. **Compare versions.** The supplement panel compares the original question with this round’s question. Matching words help explain the search focus but do not establish a mechanism. When the graph changes, use **Show only changed nodes and edges** to isolate the differences. Open **Research timeline** to inspect new PMIDs and conflicting relationships. Reprocessing an existing article adds no independent source.
 
 ### Connect a model
 

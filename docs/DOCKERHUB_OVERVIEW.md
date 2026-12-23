@@ -46,11 +46,11 @@ Open [NetMedEx](http://127.0.0.1:8050). If port 8050 is busy, use `-p 127.0.0.1:
 
 **Search and network construction.** Start with keywords, a PMID list or an uploaded PubTator file. Optional **AI Search** turns a question into an English Boolean query for PubTator3. The web app and CLI share a graph builder that normalizes entities and retains the papers behind each edge.
 
-| Edge method | What the edge represents | Model required |
-| --- | --- | --- |
-| Co-occurrence (Fast) | Two concepts appear in the same article. The link is undirected. | No |
-| BioREx Relations Only | The input contains a PubTator3 relation annotation for the pair. | No |
-| Semantic Analysis (LLM) | A language model extracts a relationship from the text. | Yes |
+| Edge method             | What the edge represents                                         | Model required |
+| ----------------------- | ---------------------------------------------------------------- | -------------- |
+| Co-occurrence (Fast)    | Two concepts appear in the same article. The link is undirected. | No             |
+| BioREx Relations Only   | The input contains a PubTator3 relation annotation for the pair. | No             |
+| Semantic Analysis (LLM) | A language model extracts a relationship from the text.          | Yes            |
 
 ### Compare paths in Path Finder
 
@@ -62,11 +62,11 @@ For A → B → C, inspect the PMIDs and quotations for each step. A label of **
 
 Click the robot above the graph legend to open NEXIA. It combines graph relationships with abstract passages retrieved through BM25 keyword matching and ChromaDB vector search. Choose a mode above the input box for your next question. Each numbered question stays with its answer. Click the question to fold it, or expand NEXIA for **Reading mode** and use **Jump to question** to revisit an answer.
 
-| Mode | When to use it | Evidence used |
-| --- | --- | --- |
-| **Answer** | Ask a general question about the literature. | The question, conversation history and applied literature scope. Highlighting a path alone does not add it to the prompt. |
-| **Explore** | Select a path, check the green path count and ask “Which steps have a supporting quotation?” | Adds context from the current graph view, including selected paths. |
-| **Discovery** | Review a candidate route and choose **Ask NEXIA**. | Uses papers on consecutive edges of that route within the applied scope. Prior chat is left out of the prompt. |
+| Mode                | When to use it                                                                                 | Evidence used                                                                                                             |
+| ------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| **Answer**    | Ask a general question about the literature.                                                   | The question, conversation history and applied literature scope. Highlighting a path alone does not add it to the prompt. |
+| **Explore**   | Select a path, check the green path count and ask “Which steps have a supporting quotation?” | Adds context from the current graph view, including selected paths.                                                       |
+| **Discovery** | Review a candidate route and choose **Ask NEXIA**.                                       | Uses papers on consecutive edges of that route within the applied scope. Prior chat is left out of the prompt.            |
 
 To narrow the literature search, Shift-drag over nodes and apply the selection under **Scope**. Choose **Full Network** to broaden it again. Click a recognized path in a reply to highlight it in **Graph**.
 
@@ -76,7 +76,7 @@ To narrow the literature search, Shift-drag over nodes and apply the selection u
 2. Inspect the step marked **Review first**. Check for missing quotations, reverse relationships, opposing effects or reported null results.
 3. Preview both queries before choosing **Check PubMed**. One searches for papers mentioning all path terms. The other looks for null or opposing findings around the priority step. NetMedEx excludes session PMIDs and keeps external results separate from the graph and chat evidence. An empty search cannot establish novelty.
 
-**Follow-up searches.** When **Supplement Weakest Link** is available, review and submit the proposed search to create a new graph version. Use **Changes only** and **Research timeline** to see which papers and relationships were added.
+**Follow-up searches.** When **Supplement Weakest Link** is available, review and submit the proposed search to create a new graph version. Compare the original and follow-up questions in the supplement panel. Use **Research timeline** to inspect new papers and filter the graph to changed nodes and edges when available.
 
 ## Connect a language model
 

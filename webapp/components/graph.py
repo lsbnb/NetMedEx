@@ -57,12 +57,12 @@ graph = html.Div(
                     target="_blank",
                 ),
                 dbc.Badge(
-                    "V2.4.9",
+                    "V2.7",
                     color="primary",
                     pill=True,
                     className="ms-2 align-self-center flex-shrink-0",
                     style={"fontSize": "0.75rem", "letterSpacing": "0.05em"},
-                    title="NetMedEx V2.4.9 — Unified AI Connection & Settings UX",
+                    title="NetMedEx V2.7 — From Questions to Discovery",
                 ),
                 html.Span(
                     "💡 Tip: Hold Shift + Left Click and drag to select a subnetwork",
@@ -87,8 +87,13 @@ graph = html.Div(
         ),
         html.Div(
             [
-                html.I(className="bi bi-diagram-3"),
-                html.H4("No network loaded"),
+                html.Button(
+                    html.Span(className="nexia-pet nexia-welcome", **{"aria-hidden": "true"}),
+                    id="nexia-welcome-greet", type="button", title="Click for a surprise jump",
+                    **{"aria-label": "Make NEXIA jump"},
+                ),
+                html.H4("Explore the literature, From Questions to Discovery with NEXIA",
+                        style={"textWrap": "balance"}),
                 html.P(
                     "Run a search or upload a file from the Search panel to generate a knowledge graph.",
                     className="text-muted",
@@ -138,18 +143,14 @@ graph = html.Div(
                         snapshot_menu,
                         html.Button(
                             [
-                                html.I(className="bi bi-chevron-left mb-1"),
-                                html.Img(
-                                    src="/assets/nexia-icon.png?v=2",
-                                    alt="NEXIA",
-                                    className="nexia-edge-icon",
-                                ),
+                                html.Span(className="nexia-pet", **{"aria-hidden": "true"}),
                                 html.Span("NEXIA", className="nexia-edge-label"),
                             ],
                             id="chat-edge-restore-btn",
                             type="button",
                             className="chat-edge-restore-btn",
                             title="Open NEXIA AI Assistant / 開啟 NEXIA AI 助手",
+                            **{"aria-label": "Open NEXIA AI Assistant", "aria-controls": "chat-modal"},
                         ),
                     ],
                 ),

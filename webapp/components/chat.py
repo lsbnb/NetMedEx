@@ -16,7 +16,8 @@ from dash import dcc, html
 
 from webapp.chat_language import chat_label, infer_display_language
 from webapp.components import chat_layout as layout
-from webapp.components.utils import stat_chip
+from webapp.components.discovery import discovery_panel
+from webapp.components.utils import nexia_surf, stat_chip
 from webapp.utils import display
 
 # "[some text]" with no "(url)" is a Markdown shortcut reference link: Dash's
@@ -31,7 +32,12 @@ _BARE_BRACKETS = re.compile(
 def escape_bare_brackets(text: str) -> str:
     parts = text.split("```")
     for i in range(0, len(parts), 2):  # even parts are outside code fences
-        parts[i] = _BARE_BRACKETS.sub(r"\\[\1\\]", parts[i])
+        # Inline code is literal too. Escaping [relation] inside it would
+        # display backslashes and obscure the arrows in NEXIA path tables.
+        spans = re.split(r"(`+[^`\n]+`+)", parts[i])
+        for j in range(0, len(spans), 2):
+            spans[j] = _BARE_BRACKETS.sub(r"\\[\1\\]", spans[j])
+        parts[i] = "".join(spans)
     return "```".join(parts)
 
 
@@ -134,6 +140,27 @@ def _count_label(text: str, n: int, language: str | None) -> str:
     return f"{text}（{n}）" if language == "Traditional Chinese" else f"{text} ({n})"
 
 
+def _takeaway(text, md, language):
+    return html.Div([
+        html.Div([html.I(className="bi bi-lightbulb me-1"), layout.labels(language)["summary"]],
+                 className="answer-summary-label"),
+        md(text),
+    ], className="answer-summary")
+
+
+def _compact_children(text, md, language):
+    """Highlight a short opening answer without splitting structured Markdown."""
+    text = layout.strip_mode_tag(text)
+    lead, _, rest = text.partition("\n\n")
+    if (not lead.strip() or len(lead) > 600 or "\n" in lead
+            or re.match(r"^\s*(?:[#>|*+`~-]|\d+[.)]|❌|⚠)", lead)):
+        return [md(text)]
+    children = [_takeaway(lead, md, language)]
+    if rest.strip():
+        children.append(md(rest))
+    return children
+
+
 def _layered_children(layered, md, language: str | None, skip_followups: bool) -> list:
     """Summary card, then each layer as a <details>: Layer 1 open, the others collapsed."""
     pre, sections = layered
@@ -142,16 +169,7 @@ def _layered_children(layered, md, language: str | None, skip_followups: bool) -
     children = []
     summary = layout.summary_from_layers(sections)
     if summary:
-        children.append(
-            html.Div(
-                [
-                    html.Div([html.I(className="bi bi-lightbulb me-1"), lab["summary"]],
-                             className="answer-summary-label"),
-                    md(summary),
-                ],
-                className="answer-summary",
-            )
-        )
+        children.append(_takeaway(summary, md, language))
     if pre:
         children.append(md(pre))
     for sec in sections:
@@ -258,6 +276,8 @@ def create_message_component(
     view_snapshot: dict | None = None,
     research_question: str = "",
     view_scoped: bool = False,
+    turn_context: dict | None = None,
+    reply=None,
 ):
     """
     Create a chat message component.
@@ -377,6 +397,15 @@ def create_message_component(
                 title=tip_text,
                 **{"data-snapshot-state": _json.dumps(state, ensure_ascii=False)},
             )
+        if reply is not None:
+            # A long prompt must scroll away so it cannot cover the answer.
+            compact = len(raw_content) <= 90 and "\n" not in raw_content
+            return html.Details([
+                html.Summary(markdown_component, className="chat-message-user chat-message-user-anchor"),
+                *([snapshot_card] if snapshot_card is not None else []),
+                reply,
+            ], className="nexia-turn compact-question" if compact else "nexia-turn",
+               open=True, key=str(msg_id or uuid.uuid4()))
         if snapshot_card is not None:
             message_parts = [
                 html.Div(
@@ -432,7 +461,7 @@ def create_message_component(
                 layered, _md, language, skip_followups=bool(suggestions)
             )
         else:
-            content_children = [_md(layout.strip_mode_tag(main_content))]
+            content_children = _compact_children(main_content, _md, language)
 
         copy_id_index = msg_id if msg_id else f"copy-{uuid.uuid4().hex[:8]}"
         weakest_q = extract_weakest_link_query(main_content or raw_content, research_question)
@@ -456,7 +485,7 @@ def create_message_component(
                     className="btn btn-outline-primary btn-sm rounded-pill py-0 px-2 me-auto js-weakest-link-btn",
                     style={"fontSize": "0.75rem", "whiteSpace": "normal", "textAlign": "left"},
                     title=wl_title,
-                    **{"data-followup-query": weakest_q},
+                    **{"data-followup-query": weakest_q, "data-followup-origin": "weakest"},
                 )
             )
         footer_items.append(
@@ -672,13 +701,22 @@ def create_message_component(
 
         if sources:
             ref_order = cite_order + [str(p) for p in sources if str(p) not in cite_order]
-            assistant_column.append(_reference_list(ref_order, pmid_titles, language))
+            assistant_column.insert(1, _reference_list(ref_order, pmid_titles, language))
+
+        if turn_context is not None:
+            from webapp.components.turn_context import reply_context
+            header, action = reply_context(turn_context, language, research_question)
+            assistant_column.insert(0, header)
+            if action is not None:
+                assistant_column.append(action)
 
         message_parts = [
             avatar,
             html.Div(assistant_column, style={"maxWidth": "100%", "width": "100%"}),
         ]
 
+    if not is_user and raw_content.startswith(("❌", "⚠")):
+        wrapper_class += " nexia-reply-error"
     return html.Div(message_parts, className=wrapper_class)
 
 
@@ -750,12 +788,6 @@ chat_input = html.Div(
         ),
         html.Div(
             [
-                dbc.Checkbox(
-                    id="chat-use-graph-network",
-                    label="Use current view",
-                    value=True,
-                    className="small mb-0 chat-graph-network-toggle",
-                ),
                 html.Span(
                     dbc.Checkbox(
                         id="chat-enable-auditor",
@@ -872,10 +904,10 @@ chat_modal = html.Div(
                                     title="Drag to move window",
                                     style={"cursor": "grab", "fontSize": "1.15rem"},
                                 ),
-                                html.Img(
-                                    src="/assets/nexia-icon.png?v=2",
-                                    alt="NEXIA",
-                                    className="nexia-header-icon me-2",
+                                html.Button(
+                                    html.Span(className="nexia-pet", **{"aria-hidden": "true"}),
+                                    id="nexia-greet", type="button", className="me-2",
+                                    title="Click for a surprise jump", **{"aria-label": "Make NEXIA jump"},
                                 ),
                                 html.Div([
                                     html.Span("NEXIA", className="fw-bold modal-title-text"),
@@ -909,6 +941,7 @@ chat_modal = html.Div(
                                     html.Div([
                                         html.Button([html.I(id="floating-chat-layout-icon", className="bi bi-window"),
                                                      " Dock / Float"], id="floating-chat-layout-btn"),
+                                        html.Button("Pause animation", id="nexia-motion-toggle", type="button"),
                                         html.Button("Clear chat", id="clear-chat-btn", style=display.none),
                                     ], className="nexia-actions")
                                 ], className="nexia-menu"),
@@ -924,7 +957,7 @@ chat_modal = html.Div(
                                     id="floating-chat-maximize-btn",
                                     color="link",
                                     className="floating-win-btn me-1",
-                                    title="Maximize / Restore size",
+                                    title="Reading mode / Return to graph",
                                 ),
                             ],
                             className="d-flex align-items-center ms-auto",
@@ -937,29 +970,35 @@ chat_modal = html.Div(
             id="chat-modal-header",
             className="floating-chat-header py-2 px-3",
         ),
+        html.Div([html.Strong("Original question"), html.Span(id="nexia-original-text")],
+                 id="nexia-original", tabIndex=0),
         html.Details([
-            html.Summary("Research timeline", id="nexia-timeline-title"),
+            html.Summary([html.Span("Research timeline", id="nexia-timeline-title"),
+                          html.Span(id="discovery-total")]),
             html.Div(id="nexia-timeline"),
+            html.Div(id="discovery-history"),
         ], id="nexia-research"),
+        html.Div([
+            html.Div(id="supplement-report"),
+            dbc.Switch(id="supplement-only", value=False, disabled=True, className="round-filter"),
+        ], id="supplement-panel", hidden=True),
         html.Details([
             html.Summary("Scope"),
-            html.Small("Apply a selection to limit the literature. “Use current view” adds visible nodes and highlighted paths to your question."),
+            html.Small("Answer uses your applied literature scope. Explore adds the current view. Discovery reviews one path from the session graph. Chat still uses the applied literature scope. PubMed checks stay separate."),
 
             chat_stats_bar, scope_section,
             html.Div(id="chat-status", className="chat-status small"),
             html.Div(id="chat-context-banner", className="chat-context-banner", style=display.none),
         ], id="nexia-scope"),
+        discovery_panel,
+        html.Nav([
+            html.Strong("Reading mode"),
+            html.Select([html.Option("Jump to question", value="")],
+                        id="nexia-question-index", **{"aria-label": "Jump to question"}),
+        ], id="nexia-reading-tools"),
         chat_messages,
         html.Div(
             [
-                html.Div(
-                    html.Img(
-                        src="/assets/nexia-icon.png?v=2",
-                        alt="NEXIA",
-                        className="nexia-avatar-img",
-                    ),
-                    className="nexia-thinking-avatar",
-                ),
                 html.Div(
                     [
                         html.Div(
@@ -977,15 +1016,7 @@ chat_modal = html.Div(
                             "Analyzing graph & literature evidence…",
                             className="nexia-thinking-sub",
                         ),
-                        html.Div(
-                            [
-                                html.Span(className="nexia-ocean-layer back"),
-                                html.Span(className="nexia-ocean-layer mid"),
-                                html.Span(className="nexia-ocean-layer front"),
-                            ],
-                            className="nexia-ocean-wave",
-                            **{"aria-hidden": "true"},
-                        ),
+                        nexia_surf(),
                     ],
                     className="nexia-thinking-body",
                 ),
@@ -1023,6 +1054,23 @@ chat_modal = html.Div(
             id="chat-start-choice",
             className="chat-start-choice",
         ),
+        dbc.RadioItems(
+            id="chat-use-graph-network",
+            options=[{"label": "Answer", "value": "focused"},
+                     {"label": "Explore", "value": "explore"},
+                     {"label": "Discovery", "value": "discovery"}],
+            value="focused", inline=True, className="explore-mode-tabs",
+        ),
+        html.Div([
+            html.Span("Next question · Use the applied literature scope.", className="guide-focused"),
+            html.Span("Next question · Include visible nodes and selected paths.", className="guide-explore"),
+            html.Span("Next question · Review one path within the applied scope.", className="guide-discovery"),
+            html.Button("ⓘ", id="nexia-guide-help", type="button", **{"aria-label": "How question modes work"}),
+            dbc.Popover("All modes share this conversation. Switching changes the next question only. "
+                        "Explore uses the current network. Discovery hypotheses and independent PubMed "
+                        "checks stay outside the evidence used for Answer.",
+                        target="nexia-guide-help", trigger="legacy", placement="auto"),
+        ], id="nexia-guide"),
         html.Div(chat_input, id="chat-modal-footer", className="floating-chat-footer"),
         dcc.Download(id="download-chat-history"),
         dcc.Store(id="chat-session-active", data=False),

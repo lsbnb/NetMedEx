@@ -11,12 +11,11 @@ from dash import ALL, Input, Output, State, dcc, html, no_update
 import networkx as nx
 
 from webapp.callbacks.graph_utils import load_graph_cached
-from webapp.callbacks.pipeline import detect_query_language
 from webapp.chat_scope import (read_chat_scope, write_chat_scope, scope_signature,
                                restrict_graph_to_scope, ChatTurnLock, history_transaction)
 from webapp.chat_backend import build_project_session
 from webapp.chat_language import (chat_label, default_questions, infer_display_language,
-                                  resolve_reply_language)
+                                  research_language, resolve_reply_language)
 from webapp.research_report import ARCHIVE, records, report_html
 from webapp.utils import SessionPathError, resolve_session_savepath
 
@@ -122,6 +121,62 @@ _VIEW_SYNTHESIS_TEMPLATES: dict[str, tuple[str, str]] = {
         "mechanisms and highest-priority experimental validation hypotheses.",
     ),
 }
+
+
+def _research_question(graph, fallback=None):
+    """Prefer the recorded question to a translated or optimized search query."""
+    meta = graph.graph
+    for value in ((meta.get("build_provenance") or {}).get("user_query"),
+                  meta.get("query"), meta.get("question"), fallback):
+        if value and str(value).strip():
+            return str(value).strip()
+    return ""
+
+
+def _view_synthesis_request(search_query, session_data, session_language):
+    """Prepare the prompt inside the running turn so the wave covers graph loading."""
+    original_q = str(search_query or "").strip()
+    graph_lang = ""
+    try:
+        savepath = resolve_session_savepath(session_data)
+        if savepath and os.path.exists(savepath.get("graph", "")):
+            G = load_graph_cached(savepath["graph"])
+            graph_lang = str(G.graph.get("language") or "").strip()
+            original_q = _research_question(G, original_q)
+    except Exception:
+        pass
+
+    lang = research_language(original_q, graph_lang, session_language)
+    return _build_view_synthesis_prompt(original_q, lang), lang
+
+
+def _turn_view(mode, synthesis, visible, snapshot):
+    """Only explicit view analysis may attach canvas evidence or a saved view."""
+    if not synthesis and mode != "explore":
+        return None, None
+    return (visible if isinstance(visible, dict) else None,
+            snapshot if isinstance(snapshot, dict) else None)
+
+
+def _turn_context(mode, synthesis, scope, view, graph, cited):
+    """Freeze the inputs offered at send time, separately from cited evidence."""
+    mode = "discovery" if mode == "discovery" else "explore" if synthesis or mode == "explore" else "focused"
+    context = {"mode": mode, "literature": scope["scope"], "cited": len(set(cited or []))}
+    if synthesis:
+        context["synthesis"] = True
+    if scope["scope"] == "subnetwork":
+        context["articles"] = len(set(scope["pmids"]))
+    elif graph is not None:
+        context["articles"] = len(graph.graph.get("pmid_title") or {}) or None
+    if view:
+        paths = view.get("selected_paths") or []
+        context.update(nodes=len(view.get("visible") or []), paths=len(paths))
+        if view.get("active_edge_pairs") is not None:
+            context["edges"] = len(view["active_edge_pairs"])
+        if len(paths) == 1 and graph is not None:
+            raw = paths[0].get("raw") or []
+            context["route"] = [str(graph.nodes[n].get("name", n)) if n in graph else str(n) for n in raw]
+    return context
 
 
 def _build_view_synthesis_prompt(original_q: str, lang: str) -> str:
@@ -589,9 +644,7 @@ def _rebuild_chat_session_from_graph(savepath, llm_client, topic: str | None = N
     G = restrict_graph_to_scope(load_graph(savepath["graph"]), scope)
     # A session restored after a reload may not know its search query; the
     # graph remembers it (chat falls back to it when a question names no entity).
-    topic = str(
-        G.graph.get("query") or (G.graph.get("build_provenance") or {}).get("user_query") or ""
-    ).strip() or topic or None
+    topic = _research_question(G, topic) or None
     project = build_project_session(G, llm_client, topic)
     if project:
         session, rag_system = project
@@ -619,12 +672,7 @@ def _rebuild_chat_session_from_graph(savepath, llm_client, topic: str | None = N
 
     # Seed session language from the graph's query before loading persisted history
     # so brand-new non-English sessions match the search query immediately.
-    topic_lang = infer_display_language(topic) if topic else ""
-    graph_lang = (
-        topic_lang
-        if (topic_lang and topic_lang != "English")
-        else (str(G.graph.get("language") or "").strip() or "English")
-    )
+    graph_lang = research_language(_research_question(G, topic), G.graph.get("language"))
     if hasattr(session, "session_language"):
         session.session_language = graph_lang
 
@@ -829,6 +877,8 @@ def parse_suggestions(content, language=None):
             q = q.rstrip("?？.！!").strip()
             if language == "English" and any("\u4e00" <= c <= "\u9fff" for c in q):
                 continue
+            if language in ("Traditional Chinese", "Japanese", "Korean") and infer_display_language(q) != language:
+                continue
             if q and len(q) > 3 and q.lower() not in seen:
                 suggestions.append(q)
                 seen.add(q.lower())
@@ -862,9 +912,9 @@ def parse_suggestions(content, language=None):
                 if cleaned_line:
                     list_items.append(cleaned_line)
             cleaned = _clean_questions(list_items)
-            if cleaned:
+            if cleaned or list_items:
                 before = normalized[:h_match.start()].rstrip()
-                return cleaned, before
+                return cleaned or _default_questions(content), before
         return _default_questions(content), content
 
     cut = q1_match.start()
@@ -1094,32 +1144,53 @@ def callbacks(app):
                 logger.warning("Unable to load NEXIA timeline")
         return "Research timeline", "Open a network to begin."
 
+    @app.callback(Output("nexia-original-text", "children"), Input("current-session-path", "data"))
+    def original_question(token):
+        if token:
+            try:
+                graph = load_graph_cached(_resolve_savepath(token)["graph"])
+                return _research_question(graph) or "No research question was saved with this graph."
+            except (SessionPathError, OSError):
+                pass
+        return "Open a network to begin."
+
     def render_messages(rows, titles=None):
         from webapp.components.chat import create_message_component
 
         messages = []
-        question = ""
         for i, row in enumerate(rows):
             text = row.get("full_content") or row["content"]
             language = row.get("language") or infer_display_language(text)
+            if row["role"] == "user" and i + 1 < len(rows) and rows[i + 1]["role"] == "assistant":
+                continue  # Render the pair together when we reach its reply.
+            paired = row["role"] == "assistant" and i > 0 and rows[i - 1]["role"] == "user"
+            question = rows[i - 1] if paired else {}
+            prompt = question.get("full_content") or question.get("content", "")
             suggestions = []
-            if row["role"] == "user":
-                question = text
-            else:
+            if row["role"] == "assistant":
                 suggestions, text = parse_suggestions(text, language=language)
-            messages.append(create_message_component(
+            component = create_message_component(
                 row["role"], text, row.get("sources"), msg_id=row.get("msg_id"),
                 suggestions=suggestions if i == len(rows)-1 else [],
                 language=language, paths=row.get("paths"),
-                research_question=question, view_snapshot=row.get("view_snapshot"), pmid_titles=titles,
+                research_question=prompt, view_snapshot=row.get("view_snapshot"), pmid_titles=titles,
                 view_scoped=bool(row.get("view_scoped")),
-            ))
+                turn_context=row.get("turn_context") or {},
+            )
+            if paired:
+                component = create_message_component(
+                    "user", prompt, msg_id=question.get("msg_id") or f"history-{i}",
+                    language=question.get("language") or language,
+                    view_snapshot=question.get("view_snapshot"), reply=component,
+                )
+            messages.append(component)
         return messages
 
     @app.callback(
         Output("chat-messages", "children", allow_duplicate=True),
         Output("chat-input-box", "value", allow_duplicate=True),
         Output("pending-view-snapshot", "data"),
+        Output("chat-use-graph-network", "value"),
         Output("suggested-question-store", "data", allow_duplicate=True),
         Output("chat-scope-state", "data", allow_duplicate=True),
         Output("chat-session-active", "data", allow_duplicate=True),
@@ -1147,7 +1218,7 @@ def callbacks(app):
         except Exception:
             logger.exception("Could not reopen NEXIA session")
         status = ("Subnetwork" if scope == "subnetwork" else "Full Network") if ready else ""
-        return (messages, "", None, None, scope, ready, status, not ready,
+        return (messages, "", None, "focused", None, scope, ready, status, not ready,
                 not ready, {"display": "block" if messages else "none"}, [], {"display": "none"})
 
     @app.callback(
@@ -1394,26 +1465,14 @@ def callbacks(app):
             logger.info(f"Graph loaded in {t_load - t0:.2f}s")
 
             # The input box may already contain a draft for another study.
-            search_query = G.graph.get("query") or search_query
+            search_query = _research_question(G, search_query)
             history_path = Path(savepath["graph"]).with_name("chat_history.json")
             analysis_lock = ChatTurnLock(savepath["graph"])
             if not analysis_lock.acquire():
                 raise dash.exceptions.PreventUpdate
             initial_scope = scope_signature(read_chat_scope(savepath["graph"]))
 
-            # Language priority: query text is the most reliable signal.
-            # Non-English queries always take precedence over stale session/graph values.
-            _query_lang = detect_query_language(search_query) if search_query else None
-            if _query_lang and _query_lang != "English":
-                effective_language = _query_lang
-            elif session_language and session_language != "English":
-                effective_language = session_language
-            elif G.graph.get("language") and G.graph["language"] != "English":
-                effective_language = G.graph["language"]
-            elif session_language:
-                effective_language = session_language
-            else:
-                effective_language = "English"
+            effective_language = research_language(search_query, G.graph.get("language"), session_language)
 
             # Check if user clicked "Reset to Full Network" (no selection present)
             if not (selected_edges or selected_nodes):
@@ -1919,10 +1978,14 @@ def callbacks(app):
                     sources=summary_result.get("sources") or (summary_msg.sources if summary_msg else None),
                     pmids_used=summary_result.get("pmids_used"),
                 )
+                context = _turn_context("focused", False, selected_scope, None, G, cited_in_summary)
+                if summary_msg:
+                    summary_msg.turn_context = context
                 summary_component = create_message_component(
                     "assistant",
                     clean_content,
                     cited_in_summary or (summary_msg.sources if summary_msg else None),
+                    turn_context=context,
                     msg_id=summary_msg.msg_id if summary_msg else None,
                     suggestions=suggestions,
                     paths=twohop_paths,
@@ -1996,60 +2059,6 @@ def callbacks(app):
             if analysis_lock:
                 analysis_lock.release()
 
-    @app.callback(
-        [
-            Output("suggested-question-store", "data", allow_duplicate=True),
-            Output("sidebar-panel-toggle", "active_tab", allow_duplicate=True),
-            Output("chat-use-graph-network", "value", allow_duplicate=True),
-        ],
-        Input("synthesize-from-view-btn", "n_clicks"),
-        [
-            State("data-input", "value"),
-            State("current-session-path", "data"),
-            State("session-language", "data"),
-        ],
-        prevent_initial_call=True,
-    )
-    def synthesize_answer_from_view(n_clicks, search_query, session_data, session_language):
-        """NetMedEx V2 closing-the-loop action: take the user's original research
-        question + currently curated subnetwork on screen and send a focused
-        synthesis request to Chat."""
-        if not n_clicks:
-            raise dash.exceptions.PreventUpdate
-
-        original_q = str(search_query or "").strip()
-        graph_lang = ""
-        try:
-            savepath = resolve_session_savepath(session_data)
-            if savepath and os.path.exists(savepath.get("graph", "")):
-                G = load_graph_cached(savepath["graph"])
-                graph_lang = str(G.graph.get("language") or "").strip()
-                graph_q = str(
-                    G.graph.get("query")
-                    or (G.graph.get("build_provenance") or {}).get("user_query")
-                    or G.graph.get("question")
-                    or ""
-                ).strip()
-                if graph_q:
-                    original_q = graph_q
-        except Exception:
-            pass
-
-        q_lang = infer_display_language(original_q) if original_q else ""
-        s_lang = str(session_language or "").strip()
-        if q_lang and q_lang != "English":
-            lang = q_lang
-        elif graph_lang and graph_lang != "English":
-            lang = graph_lang
-        elif s_lang:
-            lang = s_lang
-        else:
-            lang = graph_lang or q_lang or "English"
-
-        prompt = _build_view_synthesis_prompt(original_q, lang)
-
-        return {"token": session_data, "question": prompt, "language": lang}, no_update, True
-
     # Gate every view update by the originating session, including draft changes.
     app.clientside_callback(
         """function(result, token, draft) {
@@ -2075,6 +2084,7 @@ def callbacks(app):
         ],
         [
             Input("chat-send-btn", "n_clicks"),
+            Input("synthesize-from-view-btn", "n_clicks"),
             Input("suggested-question-store", "data"),
         ],
         [
@@ -2121,10 +2131,13 @@ def callbacks(app):
             State("relation-verifier-custom-model", "value"),
             State("relation-verifier-base-url", "value"),
             State("pending-view-snapshot", "data"),
+            State("discovery-path", "value"),
+            State("discovery-preview", "data"),
         ],
         running=[
             (Output("chat-reset-scope-btn", "disabled", allow_duplicate=True), True, False),
             (Output("chat-send-btn", "disabled", allow_duplicate=True), True, False),
+            (Output("synthesize-from-view-btn", "disabled"), True, False),
             (
                 Output("chat-send-btn", "className"),
                 "chat-send-button is-responding",
@@ -2140,6 +2153,7 @@ def callbacks(app):
     )
     def send_message(
         n1,
+        synthesis_clicks,
         suggested_input,
         main_input,
         current_messages,
@@ -2176,7 +2190,7 @@ def callbacks(app):
         chat_override_base_url,
         strict_pmid_grounding_toggle,
         visible_subnetwork=None,
-        main_use_graph_network=True,
+        main_use_graph_network="focused",
         main_enable_auditor=False,
         relation_verifier_provider=None,
         relation_verifier_api_key=None,
@@ -2184,6 +2198,8 @@ def callbacks(app):
         relation_verifier_custom_model=None,
         relation_verifier_base_url=None,
         pending_view_snapshot=None,
+        discovery_selection=None,
+        discovery_preview=None,
     ):
         """
         Process user message and get AI response.
@@ -2207,7 +2223,12 @@ def callbacks(app):
 
         # Determine user input source
         forced_language = None
-        if trigger_id == "suggested-question-store":
+        synthesis = trigger_id == "synthesize-from-view-btn"
+        if synthesis:
+            if not synthesis_clicks:
+                raise dash.exceptions.PreventUpdate
+            user_input, forced_language = _view_synthesis_request(search_query, session_data, _session_language)
+        elif trigger_id == "suggested-question-store":
             if isinstance(suggested_input, dict):
                 if suggested_input.get("token") != turn_token:
                     raise dash.exceptions.PreventUpdate
@@ -2306,16 +2327,35 @@ def callbacks(app):
 
             err_msg = create_message_component(
                 "assistant",
-                "⚠️ " + chat_label("context_error", _session_language or infer_display_language(user_input)),
+                "⚠️ " + chat_label("context_error", forced_language or infer_display_language(user_input)),
                 suggestions=[],  # no follow-up question buttons on an error
             )
             msgs = list(current_messages or []) + [err_msg]
             return turn_result(msgs)
 
-        active_view_snapshot = pending_view_snapshot if isinstance(pending_view_snapshot, dict) else None
+        turn_view, active_view_snapshot = _turn_view(
+            main_use_graph_network, synthesis, visible_subnetwork, pending_view_snapshot
+        )
 
         session_data = _sessions[savepath["graph"]]
         session = session_data["session"]
+
+        if main_use_graph_network == "discovery":
+            from webapp.callbacks.discovery import discovery_view
+            turn_view = discovery_view(discovery_selection)
+            active_view_snapshot = None
+            preview = discovery_preview or {}
+            if (not turn_view or preview.get("selection") != discovery_selection
+                    or preview.get("session") != turn_token):
+                return turn_result(list(current_messages or []) + [
+                    html.Div("Wait for a Discovery path to load before asking NEXIA.", className="alert alert-info")
+                ])
+            retriever = getattr(session, "graph_retriever", None)
+            if not retriever or not all(retriever.graph.has_edge(a, b) for a, b in turn_view["active_edge_pairs"]):
+                return turn_result(list(current_messages or []) + [
+                    html.Div("The applied literature scope does not include this entire path. "
+                             "Choose another path or change Scope.", className="alert alert-info")
+                ])
 
         turn_lock = session_data.setdefault("turn_lock", threading.Lock())
         if not turn_lock.acquire(blocking=False):
@@ -2363,7 +2403,6 @@ def callbacks(app):
             # Pass focus_nodes=None so find_relevant_nodes() runs fresh on each
             # user question — reusing the initial selection caused every follow-up
             # to receive identical graph context, producing repetitive responses.
-            use_graph_network = main_use_graph_network is None or bool(main_use_graph_network)
             enable_auditor = bool(main_enable_auditor)
             auditor_llm_client = None
             if enable_auditor:
@@ -2410,11 +2449,7 @@ def callbacks(app):
                 session_language=effective_language,
                 focus_nodes=None,
                 strict_pmid_grounding="enabled" in (strict_pmid_grounding_toggle or []),
-                view_nodes=(
-                    visible_subnetwork
-                    if (use_graph_network and isinstance(visible_subnetwork, dict))
-                    else None
-                ),
+                view_nodes=turn_view,
                 auditor_llm=auditor_llm_client,
                 enable_audit=enable_auditor,
                 view_snapshot=active_view_snapshot,
@@ -2433,13 +2468,6 @@ def callbacks(app):
                 if not assistant_msg_obj:
                     assistant_msg_obj = session.history[-1]
 
-                user_msg = create_message_component(
-                    "user",
-                    user_msg_obj.content,
-                    msg_id=user_msg_obj.msg_id,
-                    language=effective_language,
-                    view_snapshot=getattr(user_msg_obj, "view_snapshot", None) or active_view_snapshot,
-                )
                 response_content = response.get("message") or (
                     assistant_msg_obj.content if assistant_msg_obj else ""
                 )
@@ -2505,6 +2533,12 @@ def callbacks(app):
                         clean_content += f"\n\n---\n⚠️ {notice}"
 
 
+                context = _turn_context(
+                    main_use_graph_network, synthesis, read_chat_scope(savepath["graph"]),
+                    turn_view, graph_obj, cited_in_response or assistant_msg_obj.sources,
+                )
+                assistant_msg_obj.turn_context = context
+                user_msg_obj.turn_context = context
                 ai_msg = create_message_component(
                     "assistant",
                     clean_content,
@@ -2516,11 +2550,12 @@ def callbacks(app):
                     language=effective_language,
                     pmid_titles=_pmid_titles(session),
                     view_scoped=bool(getattr(assistant_msg_obj, "view_scoped", False)),
+                    turn_context=context,
                 )
             else:
                 # Handle error case
                 assistant_msg_obj = session.history[-1] if session.history else None
-                user_msg = create_message_component("user", user_input)
+                user_msg_obj = None
                 ai_msg = create_message_component(
                     "assistant",
                     "❌ " + chat_label("error", effective_language),
@@ -2537,7 +2572,13 @@ def callbacks(app):
             previous = _strip_message_suggestions(
                 list(current_messages) if current_messages else []
             )
-            messages = previous + [user_msg, ai_msg]
+            turn = create_message_component(
+                "user", user_msg_obj.content if user_msg_obj else user_input,
+                msg_id=getattr(user_msg_obj, "msg_id", None), language=effective_language,
+                view_snapshot=getattr(user_msg_obj, "view_snapshot", None) or active_view_snapshot,
+                reply=ai_msg,
+            )
+            messages = previous + [turn]
 
             with history_transaction(savepath["graph"]):
                 require_scope(savepath["graph"], pre_send_sig)
@@ -2555,7 +2596,7 @@ def callbacks(app):
             logger.error(f"Error sending message: {e}")
             from webapp.components.chat import create_message_component
 
-            error_language = locals().get("effective_language") or _session_language or infer_display_language(user_input)
+            error_language = locals().get("effective_language") or forced_language or infer_display_language(user_input)
             error_msg = create_message_component(
                 "assistant", "❌ " + chat_label("error", error_language),
                 suggestions=[], language=error_language)
@@ -2623,6 +2664,8 @@ def callbacks(app):
                 write_chat_scope(path, reset_history=True)
                 Path(path).with_name("chat_history.json").unlink(missing_ok=True)
                 Path(path).with_name(ARCHIVE).unlink(missing_ok=True)
+                from webapp.research_report import DISCOVERY
+                Path(path).with_name(DISCOVERY).unlink(missing_ok=True)
                 _sessions.pop(path, None)
 
         messages = [
@@ -2680,14 +2723,13 @@ def callbacks(app):
         path = _resolve_savepath(token)["graph"]
         return dcc.send_string(report_html(path, load_graph_cached(path)), "NetMedEx-NEXIA.html")
 
-    @app.callback(
+    app.clientside_callback(
+        """function() { return {display: "flex"}; }""",
         Output("chat-modal", "style"),
         Input("expand-chat-btn", "n_clicks"),
         Input("synthesize-from-view-btn", "n_clicks"),
         prevent_initial_call=True,
     )
-    def open_nexia(_open, _synthesize):
-        return {"display": "flex"}
 
     # Callback to handle suggested question clicks by populating the input box (Backported from Pediatric Portal)
     @app.callback(
@@ -2746,26 +2788,31 @@ def callbacks(app):
             setTimeout(function() {
                 var chatContainer = document.getElementById('chat-messages');
                 if (!chatContainer) return;
-                // Find the last user message anchor and scroll it into view
-                var anchors = chatContainer.querySelectorAll('.chat-message-user-anchor');
-                var lastMessage = chatContainer.lastElementChild;
-                if (lastMessage && lastMessage.classList.contains('chat-message-assistant')) {
-                    // When assistant responds, find the MOST RECENT user question and scroll it to top
-                    const latestAnchor = anchors.length > 0 ? anchors[anchors.length - 1] : null;
-                    if (latestAnchor) {
-                        latestAnchor.scrollIntoView({
-                            behavior: 'smooth',
-                            block: 'start'
-                        });
-                    } else {
-                        chatContainer.scrollTop = chatContainer.scrollHeight;
+                // Scroll only the transcript, never the surrounding graph or page.
+                const latest = chatContainer.lastElementChild;
+                if (latest?.querySelector(".turn-discovery")) {
+                    const panel = document.getElementById("discovery-panel");
+                    if (panel?.classList.contains("is-open")) {
+                        document.getElementById("discovery-details").open = false;
+                        panel.classList.add("is-reading");
                     }
-                } else if (anchors.length > 0) {
-                    var lastAnchor = anchors[anchors.length - 1];
-                    lastAnchor.scrollIntoView({behavior: 'smooth', block: 'start'});
-                } else {
-                    chatContainer.scrollTop = chatContainer.scrollHeight;
                 }
+                const index = document.getElementById("nexia-question-index");
+                if (index) {
+                    index.options.length = 1;
+                    chatContainer.querySelectorAll(".nexia-turn > summary").forEach((heading, i) => {
+                        const title = heading.textContent.trim().slice(0, 100);
+                        index.add(new Option("Q" + (i + 1) + "  " + title, i + 1));
+                    });
+                    index.disabled = index.options.length === 1;
+                }
+                if (latest) {
+                    const offset = latest.getBoundingClientRect().top - chatContainer.getBoundingClientRect().top;
+                    chatContainer.scrollTop += offset - 8;
+                }
+                const status = document.getElementById('chat-processing-status');
+                if (status) status.textContent = '';
+                document.getElementById('chat-send-btn')?.classList.remove('processing');
 
                 // Clean up any lingering micro-spinners in suggested questions
                 document.querySelectorAll('.suggested-question-btn').forEach(function(btn) {

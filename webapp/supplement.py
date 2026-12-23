@@ -12,8 +12,11 @@ from dash import html
 
 from netmedex.graph import save_graph
 from netmedex.graph_merge import merge_graphs
+from netmedex.mirna_ner import find_mirna_annotations
 from netmedex.relation_types import relation_polarity
+from netmedex.utils import MIRNA_QUERY_TRIGGERS, mentions_category_generically
 from webapp.callbacks.graph_utils import load_graph_cached
+from webapp.chat_language import infer_display_language
 from webapp.research_report import inherit
 from webapp.search_history import read_session_meta, write_session_meta
 from webapp.timeline import assertions, change, inventory
@@ -222,6 +225,10 @@ def review(graph, info, client):
 def finish(parent_path, pending, supplement, supplement_token, question, client):
     parent = load_graph_cached(parent_path)
     graph, stats, info = integrate(parent, supplement, question, pending.get("positions") or {})
+    # Preserve the UI action separately from the submitted (possibly edited) question.
+    if pending.get("origin") in ("weakest", "review", "refine"):
+        info["origin"] = pending["origin"]
+        info["edited"] = pending.get("suggestion") != question
     info["review"] = review(graph, info, client)
     sid = generate_session_id()
     path = get_data_savepath(sid)
@@ -243,166 +250,271 @@ def finish(parent_path, pending, supplement, supplement_token, question, client)
 
 
 def report(token):
-    meta, available = read_session_meta(token)
+    """Render the most recent supplement without the graph filter."""
+    return report_view(token)[0]
+
+
+def report_view(token):
+    """Return the report and filter settings together for the same graph version."""
+    meta, available = read_session_meta(token) if token else (None, False)
     if not available or not meta or meta.get("kind") != "integrated":
-        return None
+        return None, "Changes only", True
     graph = load_graph_cached(resolve_session_savepath(token)["graph"])
-    rounds = graph.graph["supplement_rounds"]
+    return _round_view(graph.graph["supplement_rounds"], meta, graph)
+
+
+def _question_comparison(original, followup, graph, t):
+    """Compare explicit wording only. Never infer an effect or why an entity was chosen."""
+    def mirnas(text):
+        return {a.mesh: a.name for a in find_mirna_annotations("", text, None)
+                if not a.mesh.startswith(("circ:", "lnc:"))}
+
+    notes = []
+    if mentions_category_generically(original, MIRNA_QUERY_TRIGGERS):
+        known = mirnas(original)
+        examples = [name for key, name in mirnas(followup).items() if key not in known]
+        if examples:
+            focus = ", ".join(examples[:3])
+            notes.append(t(
+                f"原題提到 microRNA，這次選定 {focus} 作為候選分子。",
+                f"The original question mentions microRNAs. This search singles out {focus}.",
+                f"元の質問にある microRNA のうち、今回は {focus} に絞っています。",
+            ))
+
+            if re.search(r"express|表現量|表達|発現", followup, re.I) and re.search(
+                r"mediat|through|via|透過|介導|介して", original, re.I
+            ):
+                notes.append(t(
+                    "即使表現量改變，也不能單憑這一點確認它介導了原題中的作用。",
+                    "A change in expression alone would not establish mediation.",
+                    "発現量の変化だけでは、元の質問にある作用を仲介するかどうかは分かりません。",
+                ))
+
+    # Use literal graph labels, not the search engine's expanded category matches.
+    # Japanese questions may use katakana where the graph uses English labels.
+    def terms(text):
+        # Include Japanese noun phrases before an object particle or gloss.
+        tokens = re.findall(r"[ァ-ヶー]{4,}病?|[一-鿿]{4,}(?=を|（)|[A-Z][A-Z0-9-]{2,}", text)
+        return set(tokens) - {"AND", "NOT", "RNA", "PMID"}
+
+    names = terms(original) | terms(followup)
+    if graph is not None:
+        both = (original + " " + followup).casefold()
+        for _, data in graph.nodes(data=True):
+            name = str(data.get("name") or "").strip()
+            if 3 <= len(name) <= 64 and name.casefold() in both:
+                names.add(name)
+
+    def matches(text):
+        found = set()
+        for name in names:
+            pattern = r"(?<![a-z0-9-])" + re.escape(name) + r"(?![a-z0-9-])"
+            if re.search(pattern, text, re.I):
+                found.add(name)
+        return found
+
+    before, after = matches(original), matches(followup)
+    if not notes and not before & after:
+        notes.append(t("無法從兩題文字確認直接關聯，請核對這次補查是否切中原題。",
+                       "A direct link is unclear from the wording. Check whether this search addresses the original question.",
+                       "文面からは直接のつながりを確認できません。元の質問に沿った検索か確認してください。"))
+    remaining = {term for term in before - after if term.casefold() not in MIRNA_QUERY_TRIGGERS}
+    for group, label in (
+        (before & after, t("兩題都提到", "In both questions", "共通の語句")),
+        (after - before, t("追問新提到", "Introduced in the follow-up", "今回の追加語句")),
+        (remaining, t("只在原題出現", "Only in the original wording", "元の質問だけにある語句")),
+    ):
+        if group:
+            values = sorted(group, key=lambda name: (-len(name), name))
+            notes.append(html.Div([
+                html.Strong(label), html.Div([html.Span(value) for value in values[:3]]),
+            ], className="round-terms"))
+    return notes
+
+
+def _round_view(rounds, meta, graph=None):
     last = rounds[-1]
     result = last["review"]
-    zh = meta.get("language") == "Traditional Chinese"
+    language = meta.get("language") or infer_display_language(last["question"])
 
-    def t(a, b):
-        return a if zh else b
+    def t(zh, en, ja):
+        return {"Traditional Chinese": zh, "Japanese": ja}.get(language, en)
+
+    def fold(title, *items):
+        return html.Details([html.Summary(title), *items], className="round-fold")
+
+    def metric(label, count):
+        return html.Div([html.Strong(str(count)), html.Span(label)])
+
+    def row(label, value):
+        return html.Div([html.Span(label), html.Strong(str(value))], className="round-stat")
+
+    added = len(last["new_pmids"])
+    duplicates = last["duplicates"]
+    # Shared nodes are context, not changes. Re-extraction can change a graph
+    # even if every PMID was already in the previous version.
+    changed = any(last[key] for key in (
+        "new_nodes", "new_edges", "extended_edges", "conflict_edges", "reextracted_edges"
+    ))
+    if added:
+        outcome = t("已加入新文獻", "New papers added", "新しい文献を追加しました")
+    elif duplicates:
+        outcome = t(f"本輪 {duplicates} 篇文獻均已收錄", f"All {duplicates} papers were already in the network",
+                    f"今回の{duplicates}件はすべて収録済みです")
+    else:
+        outcome = t("本輪未找到新文獻", "No new papers found", "新しい文献はありません")
+    if not changed:
+        graph_note = t("圖譜沒有變動。", "No graph changes.", "ネットワークに変更はありません。")
+    elif not added:
+        graph_note = t("重新分析既有文獻後，圖譜有變動。", "Reprocessing existing papers changed the graph.",
+                       "既存文献の再解析でネットワークが変わりました。")
+    else:
+        graph_note = None
 
     messages = {
-        "duplicate": t(
-            "沒有新增 PMID，未增加獨立文獻證據。",
-            "No new PMIDs. No additional independent papers.",
-        ),
-        "offline": t("AI 未設定，僅顯示圖譜差異。", "AI unavailable. Graph changes only."),
-        "no_abstract": t("新增文獻缺少摘要，無法判定。", "No new abstracts available."),
-        "unverified": t(
-            "未取得可定位的相關引句，問題仍待驗證。",
-            "No verifiable relevant excerpt. Gap unresolved.",
-        ),
-        "failed": t(
-            "AI 複查未完成，已保留整合圖。",
-            "Review unavailable. Integrated graph saved.",
-        ),
-        "reviewed": t("AI 判讀，請核對原文與情境。", "AI assessment. Check sources and context."),
+        "duplicate": None,
+        "offline": t("未連接 AI，僅顯示圖譜差異。", "AI review unavailable.", "AI による評価は利用できません。"),
+        "no_abstract": t("新增文獻缺少摘要，無法判讀。", "No new abstracts available.", "新しい抄録がないため評価できません。"),
+        "unverified": t("找不到可核對的相關引句，問題仍待驗證。", "No verifiable excerpt. The question remains open.",
+                        "確認できる引用がなく、結論は出ていません。"),
+        "failed": t("AI 複查未完成，已保留整合圖。", "Review unavailable. Integrated graph saved.",
+                    "AI による評価は未完了です。統合グラフは保存済みです。"),
+        "reviewed": t("AI 判讀，請核對原文與情境。", "AI assessment. Check sources and context.",
+                      "AI による評価です。原文と文脈を確認してください。"),
     }
-    findings = []
-    for f in result.get("findings", []):
-        findings.append(
-            html.Div(
-                [
-                    html.A(
-                        "PMID " + f["pmid"],
-                        href="https://pubmed.ncbi.nlm.nih.gov/" + f["pmid"] + "/",
-                        target="_blank",
-                    ),
-                    " " + f["assessment"],
-                    html.Details([html.Summary(t("核對引句", "Verify excerpt")), f["quote"]]),
-                ],
-                className="mb-2",
-            )
-        )
-    next_q = result.get("next_question")
-    prior = meta.get("parent_token")
-    links = [
-        dbc.Button(
-            t("回到上輪原圖", "Open previous graph"),
-            id={"type": "round-open", "index": "parent_token"},
-            size="sm",
-            color="secondary",
-            outline=True,
-            disabled=not read_session_meta(prior)[1],
-        ),
-        dbc.Button(
-            t("補查原始結果", "Open supplement"),
-            id={"type": "round-open", "index": "supplement_token"},
-            size="sm",
-            color="secondary",
-            outline=True,
-            disabled=not read_session_meta(meta.get("supplement_token"))[1],
-        ),
+    findings = [
+        html.Div([
+            html.A("PMID " + f["pmid"], href=f"https://pubmed.ncbi.nlm.nih.gov/{f['pmid']}/",
+                   target="_blank"),
+            " " + f["assessment"],
+            fold(t("核對引句", "Verify excerpt", "原文を確認"), html.Blockquote(f["quote"])),
+        ], className="mt-2") for f in result.get("findings", [])
     ]
-    return html.Div(
-        [
-            html.Strong(f"NEXIA · {t('第', 'Round ')}{last['number']}{t(' 輪補查', '')}"),
-            html.Div(last["original"], className="text-muted mt-1"),
-            html.Div(last["question"], className="fw-semibold my-2"),
-            html.Div(
-                t(
-                    "檢索結果不足，已放寬查詢。",
-                    "Low recall. Search terms were relaxed.",
-                ),
-                className="text-warning",
-            )
-            if last.get("requested_query")
-            else None,
-            html.Details(
-                [
-                    html.Summary(t("實際檢索條件", "Search details")),
-                    html.Div(t("原查詢 · ", "Requested · ") + last["requested_query"])
-                    if last.get("requested_query")
-                    else None,
-                    html.Div("PubTator · " + last["pubtator_query"]),
-                    html.Div(
-                        t("關係來源 · ", "Edge method · ") + str(last.get("edge_method") or "")
-                    ),
-                ]
-            )
-            if last.get("pubtator_query")
-            else None,
-            html.Div(
-                t(
-                    f"新增 {len(last['new_pmids'])} 篇，重複 {last['duplicates']} 篇",
-                    f"{len(last['new_pmids'])} new papers · {last['duplicates']} duplicates",
-                )
-            ),
-            html.Div(
-                t(
-                    f"新增 {last['new_nodes']} 節點、{last['new_edges']} 條邊，共有 {last['shared_nodes']} 節點",
-                    f"{last['new_nodes']} new nodes · {last['new_edges']} new edges · {last['shared_nodes']} shared nodes",
-                )
-            ),
-            html.Div(
-                t(
-                    f"既有邊有新文獻 {last['extended_edges']}，方向待核 {last['conflict_edges']}，舊文獻重新配對 {last['reextracted_edges']}",
-                    f"Existing edges with new papers {last['extended_edges']} · possible conflicts {last['conflict_edges']} · re-extracted {last['reextracted_edges']}",
-                )
-            ),
-            html.Div(
-                t(
-                    "綠色為新增，藍框為共有，橘線為新增文獻，紅虛線為可能相反的調控證據。",
-                    "Green: new · blue: shared · orange: new papers · dashed red: possible sign conflict",
-                ),
-                className="text-muted my-1",
-            ),
-            html.Div(
-                t(
-                    "沒有共有節點，兩圖尚未連接。",
-                    "No shared nodes. The graphs remain disconnected.",
-                ),
-                className="text-warning",
-            )
-            if not last["shared_nodes"]
-            else None,
-            html.Div(links, className="d-flex gap-1 flex-wrap my-2"),
-            html.Div(messages[result["status"]], className="fw-semibold"),
-            html.Div(
-                t(
-                    f"本輪送審 {len(result['checked'])} 篇新增摘要（上限 6 篇）。",
-                    f"{len(result['checked'])} new abstracts sampled (maximum 6).",
-                ),
-                className="text-muted",
-            )
-            if result.get("checked")
-            else None,
-            *findings,
-            html.Button(
-                [t("繼續補查 · ", "Next search · "), next_q]
-                if next_q
-                else t("修改補查問題", "Refine this question"),
-                className="btn btn-sm btn-outline-primary js-weakest-link-btn text-start",
-                **{"data-followup-query": next_q or last["question"]},
-            ),
-            html.Details(
-                [
-                    html.Summary(t("補查歷程與新增 PMID", "Rounds and new PMIDs")),
-                    *[
-                        html.Div(
-                            f"{r['number']}. {r['question']} — "
-                            + (", ".join(r["new_pmids"]) or "∅")
-                        )
-                        for r in rounds
-                    ],
-                ],
-                className="mt-2",
-            ),
-        ],
-        style={"overflowWrap": "anywhere", "maxHeight": "38vh", "overflowY": "auto"},
-        className="small p-2",
+    checked = len(result.get("checked") or [])
+    next_q = result.get("next_question")
+    number = last["number"]
+    links = [
+        dbc.Button(label, id={"type": "round-open", "index": key},
+                   size="sm", color="secondary", outline=True,
+                   disabled=not read_session_meta(meta.get(key))[1])
+        for key, label in (
+            ("parent_token", t("上輪圖譜", "Previous graph", "前回のグラフ")),
+            ("supplement_token", t("本輪補查原圖", "Supplement graph", "今回の追加検索グラフ")),
+        )
+    ]
+    origin = last.get("origin")
+    source_full = {
+        "weakest": t("來自 NEXIA 回答中的待驗證環節", "From a gap identified in a NEXIA reply",
+                     "NEXIA の回答で検証が必要とされた点"),
+        "review": t("來自上輪文獻複查的建議", "Suggested by the previous literature review",
+                    "前回の文献レビューからの提案"),
+        "refine": t("從上輪補查問題重新檢索", "Based on the previous search question",
+                    "前回の追加質問をもとに再検索"),
+    }.get(origin)
+    source_badge = {
+        "weakest": t("來自 NEXIA 回應", "From NEXIA reply", "NEXIA 回答から"),
+        "review": t("來自上輪複查建議", "From prior review", "前回レビュー提案"),
+        "refine": t("重新檢索", "Refined search", "再検索"),
+    }.get(origin)
+    if source_full and last.get("edited"):
+        source_full += t("（已編輯）", " (edited)", "（編集済み）")
+    if source_badge and last.get("edited"):
+        source_badge += t(" · 已編輯", " · edited", " · 編集済")
+    if not source_full and len(rounds) > 1 and last["question"] == rounds[-2]["review"].get("next_question"):
+        source_full = t("與上輪複查建議的問題相同", "Matches the previous review’s suggestion",
+                        "前回のレビューの提案と同じ質問です")
+        source_badge = t("沿用上輪建議", "Prior suggestion", "前回提案と一致")
+    original, question = last["original"], last["question"]
+    comparison = _question_comparison(original, question, graph, t) if original != question else [
+        t("沿用原題重新檢索。", "The original question was searched again.", "元の質問で再検索しました。")
+    ]
+    summary_parts = []
+    if added:
+        summary_parts.append(f"+{added} " + t("文獻", "papers", "文献"))
+    if last["new_nodes"]:
+        summary_parts.append(f"+{last['new_nodes']} " + t("節點", "nodes", "ノード"))
+    summary_pill = " · ".join(summary_parts) if summary_parts else (
+        t("無新增", "No additions", "新規なし")
     )
+    card = html.Details([
+        html.Summary([
+            html.Span([
+                html.Strong(t(f"第 {number} 輪追問", f"Round {number} follow-up", f"第{number}回 追加検索")),
+                html.Span(f"↳ {source_badge}", className="round-origin-badge") if source_badge else None,
+            ], className="round-title-left"),
+            html.Span(summary_pill, className="round-summary-pill"),
+        ], className="round-title"),
+        html.Div([
+            html.Div([
+                html.Div(t("追問問題", "Follow-up question", "今回の追加質問"), className="round-label"),
+                html.Div(question, className="round-question"),
+                html.Div([html.Span("↳ "), source_full], className="round-origin-bar") if source_full else None,
+            ], className="round-focus-box"),
+            fold(
+                t("追溯來源與原題關聯", "Link to original question", "元の質問とのつながり"),
+                html.Div(t("原始研究問題", "Original research question", "元の研究質問"), className="round-label"),
+                html.Div(original, className="round-original"),
+                html.Div(comparison, className="round-link"),
+            ),
+            fold(t("對照上輪補查問題", "Compare with the previous question", "前回の追加質問と比較"),
+                 rounds[-2]["question"]) if len(rounds) > 1 else None,
+            html.Div([
+                html.Strong(outcome),
+                html.Div(graph_note) if graph_note else None,
+                html.Div([
+                    metric(t("新增文獻", "New papers", "新規文献"), added),
+                    metric(t("新增節點", "New nodes", "新規ノード"), last["new_nodes"]),
+                    metric(t("新增連線", "New edges", "新規エッジ"), last["new_edges"]),
+                ], className="round-metrics") if changed or added else None,
+            ], className="round-result"),
+            html.Div(t("兩圖沒有共有節點，目前尚未連接。", "No shared nodes. The graphs remain disconnected.",
+                       "共通ノードがなく、グラフはつながっていません。"), className="round-notice")
+            if not last["shared_nodes"] else None,
+            html.Div(t("部分連線可能出現相反的調控證據。", "Some edges have potentially opposing evidence.",
+                       "一部のエッジに相反する可能性のある証拠があります。"), className="round-notice")
+            if last["conflict_edges"] else None,
+            html.Div(messages[result["status"]], className="mb-1") if messages[result["status"]] else None,
+            html.Div(t(f"本輪複查 {checked} 篇新增摘要（上限 6 篇）。",
+                       f"Reviewed {checked} new abstracts (up to 6).", f"新しい抄録を{checked}件確認しました（最大6件）。"))
+            if checked else None,
+            *findings,
+            html.Div(next_q, className="mt-2") if next_q else None,
+            html.Button(
+                t("補查下一題", "Search next question", "次の質問を検索") if next_q
+                else t("修改補查問題", "Refine this question", "追加質問を編集"),
+                className="btn btn-sm btn-outline-primary js-weakest-link-btn my-2",
+                **{"data-followup-query": next_q or last["question"],
+                   "data-followup-origin": "review" if next_q else "refine"},
+            ),
+            html.Div(t("結果不足，已放寬檢索條件。", "Search terms were broadened to find more results.",
+                       "結果が少ないため検索条件を広げました。"), className="round-notice")
+            if last.get("requested_query") else None,
+            fold(t("檢索條件與文獻數", "Search details and papers", "検索条件と文献数"),
+                 row(t("新增文獻", "New papers", "新規文献"), added),
+                 row(t("已收錄文獻", "Already included", "収録済み文献"), duplicates),
+                 html.Div(t("原查詢", "Requested query", "元の検索式") + " · " + last["requested_query"])
+                 if last.get("requested_query") else None,
+                 html.Div("PubTator · " + last["pubtator_query"]) if last.get("pubtator_query") else None,
+                 html.Div(t("連線來源", "Edge method", "エッジの作成方法") + " · " + str(last["edge_method"]))
+                 if last.get("edge_method") else None),
+            fold(t("圖譜差異與圖例", "Graph changes and legend", "グラフの変化と凡例"),
+                 row(t("共有節點", "Shared nodes", "共通ノード"), last["shared_nodes"]),
+                 row(t("新增節點", "New nodes", "新規ノード"), last["new_nodes"]),
+                 row(t("新增連線", "New edges", "新規エッジ"), last["new_edges"]),
+                 row(t("新增文獻支持的既有連線", "Existing edges with new support", "新たな文献で補強されたエッジ"), last["extended_edges"]),
+                 row(t("可能有相反證據的連線", "Possible conflicts", "矛盾の可能性があるエッジ"), last["conflict_edges"]),
+                 row(t("既有文獻重新判讀的連線", "Re-extracted edges", "再抽出したエッジ"), last["reextracted_edges"]),
+                 html.Div(t("綠色表示新增，藍框表示共有節點，橘線表示新增文獻支持，紅色虛線表示可能有相反證據。",
+                            "Green marks additions, blue outlines shared nodes, orange marks new support and dashed red marks possible conflicts.",
+                            "緑は追加、青枠は共通ノード、橙は新たな文献による補強、赤い破線は矛盾の可能性を示します。"),
+                          className="round-key")),
+            fold(t("補查歷程與原圖", "Round history and graphs", "追加検索の履歴とグラフ"),
+                 html.Div(links, className="d-flex gap-1 flex-wrap my-2"),
+                 *[html.Div([html.Strong(f"{r['number']}. "), r["question"],
+                             html.Div("PMID · " + (", ".join(r["new_pmids"]) or "—"))],
+                            className="mb-2") for r in rounds]),
+        ], className="round-body"),
+    ], className="round-report", open=True)
+    label = t("只顯示本輪有變動的節點與連線", "Show only changed nodes and edges",
+              "今回変更されたノードとエッジのみ表示")
+    return card, label, not changed

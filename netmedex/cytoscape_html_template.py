@@ -261,6 +261,79 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   .dimmed-edge {{
       opacity: 0.05;
   }}
+  .pf-hidden {{
+      display: none !important;
+  }}
+  #pf-box {{
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid #e2e8f0;
+  }}
+  #pf-box summary {{
+      cursor: pointer;
+      font-weight: 700;
+      font-size: 12px;
+      color: #0f5c57;
+      margin-bottom: 6px;
+  }}
+  .pf-row {{
+      display: flex;
+      gap: 4px;
+      align-items: center;
+      margin-bottom: 5px;
+      flex-wrap: wrap;
+  }}
+  .pf-row input[type=text] {{
+      flex: 1;
+      min-width: 0;
+      padding: 4px 6px;
+      font-size: 11px;
+      border: 1px solid #cbd5e1;
+      border-radius: 4px;
+  }}
+  .pf-row select, .pf-btn {{
+      padding: 3px 7px;
+      font-size: 11px;
+      border: 1px solid #94a3b8;
+      border-radius: 4px;
+      background: #fff;
+      color: #154e66;
+      cursor: pointer;
+  }}
+  .pf-btn.primary {{
+      background: #0f5c57;
+      border-color: #0f5c57;
+      color: #fff;
+      font-weight: 600;
+  }}
+  #pf-status {{
+      font-size: 11px;
+      color: #475569;
+      margin: 4px 0;
+  }}
+  #pf-results {{
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      max-height: 150px;
+      overflow-y: auto;
+  }}
+  .pf-pill {{
+      text-align: left;
+      font-size: 11px;
+      padding: 3px 6px;
+      border-radius: 4px;
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: #1e3a52;
+      cursor: pointer;
+      overflow-wrap: anywhere;
+  }}
+  .pf-pill.active {{
+      background: #0f5c57;
+      border-color: #0f5c57;
+      color: #fff;
+  }}
 </style>
 <body>
 
@@ -332,6 +405,38 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       <!-- Dynamically populated -->
     </div>
   </div>
+
+  <details id="pf-box" open>
+    <summary>Path Finder (A → B)</summary>
+    <div class="pf-row">
+      <input id="pf-start" type="text" list="pf-nodes" placeholder="Start A (@gene, node…)">
+      <button id="pf-swap" class="pf-btn" type="button" title="Swap A ↔ B">⇅</button>
+    </div>
+    <div class="pf-row">
+      <input id="pf-end" type="text" list="pf-nodes" placeholder="End B (@disease, node…)">
+    </div>
+    <div class="pf-row">
+      <input id="pf-via" type="text" list="pf-nodes" placeholder="Via (optional)">
+    </div>
+    <div class="pf-row">
+      <select id="pf-hops" aria-label="Max hops">
+        <option value="2">2 hops</option>
+        <option value="3" selected>3 hops</option>
+        <option value="4">4 hops</option>
+        <option value="5">5 hops</option>
+      </select>
+      <label style="font-size:11px;display:inline-flex;align-items:center;gap:3px;margin:0;color:#334155;">
+        <input id="pf-dir" type="checkbox" style="width:auto;margin:0;">Follow arrows
+      </label>
+    </div>
+    <div class="pf-row">
+      <button id="pf-find" class="pf-btn primary" type="button" style="flex:1;">Find Paths</button>
+      <button id="pf-clear" class="pf-btn" type="button">Clear</button>
+    </div>
+    <datalist id="pf-nodes"></datalist>
+    <div id="pf-status"></div>
+    <div id="pf-results"></div>
+  </details>
 </div>
 </div>
 
@@ -487,6 +592,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     }},
     {{
         selector: '.filtered',
+        style: {{
+            'display': 'none'
+        }}
+    }},
+    {{
+        selector: '.pf-hidden',
         style: {{
             'display': 'none'
         }}
@@ -986,6 +1097,206 @@ HTML_TEMPLATE = """<!DOCTYPE html>
           hidePanel();
       }}
   }});
+
+  // Offline Path Finder (A -> B): isolates matched paths + left-to-right topological layout
+  (function initStandalonePathFinder() {{
+      const dl = document.getElementById('pf-nodes');
+      if (dl) {{
+          const types = new Set(), labels = new Set();
+          cy.nodes().forEach(n => {{
+              if (n.isParent && n.isParent()) return;
+              const t = String(n.data('node_type') || n.data('type') || '').trim();
+              if (t) types.add('@' + t.toLowerCase());
+              const lbl = String(n.data('label') || '').trim();
+              if (lbl) labels.add(lbl);
+          }});
+          [...Array.from(types).sort(), ...Array.from(labels).sort()].forEach(val => {{
+              const opt = document.createElement('option');
+              opt.value = val;
+              dl.appendChild(opt);
+          }});
+      }}
+
+      const savedPos = new Map();
+      const pairKey = (a, b) => JSON.stringify([String(a), String(b)].sort());
+
+      function resolveNodes(raw) {{
+          const q = String(raw || '').trim().toLowerCase();
+          if (!q) return [];
+          const vis = cy.nodes().filter(n => !(n.isParent && n.isParent()) && !n.hasClass('filtered'));
+          if (q.startsWith('@')) {{
+              const target = q.slice(1);
+              return vis.filter(n => String(n.data('node_type') || n.data('type') || '').toLowerCase().startsWith(target)).map(n => n.id());
+          }}
+          const exact = vis.filter(n => String(n.data('label') || '').toLowerCase() === q).map(n => n.id());
+          if (exact.length) return exact;
+          return vis.filter(n => String(n.data('label') || '').toLowerCase().includes(q)).map(n => n.id());
+      }}
+
+      function applyTopology(paths) {{
+          const startSet = new Set(), endSet = new Set(), layerMap = new Map();
+          let maxLen = 2;
+          for (const p of paths) {{
+              maxLen = Math.max(maxLen, p.length);
+              startSet.add(p[0]);
+              endSet.add(p[p.length - 1]);
+          }}
+          const lastCol = maxLen - 1;
+          for (const p of paths) {{
+              p.forEach((id, idx) => {{
+                  if (startSet.has(id)) {{ layerMap.set(id, 0); return; }}
+                  if (endSet.has(id)) {{ layerMap.set(id, lastCol); return; }}
+                  const target = p.length > 2 ? Math.max(1, Math.min(lastCol - 1, Math.round(idx * (lastCol / (p.length - 1))))) : 1;
+                  layerMap.set(id, Math.max(layerMap.get(id) || 1, target));
+              }});
+          }}
+          const cols = new Map();
+          layerMap.forEach((col, id) => {{
+              if (!cols.has(col)) cols.set(col, []);
+              cols.get(col).push(id);
+          }});
+          const xGap = Math.max(200, Math.min(300, Math.floor(780 / Math.max(1, lastCol))));
+          const yGap = 96;
+          cy.batch(() => {{
+              cols.forEach((ids, col) => {{
+                  ids.sort();
+                  const top = -((ids.length - 1) * yGap) / 2;
+                  ids.forEach((id, row) => {{
+                      const n = cy.getElementById(id);
+                      if (n.length) n.position({{ x: col * xGap, y: top + row * yGap }});
+                  }});
+              }});
+          }});
+          cy.fit(cy.elements(':visible'), 56);
+      }}
+
+      function clearIsolation() {{
+          cy.elements().removeClass('pf-hidden dimmed dimmed-edge highlighted path-anchor path-intermediate path-edge');
+          if (savedPos.size) {{
+              cy.batch(() => {{
+                  cy.nodes().forEach(n => {{
+                      const p = savedPos.get(n.id());
+                      if (p) n.position(p);
+                  }});
+              }});
+              savedPos.clear();
+          }}
+          cy.fit(cy.elements(':visible'), 40);
+      }}
+
+      function findPaths() {{
+          const startEl = document.getElementById('pf-start');
+          const endEl = document.getElementById('pf-end');
+          const viaEl = document.getElementById('pf-via');
+          const hopsEl = document.getElementById('pf-hops');
+          const dirEl = document.getElementById('pf-dir');
+          const resEl = document.getElementById('pf-results');
+          const stEl = document.getElementById('pf-status');
+          resEl.textContent = '';
+
+          cy.elements().removeClass('pf-hidden');
+          const starts = resolveNodes(startEl.value);
+          const ends = resolveNodes(endEl.value);
+          const viaRaw = viaEl.value.trim();
+          const vias = viaRaw ? new Set(resolveNodes(viaRaw)) : null;
+          if (!starts.length || !ends.length || (viaRaw && (!vias || !vias.size))) {{
+              stEl.textContent = 'Enter valid Start A and End B.';
+              return;
+          }}
+          const maxHops = Number(hopsEl.value) || 3;
+          const followDir = Boolean(dirEl.checked);
+          const endSet = new Set(ends);
+          const adj = new Map();
+          cy.edges().forEach(e => {{
+              if (e.hasClass('filtered')) return;
+              const u = e.data('source'), v = e.data('target');
+              const isDir = Boolean(e.data('is_directional'));
+              if (!adj.has(u)) adj.set(u, []);
+              adj.get(u).push(v);
+              if (!followDir || !isDir) {{
+                  if (!adj.has(v)) adj.set(v, []);
+                  adj.get(v).push(u);
+              }}
+          }});
+          const found = [], seen = new Set(), queue = starts.map(s => [s]);
+          while (queue.length && found.length < 20) {{
+              const p = queue.shift(), cur = p[p.length - 1];
+              if (p.length > 1 && endSet.has(cur)) {{
+                  if (!vias || p.slice(1, -1).some(x => vias.has(x))) {{
+                      const k = p.join('>');
+                      if (!seen.has(k)) {{ seen.add(k); found.push(p); }}
+                  }}
+              }}
+              if (p.length - 1 >= maxHops) continue;
+              for (const nx of adj.get(cur) || []) {{
+                  if (p.includes(nx)) continue;
+                  queue.push([...p, nx]);
+                  if (queue.length > 4000) break;
+              }}
+          }}
+          if (!found.length) {{
+              stEl.textContent = 'No matching paths found.';
+              return;
+          }}
+          if (!savedPos.size) {{
+              cy.nodes().forEach(n => savedPos.set(n.id(), {{ x: n.position('x'), y: n.position('y') }}));
+          }}
+          stEl.textContent = `Found ${{found.length}} path(s)`;
+          const nameOf = id => String(cy.getElementById(id).data('label') || id);
+
+          const applySubset = (list, activeBtn) => {{
+              resEl.querySelectorAll('.pf-pill').forEach(b => b.classList.remove('active'));
+              if (activeBtn) activeBtn.classList.add('active');
+              const nodeIds = new Set(), edgePairs = new Set();
+              for (const p of list) {{
+                  p.forEach((x, j) => {{ nodeIds.add(x); if (j) edgePairs.add(pairKey(p[j - 1], x)); }});
+              }}
+              cy.batch(() => {{
+                  cy.elements().removeClass('dimmed dimmed-edge highlighted path-anchor path-intermediate path-edge');
+                  cy.nodes().forEach(n => {{
+                      const onPath = nodeIds.has(n.id());
+                      n.toggleClass('pf-hidden', !onPath);
+                      if (onPath) n.addClass('highlighted path-anchor');
+                  }});
+                  cy.edges().forEach(e => {{
+                      const ok = nodeIds.has(e.data('source')) && nodeIds.has(e.data('target')) && edgePairs.has(pairKey(e.data('source'), e.data('target')));
+                      e.toggleClass('pf-hidden', !ok);
+                      if (ok) e.addClass('path-edge');
+                  }});
+              }});
+              applyTopology(list);
+          }};
+
+          const allBtn = document.createElement('button');
+          allBtn.type = 'button';
+          allBtn.className = 'pf-pill active';
+          allBtn.textContent = `All (${{found.length}}) Paths`;
+          allBtn.onclick = () => applySubset(found, allBtn);
+          resEl.appendChild(allBtn);
+
+          found.forEach(p => {{
+              const btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'pf-pill';
+              btn.textContent = p.map(nameOf).join(' → ');
+              btn.onclick = () => applySubset([p], btn);
+              resEl.appendChild(btn);
+          }});
+          applySubset(found, allBtn);
+      }}
+
+      document.getElementById('pf-find').addEventListener('click', findPaths);
+      document.getElementById('pf-swap').addEventListener('click', () => {{
+          const s = document.getElementById('pf-start');
+          const e = document.getElementById('pf-end');
+          const tmp = s.value; s.value = e.value; e.value = tmp;
+      }});
+      document.getElementById('pf-clear').addEventListener('click', () => {{
+          document.getElementById('pf-results').textContent = '';
+          document.getElementById('pf-status').textContent = '';
+          clearIsolation();
+      }});
+  }})();
 </script>
 </html>
 """

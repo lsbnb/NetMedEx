@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.0] - 2026-12-20
+
+- Added Discover hypotheses to Path Finder. Review question bridges or highlighted routes, inspect directional quotes, identify evidence gaps and check opposing or null findings.
+- Added optional PubMed screening, session PMID exclusion, sentence previews and a downloadable research note. External records stay separate from the current network and chat.
+- Integrated Discovery into NEXIA alongside Answer and Explore. Preview one route, ask about its evidence, then restore the previous graph. Timeline and offline HTML include Discovery reviews separately from chat memory.
+- Added per-segment hop limits, a two-hop option, ranking help and repeatable left-to-right path layout. Multiple routes in NEXIA table cells can be selected separately.
+
+## [2.6.0] - 2026-12-19
+
+- Path Finder defaults to Question + evidence. Inspect the evidence tier, matched question terms, per-step PMIDs, quotations and direction warnings on each path. Existing ranking modes remain available.
+- Automatic bridges compare both orientations. Explicit Path Finder endpoints retain their chosen order.
+- NEXIA rides the waves during search and chat. Tap the wave to jump or greet the robot in the chat header.
+
+### Included changes from the V2.5 development build
+
+- Question focus keeps ranked two-hop candidates in a collapsed Exploratory bridges list. Select a route to overlay it in violet.
+- NEXIA defaults to Focused answer. Exploratory analysis adds the current view, while Synthesize Answer from View applies to one request.
+- Synthesize Answer from View shows the NEXIA wave during graph preparation and generation. You can type a draft while waiting.
+- Open or restore NEXIA from the animated robot on the network. The assistant follows the pointer and reacts to search, graph construction, Path Finder and chat activity.
+- Pause the companion in the NEXIA menu. The browser remembers this setting and honors reduced motion.
+
 ## [2.4.9] - 2026-12-16
 
 - Unified seven provider forms under Test & Connect, with a real model response check and a NEXIA settings shortcut.

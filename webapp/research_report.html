@@ -15,26 +15,245 @@ article details{padding:8px 12px;margin:10px 0 0;white-space:normal}article deta
 summary,button{cursor:pointer}button,input{font:inherit;font-size:13px;padding:5px 10px;border:1px solid #b9cfd6;background:white;color:#154e66;border-radius:8px;max-width:100%}
 button:hover,button:focus{border-color:teal;background:#effdfa}a,.entity{color:#006392}.entity{font:inherit;border:0;padding:0;background:none;text-decoration:underline dotted}
 aside{position:sticky;top:14px;height:calc(100vh - 36px);display:flex;flex-direction:column;min-width:0}
-nav{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}input{width:135px}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 4px;align-items:center}
+.controls-row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:4px 0 6px;font-size:12px;color:#315268}
+.controls-row label{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.controls-row input[type=range]{width:76px;padding:0;border:0;accent-color:#0e7a72}
+.controls-row input[type=checkbox]{width:auto;padding:0;accent-color:#0e7a72}
+select{font:inherit;font-size:13px;padding:4px 8px;border:1px solid #b9cfd6;background:white;color:#154e66;border-radius:8px}
+#legend-bar{display:flex;gap:5px;flex-wrap:wrap;align-items:center;padding:5px 0 7px;border-bottom:1px solid #e3ebf1;margin-bottom:6px;font-size:11px}
+.type-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;border:1px solid #cad8e0;background:white;color:#1e3a52;cursor:pointer;user-select:none}
+.type-chip:hover{border-color:#0e7a72}
+.type-chip.off{opacity:.42;text-decoration:line-through;background:#f1f5f9}
+.type-dot{display:inline-block;width:9px;height:9px;border-radius:2px;flex:none}
+.type-dot.circle{border-radius:50%}
+.type-dot.triangle{width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid currentColor;background:transparent!important;border-radius:0}
+.type-dot.diamond{transform:rotate(45deg);width:8px;height:8px;border-radius:1px}
+.edge-key{display:inline-flex;align-items:center;gap:4px;margin-left:auto;color:#546e82;font-size:11px}
+.edge-key span{display:inline-flex;align-items:center;gap:3px}
+.edge-key i{display:inline-block;width:14px;height:2px}
+#pf-panel{margin:0 0 6px;padding:6px 10px;border-radius:10px;background:#f5f9fb;border:1px solid #d5e2ea;font-size:12px}
+#pf-panel>summary{color:#0f5c57;font-weight:600;font-size:12px;list-style:none}
+#pf-panel[open]>summary{margin-bottom:6px}
+.pf-row{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin-bottom:5px}
+.pf-row input[type=text]{flex:1 1 110px;min-width:95px;font-size:12px;padding:4px 7px}
+.pf-row select,.pf-row button{font-size:12px;padding:3px 8px}
+.pf-row label{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;color:#27475d}
+#pf-results{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;max-height:76px;overflow-y:auto}
+.pf-pill{font-size:11px;padding:2px 7px;border-radius:999px;border:1px solid #9abec2;background:white;color:#114b5f}
+.pf-pill.active{background:#0e6f68;border-color:#0e6f68;color:white}
+#pf-status{color:#46657b;font-size:11px;margin-top:2px}
+input[type=search]{width:140px}
+.cy-wrap{position:relative;flex:1;min-height:140px;display:flex;flex-direction:column}
 #cy{flex:1;min-height:140px;background:radial-gradient(#dbe4eb 1px,transparent 1px) 0 0/20px 20px;border-radius:10px}
-#detail{max-height:22%;overflow:auto;font-size:14px;padding-top:10px}
-#info{font-size:13px;color:#46657b}h3{font-size:16px;margin:8px 0 0}
-@media(max-width:800px){main{display:flex;flex-direction:column;gap:8px}aside{order:-1;height:46vh;top:0;z-index:2;padding:10px;overflow:auto}header{display:block}article{scroll-margin-top:48vh}}
+#detail{position:absolute;top:10px;right:10px;z-index:10;width:min(320px,calc(100% - 20px));max-height:58%;overflow:auto;font-size:12.5px;line-height:1.5;background:rgba(255,255,255,0.96);border:1px solid #c6d7e2;border-radius:12px;padding:10px 12px;box-shadow:0 6px 20px rgba(16,46,67,0.14);backdrop-filter:blur(4px)}
+#detail.is-empty{display:none}
+.detail-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:6px;cursor:grab;user-select:none}
+.detail-head:active{cursor:grabbing}
+.detail-title{font-weight:700;font-size:13.5px;color:#102e43;overflow-wrap:anywhere}
+.detail-close{border:0;background:transparent;color:#5a7488;font-size:16px;line-height:1;padding:0 4px;border-radius:6px}
+.detail-close:hover{background:#e9f1f5;color:#102e43}
+.detail-meta{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px}
+.detail-badge{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;background:#eaf3f5;color:#0e5f5a;border:1px solid #c4dde0}
+.detail-sec{margin-top:6px;padding-top:6px;border-top:1px solid #e6edf2}
+.detail-sec-lbl{font-size:11px;font-weight:600;color:#4a677c;margin-bottom:3px}
+.detail-neighbors{display:flex;gap:4px;flex-wrap:wrap}
+.detail-nb{font-size:11px;padding:1px 6px;border-radius:6px;border:1px solid #cbd9e2;background:#f7fafc;color:#164a63}
+.detail-nb:hover{border-color:#0e7a72;background:#effdfa}
+.detail-pmids{display:flex;gap:5px;flex-wrap:wrap}
+.detail-pmids a{font-size:11.5px;background:#eff6fb;padding:1px 6px;border-radius:5px;text-decoration:none}
+.detail-pmids a:hover{text-decoration:underline}
+.pf-hidden{display:none!important}
+#ctx-menu{position:fixed;z-index:1000;min-width:170px;background:white;border:1px solid #c0d3df;border-radius:10px;box-shadow:0 8px 24px rgba(16,46,67,0.18);padding:4px;font-size:12.5px}
+#ctx-menu.is-hidden{display:none}
+#ctx-menu button{display:block;width:100%;text-align:left;border:0;border-radius:7px;padding:6px 10px;background:transparent;color:#153d54;font-size:12.5px}
+#ctx-menu button:hover{background:#e8f5f3;color:#0b5e58}
+.md-table-wrap{overflow-x:auto;margin:10px 0;white-space:normal}
+table.md-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.45;background:white;border:1px solid #d5e2ea;border-radius:8px;overflow:hidden}
+table.md-table th{background:#edf4f7;color:#103a4f;font-weight:600;text-align:left;padding:6px 8px;border:1px solid #d5e2ea}
+table.md-table td{padding:6px 8px;border:1px solid #e1ebf1;vertical-align:top}
+table.md-table tbody tr{cursor:pointer}
+table.md-table tbody tr:hover{background:#f1f9f7}
+table.md-table tbody tr.row-active{background:#dff3ef;outline:1.5px solid #0e7a72}
+#info{font-size:12px;color:#46657b}h3{font-size:16px;margin:8px 0 0}
+.graph-hidden{display:none}
+@media(max-width:800px){main{display:flex;flex-direction:column;gap:8px}aside{order:-1;height:52vh;top:0;z-index:2;padding:10px;overflow:auto}header{display:block}article{scroll-margin-top:54vh}}
 </style>
 <header><b>NetMedEx <span>/ NEXIA</span></b><h1 id="query"></h1></header>
 <main><section id="log"></section><aside>
 <strong id="title"></strong><div id="info"></div>
-<nav><button id="restore">當輪畫面</button><button id="full">該版全圖</button><button id="latest">最新全圖</button><button id="fit">適應視窗</button><button id="layout">重新排列</button>
-<input id="find" type="search" placeholder="輸入實體名稱 ↵" aria-label="搜尋節點"></nav>
-<div id="cy"></div><div id="detail" aria-live="polite"></div>
+<nav>
+<button id="restore">當輪畫面</button>
+<button id="full">該版全圖</button>
+<button id="latest">最新全圖</button>
+<button id="fit">適應視窗</button>
+<select id="layout-select" aria-label="Layout">
+<option value="cose">Cose</option>
+<option value="concentric">Concentric</option>
+<option value="breadthfirst">Breadthfirst</option>
+<option value="circle">Circle</option>
+<option value="grid">Grid</option>
+</select>
+<button id="layout">重新排列</button>
+<button id="export-png">PNG</button>
+</nav>
+<div class="controls-row">
+<label><span id="lbl-deg">Min degree</span>: <strong id="deg-val">0</strong><input id="deg-slider" type="range" min="0" max="10" value="0"></label>
+<label><span id="lbl-scale">Scale</span>: <strong id="scale-val">1.0×</strong><input id="scale-slider" type="range" min="0.6" max="2.0" step="0.1" value="1.0"></label>
+<label><input id="edge-labels" type="checkbox"><span id="lbl-edges">Edge labels</span></label>
+<input id="find" type="search" placeholder="輸入實體名稱 ↵" aria-label="搜尋節點">
+</div>
+<div id="legend-bar"></div>
+<details id="pf-panel">
+<summary id="pf-summary">Path Finder (A → B)</summary>
+<div class="pf-row">
+<input id="pf-start" type="text" list="pf-nodes" placeholder="Start A (@gene, node…)">
+<button id="pf-swap" type="button" title="Swap A ↔ B">⇅</button>
+<input id="pf-end" type="text" list="pf-nodes" placeholder="End B (@disease, node…)">
+<input id="pf-via" type="text" list="pf-nodes" placeholder="Via (optional)">
+</div>
+<div class="pf-row">
+<select id="pf-hops" aria-label="Max hops">
+<option value="2">2 hops</option>
+<option value="3" selected>3 hops</option>
+<option value="4">4 hops</option>
+<option value="5">5 hops</option>
+</select>
+<label><input id="pf-dir" type="checkbox"><span id="pf-lbl-dir">Follow arrows</span></label>
+<button id="pf-find" type="button">Find Paths</button>
+<button id="pf-clear" type="button">Clear</button>
+</div>
+<datalist id="pf-nodes"></datalist>
+<div id="pf-status"></div>
+<div id="pf-results"></div>
+</details>
+<div class="cy-wrap"><div id="cy"></div><div id="detail" class="is-empty" aria-live="polite"></div></div>
+<div id="ctx-menu" class="is-hidden" role="menu"></div>
 </aside></main>
 <script>/*CYTOSCAPE*/</script>
 <script type="application/json" id="payload">/*REPORT*/</script>
 <script>
 "use strict";
 const $=id=>document.getElementById(id), data=JSON.parse($("payload").textContent);
+const I18N={
+ "zh-Hant":{
+  html:"zh-Hant",pageTitle:"NetMedEx · NEXIA 研究紀錄",defaultQuery:"研究紀錄",
+  restore:"當輪畫面",full:"該版全圖",latest:"最新全圖",fit:"適應視窗",layout:"重新排列",exportPng:"下載 PNG",
+  minDeg:"最小度數",nodeScale:"節點大小",edgeLabels:"連線標籤",
+  edgeNew:"新增",edgeConflict:"衝突",edgeDir:"方向",
+  layoutNames:{cose:"Cose 力導向",concentric:"同心圓",breadthfirst:"階層",circle:"圓形",grid:"網格"},
+  findPlaceholder:"輸入實體名稱 ↵",findAria:"搜尋節點",
+  pfTitle:"路徑搜尋 (A → B)",pfStart:"起點 A（節點、@gene…）",pfEnd:"終點 B（節點、@disease…）",pfVia:"必經節點（選填）",
+  pfSwap:"交換 A ↔ B",pfDir:"依箭頭方向",pfFind:"搜尋路徑",pfClear:"清除",pfHops:n=>n+" 步",
+  pfAll:n=>"全部路徑（"+n+"）",pfFound:n=>"找到 "+n+" 條路徑",pfNone:"找不到符合條件的路徑",pfMissing:"請先選擇有效的起點與終點",
+  pfHintDir:"提示：取消勾選「依箭頭方向」可找到路徑",pfHintHops:n=>"提示：將步數提高到 "+n+" 步可找到路徑",pfHintVia:"提示：移除必經節點（Via）篩選可找到路徑",
+  ctxExpand:"延伸對外節點 (+1 hop)",ctxFocus:"聚焦此節點與鄰居",ctxStart:"設為起點 A",ctxEnd:"設為終點 B",ctxInfo:"查看資訊",
+  ctxEdgeBridge2:"延伸 2-hop 橋接路徑 (A→X→B)",ctxEdgeBridge3:"延伸 2–3 hop 替代路徑",ctxEdgeSetPf:"填入路徑搜尋 (A → B)",ctxEdgeInfo:"查看連線資訊",
+  summary:(t,r)=>t+" 則訊息 · "+r+" 輪補查 · 研究歷程",
+  memory:"研究記憶 · 歷次回答摘錄",round:n=>"第 "+n+" 輪",initial:"原始圖譜",msg:n=>"訊息 "+n,
+  gap:"當時的待查問題 · ",
+  status:{duplicate:"無新增文獻",offline:"未執行 AI 複查",no_abstract:"無新摘要",unverified:"尚未驗證",failed:"複查未完成",reviewed:"AI 判讀，尚需核對原文"},
+  unknown:"未評估",newArticles:n=>"新增 "+n+" 篇",checked:(a,b)=>"AI 送審摘要 · "+a+"/"+b,
+  statsLabel:"文獻 / 節點 / 連線　",dup:"重複 ",newEdge:"新增連線 ",ext:"補強 ",conflict:"方向衝突 ",reext:"重擷取 ",
+  edgeKind:{before:"原有",added:"新增",reprocessed:"既有文獻重擷取"},undirected:" · 未標示方向 ",
+  aiReview:"AI 判讀 · ",sourceQ:"來源問題 · ",
+  help:"點選對話切換圖譜。圖中連線代表該版資料收錄的關係，方向未知時不畫箭頭。開啟 PMID 連結需連網。",
+  title:(g,n,e)=>(g.round?"補查第 "+g.round+" 輪":"原始圖譜")+" · "+n+" 節點 / "+e+" 連線",
+  infoVisible:(preset,missing)=>"當輪可見子圖"+(preset?"":" · 重新排列")+(missing?" · 部分節點已缺失":""),
+  infoNoSnap:"此輪無畫面快照，顯示該版全圖",infoFull:"完整圖譜",
+  detailHint:"拖曳節點、滾輪縮放，點選節點或連線查看來源。",
+  roleUser:"問題",viewTurn:"當輪畫面",viewFull:"該版全圖",
+  litSub:"子網路文獻",litFull:"全網路文獻",
+  paths:n=>"查看圖譜路徑（"+n+"）",matches:n=>n+" 個符合的節點",
+ },
+ "ja":{
+  html:"ja",pageTitle:"NetMedEx · NEXIA 研究記録",defaultQuery:"研究記録",
+  restore:"この回の画面",full:"この版の全体図",latest:"最新の全体図",fit:"画面に合わせる",layout:"再配置",exportPng:"PNG 保存",
+  minDeg:"最小次数",nodeScale:"サイズ",edgeLabels:"エッジ名",
+  edgeNew:"新規",edgeConflict:"矛盾",edgeDir:"方向",
+  layoutNames:{cose:"Cose 力学",concentric:"同心円",breadthfirst:"階層",circle:"円形",grid:"グリッド"},
+  findPlaceholder:"エンティティ名 ↵",findAria:"ノードを検索",
+  pfTitle:"パス検索 (A → B)",pfStart:"始点 A（ノード・@gene…）",pfEnd:"終点 B（ノード・@disease…）",pfVia:"経由ノード（任意）",
+  pfSwap:"A ↔ B を入替",pfDir:"矢印に従う",pfFind:"パス検索",pfClear:"クリア",pfHops:n=>n+" ホップ",
+  pfAll:n=>"全パス（"+n+"）",pfFound:n=>n+" 件のパスが見つかりました",pfNone:"条件に合うパスがありません",pfMissing:"有効な始点と終点を入力してください",
+  pfHintDir:"ヒント：「矢印に従う」をオフにするとパスが見つかります",pfHintHops:n=>"ヒント：ホップ数を "+n+" に増やすとパスが見つかります",pfHintVia:"ヒント：経由ノード（Via）の絞り込みを外すとパスが見つかります",
+  ctxExpand:"隣接ノードを展開 (+1 hop)",ctxFocus:"このノードと隣接を強調",ctxStart:"始点 A に設定",ctxEnd:"終点 B に設定",ctxInfo:"詳細を表示",
+  ctxEdgeBridge2:"2-hop ブリッジを展開 (A→X→B)",ctxEdgeBridge3:"2–3 hop 代替パスを展開",ctxEdgeSetPf:"パス検索に設定 (A → B)",ctxEdgeInfo:"エッジ詳細を表示",
+  summary:(t,r)=>t+" 件のメッセージ · 追加検索 "+r+" 回 · 研究履歴",
+  memory:"研究メモリ · 過去の回答抜粋",round:n=>"第"+n+"回",initial:"初期グラフ",msg:n=>"メッセージ "+n,
+  gap:"当時の未検証点 · ",
+  status:{duplicate:"新規文献なし",offline:"AI 評価未実施",no_abstract:"新しい抄録なし",unverified:"未検証",failed:"評価未完了",reviewed:"AI 評価（原文確認が必要）"},
+  unknown:"未評価",newArticles:n=>"新規 "+n+" 件",checked:(a,b)=>"AI 確認抄録 · "+a+"/"+b,
+  statsLabel:"文献 / ノード / エッジ　",dup:"重複 ",newEdge:"新規エッジ ",ext:"補強 ",conflict:"方向矛盾 ",reext:"再抽出 ",
+  edgeKind:{before:"既存",added:"新規",reprocessed:"既存文献の再抽出"},undirected:" · 方向未指定 ",
+  aiReview:"AI 評価 · ",sourceQ:"元の検索質問 · ",
+  help:"会話をクリックしてグラフを切り替えます。エッジはその版に収録された関係を示し、方向が不明な場合は矢印を表示しません。PMID リンクを開くにはインターネット接続が必要です。",
+  title:(g,n,e)=>(g.round?"追加検索 第"+g.round+"回":"初期グラフ")+" · "+n+" ノード / "+e+" エッジ",
+  infoVisible:(preset,missing)=>"この回の表示サブグラフ"+(preset?"":" · 再配置")+(missing?" · 一部ノード欠損":""),
+  infoNoSnap:"この回の画面スナップショットなし（全体図を表示）",infoFull:"全体グラフ",
+  detailHint:"ドラッグで移動、ホイールで拡大縮小、ノードまたはエッジをクリックして出典を確認できます。",
+  roleUser:"質問",viewTurn:"この回の画面",viewFull:"この版の全体図",
+  litSub:"サブネットワーク文献",litFull:"全ネットワーク文献",
+  paths:n=>"グラフ経路を表示（"+n+"）",matches:n=>n+" 件のノードが一致",
+ },
+ "en":{
+  html:"en",pageTitle:"NetMedEx · NEXIA Research Log",defaultQuery:"Research log",
+  restore:"Turn view",full:"Version graph",latest:"Latest graph",fit:"Fit view",layout:"Re-layout",exportPng:"Save PNG",
+  minDeg:"Min degree",nodeScale:"Node scale",edgeLabels:"Edge labels",
+  edgeNew:"New",edgeConflict:"Conflict",edgeDir:"Directed",
+  layoutNames:{cose:"Cose",concentric:"Concentric",breadthfirst:"Breadthfirst",circle:"Circle",grid:"Grid"},
+  findPlaceholder:"Find entity ↵",findAria:"Search nodes",
+  pfTitle:"Path Finder (A → B)",pfStart:"Start A (node, @gene…)",pfEnd:"End B (node, @disease…)",pfVia:"Via (optional)",
+  pfSwap:"Swap A ↔ B",pfDir:"Follow arrows",pfFind:"Find Paths",pfClear:"Clear",pfHops:n=>n+" hops",
+  pfAll:n=>"All ("+n+") Paths",pfFound:n=>"Found "+n+" path(s)",pfNone:"No matching paths found",pfMissing:"Enter valid Start A and End B",
+  pfHintDir:"Tip: uncheck 'Follow arrows' to find undirected paths",pfHintHops:n=>"Tip: increase Max hops to "+n+" to find paths",pfHintVia:"Tip: clear the Via filter to find paths",
+  ctxExpand:"Expand neighbors (+1 hop)",ctxFocus:"Highlight node & neighbors",ctxStart:"Set as Start A",ctxEnd:"Set as End B",ctxInfo:"Inspect node",
+  ctxEdgeBridge2:"Expand 2-hop bridges (A→X→B)",ctxEdgeBridge3:"Expand 2–3 hop paths",ctxEdgeSetPf:"Load into Path Finder (A → B)",ctxEdgeInfo:"Inspect edge",
+  summary:(t,r)=>t+" message(s) · "+r+" follow-up round(s) · Research timeline",
+  memory:"Research memory · Reply excerpts",round:n=>"Round "+n,initial:"Initial graph",msg:n=>"Message "+n,
+  gap:"Open question at the time · ",
+  status:{duplicate:"No new papers",offline:"AI review not run",no_abstract:"No new abstracts",unverified:"Unverified",failed:"Review incomplete",reviewed:"AI assessment (verify sources)"},
+  unknown:"Unassessed",newArticles:n=>n+" new",checked:(a,b)=>"AI-reviewed abstracts · "+a+"/"+b,
+  statsLabel:"Papers / Nodes / Edges  ",dup:"Duplicates ",newEdge:"New edges ",ext:"Extended ",conflict:"Conflicts ",reext:"Re-extracted ",
+  edgeKind:{before:"Existing",added:"Added",reprocessed:"Reprocessed"},undirected:" · undirected ",
+  aiReview:"AI assessment · ",sourceQ:"Source question · ",
+  help:"Select a message to switch the graph. Edges reflect relations stored in that version; arrows are omitted when direction is unknown. Opening PMID links requires internet access.",
+  title:(g,n,e)=>(g.round?"Follow-up round "+g.round:"Initial graph")+" · "+n+" nodes / "+e+" edges",
+  infoVisible:(preset,missing)=>"Visible subgraph for this turn"+(preset?"":" · re-laid out")+(missing?" · some nodes missing":""),
+  infoNoSnap:"No view snapshot for this turn; showing full version graph",infoFull:"Full graph",
+  detailHint:"Drag nodes, scroll to zoom, and click a node or edge to inspect sources.",
+  roleUser:"Question",viewTurn:"Turn view",viewFull:"Version graph",
+  litSub:"Subnetwork literature",litFull:"Full network literature",
+  paths:n=>"View graph paths ("+n+")",matches:n=>n+" matching node(s)",
+ },
+};
+const langKey=data.language==="Traditional Chinese"?"zh-Hant":data.language==="Japanese"?"ja":"en";
+const L=I18N[langKey];
+document.documentElement.lang=L.html;
+document.title=L.pageTitle;
+$("restore").textContent=L.restore;
+$("full").textContent=L.full;
+$("latest").textContent=L.latest;
+$("fit").textContent=L.fit;
+$("layout").textContent=L.layout;
+$("export-png").textContent=L.exportPng;
+$("lbl-deg").textContent=L.minDeg;
+$("lbl-scale").textContent=L.nodeScale;
+$("lbl-edges").textContent=L.edgeLabels;
+for(const opt of $("layout-select").options)if(L.layoutNames[opt.value])opt.textContent=L.layoutNames[opt.value];
+$("find").placeholder=L.findPlaceholder;
+$("find").setAttribute("aria-label",L.findAria);
+$("pf-summary").textContent=L.pfTitle;
+$("pf-start").placeholder=L.pfStart;
+$("pf-end").placeholder=L.pfEnd;
+$("pf-via").placeholder=L.pfVia;
+$("pf-swap").title=L.pfSwap;
+$("pf-lbl-dir").textContent=L.pfDir;
+$("pf-find").textContent=L.pfFind;
+$("pf-clear").textContent=L.pfClear;
+for(const opt of $("pf-hops").options)opt.textContent=L.pfHops(opt.value);
 const {graphs,turns,rounds}=data, last=graphs.length-1;
-$("query").textContent=data.query||"研究紀錄";
+$("query").textContent=data.query||L.defaultQuery;
 function add(parent,tag,text,cls){
  const el=document.createElement(tag);el.textContent=text||"";if(cls)el.className=cls;parent.append(el);return el;
 }
@@ -42,58 +261,114 @@ function cite(el,p){
  const a=add(el,"a","PMID "+p);a.href="https://pubmed.ncbi.nlm.nih.gov/"+p+"/";a.target="_blank";a.rel="noopener noreferrer";
 }
 const summary=add($("log"),"details");
-add(summary,"summary",turns.length+" 則訊息 · "+rounds.length+" 輪補查 · 研究歷程");
+add(summary,"summary",L.summary(turns.length,rounds.length));
+for(const note of data.discoveries || []){
+ const review=add($("log"),"details");
+ add(review,"summary",note.title);
+ add(review,"div",note.text).style.whiteSpace="pre-wrap";
+}
 if(data.evolution.length){
- const history=add(summary,"details");add(history,"summary","研究記憶 · 歷次回答摘錄");
+ const history=add(summary,"details");add(history,"summary",L.memory);
  for(const entry of data.evolution){
-  const button=add(history,"button",(entry.round?"第 "+entry.round+" 輪":"原始圖譜")+" · 訊息 "+(entry.turn+1));
+  const button=add(history,"button",(entry.round?L.round(entry.round):L.initial)+" · "+L.msg(entry.turn+1));
   button.onclick=()=>{show(entry.turn);document.querySelectorAll("article")[entry.turn].scrollIntoView({block:"start"})};
   add(history,"p",entry.excerpt);
-  if(entry.gap)add(history,"p","當時的待查問題 · "+entry.gap);
+  if(entry.gap)add(history,"p",L.gap+entry.gap);
  }
 }
 for(const r of rounds){
  const box=add(summary,"details");
- add(box,"summary","第 "+r.number+" 輪 · "+r.question);
- const status={duplicate:"無新增文獻",offline:"未執行 AI 複查",no_abstract:"無新摘要",unverified:"尚未驗證",failed:"複查未完成",reviewed:"AI 判讀，尚需核對原文"};
- add(box,"p",[r.date,"新增 "+r.new_articles+" 篇",status[r.status]||"未評估",r.next].filter(Boolean).join(" · "));
+ add(box,"summary",L.round(r.number)+" · "+r.question);
+ add(box,"p",[r.date,L.newArticles(r.new_articles),L.status[r.status]||L.unknown,r.next].filter(Boolean).join(" · "));
  if(r.checked.length){
-  const checked=add(box,"details");add(checked,"summary","AI 送審摘要 · "+r.checked.length+"/"+r.new_articles);
+  const checked=add(box,"details");add(checked,"summary",L.checked(r.checked.length,r.new_articles));
   for(const p of r.checked)if(/^\d+$/.test(p)){cite(checked,p);checked.append(" ")}
  }
- if(r.before&&r.after)add(box,"p","文獻 / 節點 / 連線　"+r.before.join(" / ")+" → "+r.after.join(" / "));
- add(box,"p",["重複 "+(r.duplicates??"—"),"新增連線 "+(r.counts.new??"—"),"補強 "+(r.counts.extended??"—"),"方向衝突 "+(r.counts.conflict??"—"),"重擷取 "+(r.counts.reextracted??"—")].join(" · "));
+ if(r.before&&r.after)add(box,"p",L.statsLabel+r.before.join(" / ")+" → "+r.after.join(" / "));
+ add(box,"p",[L.dup+(r.duplicates??"—"),L.newEdge+(r.counts.new??"—"),L.ext+(r.counts.extended??"—"),L.conflict+(r.counts.conflict??"—"),L.reext+(r.counts.reextracted??"—")].join(" · "));
  for(const p of r.pmids){if(/^\d+$/.test(p)){cite(box,p);box.append(" ")}}
  for(const d of r.changes){
   const row=add(box,"details");add(row,"summary",d.state+" · "+d.pair.join(" — "));
   for(const key of ["before","added","reprocessed"])for(const [a,rel,b,p] of d[key]||[]){
-   const line=add(row,"div",({before:"原有",added:"新增",reprocessed:"既有文獻重擷取"}[key])+" · "+a+" → "+b+" ("+rel+") ");
+   const line=add(row,"div",L.edgeKind[key]+" · "+a+" → "+b+" ("+rel+") ");
    if(/^\d+$/.test(p))cite(line,p);
   }
-  for(const [ids,events,label] of [[d.pmids,d.added,"新增"],[d.previous_pmids,d.reprocessed,"既有文獻重擷取"]]){
-   for(const p of ids||[])if(/^\d+$/.test(p)&&!(events||[]).some(e=>e[3]===p))cite(add(row,"p",label+" · 未標示方向 "),p);
+  for(const [ids,events,label] of [[d.pmids,d.added,L.edgeKind.added],[d.previous_pmids,d.reprocessed,L.edgeKind.reprocessed]]){
+   for(const p of ids||[])if(/^\d+$/.test(p)&&!(events||[]).some(e=>e[3]===p))cite(add(row,"p",label+L.undirected),p);
   }
  }
  for(const f of r.findings){
   const line=add(box,"blockquote",f.quote);if(/^\d+$/.test(f.pmid))cite(line,f.pmid);
-  add(line,"p","AI 判讀 · "+(f.assessment||""));
+  add(line,"p",L.aiReview+(f.assessment||""));
  }
 }
-for(const q of data.sources||[]) add(summary,"p","來源問題 · "+q);
-add(summary,"p","點選對話切換圖譜。圖中連線代表該版資料收錄的關係，方向未知時不畫箭頭。開啟 PMID 連結需連網。");
+for(const q of data.sources||[]) add(summary,"p",L.sourceQ+q);
+add(summary,"p",L.help);
+const KIND_STYLE={
+ Gene:{color:"#16a34a",shape:"triangle",dot:"triangle"},
+ Disease:{color:"#7b61ff",shape:"round-rectangle",dot:""},
+ Chemical:{color:"#3b82f6",shape:"ellipse",dot:"circle"},
+ Species:{color:"#f97316",shape:"diamond",dot:"diamond"},
+ BiologicalProcess:{color:"#0d9488",shape:"pentagon",dot:""},
+ Pathway:{color:"#0f766e",shape:"pentagon",dot:""},
+ Phenotype:{color:"#f59e0b",shape:"round-rectangle",dot:""},
+ CellLine:{color:"#0284c7",shape:"vee",dot:""},
+ Other:{color:"#64748b",shape:"ellipse",dot:"circle"},
+};
+const hiddenKinds=new Set();
+let nodeScale=1.0, showEdgeLabels=false, minDegree=0;
+function styleForKind(k){return KIND_STYLE[k]||KIND_STYLE.Other}
 const cy=cytoscape({container:$("cy"),layout:{name:"preset"},wheelSensitivity:0.25,style:[
- {selector:"node",style:{label:"data(label)",width:24,height:24,"font-size":11,"text-valign":"bottom","text-margin-y":4,"background-color":"#5088b6","text-background-color":"white","text-background-opacity":0.85}},
- {selector:'node[kind="Gene"]',style:{"background-color":"#028575"}},
- {selector:'node[kind="Disease"]',style:{"background-color":"#ca6550"}},
- {selector:'node[kind="Chemical"]',style:{"background-color":"#a37cc7"}},
- {selector:"edge",style:{"curve-style":"bezier","line-color":"#a6bcca","target-arrow-color":"#678495",width:1.4}},
- {selector:"edge[directed = 1]",style:{"target-arrow-shape":"triangle"}},
- {selector:'edge[expansion="new"]',style:{"line-color":"#008e84"}},
- {selector:'edge[expansion="conflict"]',style:{"line-color":"#d7543a","line-style":"dashed"}},
+ {selector:"node",style:{label:"data(label)",width:e=>24*nodeScale,height:e=>24*nodeScale,"font-size":()=>Math.max(9,11*nodeScale),"text-valign":"bottom","text-margin-y":4,"background-color":e=>styleForKind(e.data("kind")).color,shape:e=>styleForKind(e.data("kind")).shape,"border-width":1.2,"border-color":"#ffffff","text-background-color":"white","text-background-opacity":0.86,"text-background-padding":1}},
+ {selector:"edge",style:{"curve-style":"bezier","line-color":"#94a3b8","target-arrow-color":"#64748b",width:1.4,label:e=>showEdgeLabels?e.data("label"):"","font-size":9,"text-rotation":"autorotate","text-background-color":"white","text-background-opacity":0.85,color:"#334155"}},
+ {selector:"edge[directed = 1]",style:{"target-arrow-shape":"triangle","arrow-scale":0.9}},
+ {selector:'edge[expansion="new"]',style:{"line-color":"#008e84","target-arrow-color":"#008e84",width:2}},
+ {selector:'edge[expansion="conflict"]',style:{"line-color":"#d7543a","target-arrow-color":"#d7543a","line-style":"dashed",width:2}},
+ {selector:".layer-hidden",style:{display:"none"}},
+ {selector:".pf-hidden",style:{display:"none"}},
  {selector:".dim",style:{opacity:0.12}},
- {selector:"node.hot",style:{"font-size":15,"border-width":4,"border-color":"#ef9e24","font-weight":700}},
- {selector:"edge.hot",style:{width:3,"line-color":"#d78718","target-arrow-color":"#d78718"}}
+ {selector:"node.hot",style:{"font-size":()=>Math.max(12,14*nodeScale),"border-width":3.5,"border-color":"#ef9e24","font-weight":700}},
+ {selector:"edge.hot",style:{width:3,"line-color":"#d78718","target-arrow-color":"#d78718"}},
+ {selector:"node.just-added",style:{"border-width":3.5,"border-color":"#059669","border-style":"dashed"}},
+ {selector:"edge.just-added",style:{width:2.6,"line-color":"#059669","target-arrow-color":"#059669","line-style":"dashed"}}
 ]});
+function applyFilters(){
+ cy.batch(()=>{
+  cy.nodes().forEach(n=>{
+   const hide=hiddenKinds.has(n.data("kind"))||n.degree(false)<minDegree;
+   n.toggleClass("layer-hidden",hide);
+  });
+  cy.edges().forEach(e=>{
+   const hide=e.source().hasClass("layer-hidden")||e.target().hasClass("layer-hidden");
+   e.toggleClass("layer-hidden",hide);
+  });
+ });
+}
+function renderLegend(){
+ const bar=$("legend-bar");bar.textContent="";
+ const counts=new Map();
+ cy.nodes().forEach(n=>{const k=n.data("kind")||"Other";counts.set(k,(counts.get(k)||0)+1)});
+ for(const [kind,cnt] of Array.from(counts.entries()).sort((a,b)=>b[1]-a[1])){
+  const st=styleForKind(kind);
+  const chip=add(bar,"button","","type-chip"+(hiddenKinds.has(kind)?" off":""));
+  const dot=add(chip,"span","","type-dot "+st.dot);
+  dot.style.background=st.dot==="triangle"?"transparent":st.color;
+  dot.style.color=st.color;
+  chip.append(kind+" ("+cnt+")");
+  chip.onclick=()=>{
+   if(hiddenKinds.has(kind))hiddenKinds.delete(kind);else hiddenKinds.add(kind);
+   chip.classList.toggle("off",hiddenKinds.has(kind));
+   applyFilters();
+  };
+ }
+ const ek=add(bar,"div","","edge-key");
+ for(const [color,dashed,lbl] of [["#008e84",false,L.edgeNew],["#d7543a",true,L.edgeConflict],["#64748b",false,"→ "+L.edgeDir]]){
+  const s=add(ek,"span","");const ic=add(s,"i","");
+  ic.style.background=dashed?"none":color;
+  if(dashed)ic.style.borderTop="2px dashed "+color;
+  s.append(lbl);
+ }
+}
 let current=-1;
 const maps=graphs.map(g=>{
  const ids=new Map(), names=new Map();
@@ -115,17 +390,260 @@ function light(ids,pairs,zoom){
  }
 }
 function inspect(e){
- const el=$("detail");el.textContent=e.isNode()?e.data("label")+" · "+e.data("kind"):e.source().data("label")+" "+(e.data("directed")?"→":"—")+" "+e.target().data("label")+" · "+e.data("label");
- if(e.data("expansion"))el.append(" · "+e.data("expansion"));
- for(const [p,relation,a,b] of e.data("claims")||[]){
-  const x=cy.getElementById(a), y=cy.getElementById(b);
-  const line=add(el,"div",(a&&b&&x.length&&y.length?x.data("label")+" → "+y.data("label")+" · ":"")+relation+" ");
-  if(/^\d+$/.test(p))cite(line,p);
+ const el=$("detail");el.textContent="";el.classList.remove("is-empty");
+ const head=add(el,"div","","detail-head");
+ const isNode=e.isNode();
+ const titleText=isNode?e.data("label"):e.source().data("label")+" "+(e.data("directed")?"→":"—")+" "+e.target().data("label");
+ add(head,"div",titleText,"detail-title");
+ const close=add(head,"button","×","detail-close");
+ close.type="button";close.onclick=()=>el.classList.add("is-empty");
+ head.onpointerdown=ev=>{
+  if(ev.target.closest("button"))return;
+  ev.preventDefault();
+  const box=el.parentElement.getBoundingClientRect(), r=el.getBoundingClientRect();
+  const sx=ev.clientX, sy=ev.clientY, ox=r.left-box.left, oy=r.top-box.top;
+  el.style.right="auto";el.style.left=ox+"px";el.style.top=oy+"px";
+  const move=me=>{
+   const nx=Math.max(4,Math.min(box.width-r.width-4,ox+me.clientX-sx));
+   const ny=Math.max(4,Math.min(box.height-40,oy+me.clientY-sy));
+   el.style.left=nx+"px";el.style.top=ny+"px";
+  };
+  const up=()=>{window.removeEventListener("pointermove",move);window.removeEventListener("pointerup",up)};
+  window.addEventListener("pointermove",move);
+  window.addEventListener("pointerup",up);
+ };
+ const meta=add(el,"div","","detail-meta");
+ const pmids=e.data("pmids")||[];
+ if(isNode){
+  const kind=e.data("kind")||"Other";
+  const kb=add(meta,"span",kind,"detail-badge");
+  kb.style.borderColor=styleForKind(kind).color;
+  kb.style.color=styleForKind(kind).color;
+  kb.style.background="#ffffff";
+  add(meta,"span",e.connectedEdges(":visible").length+" links","detail-badge");
+  if(pmids.length)add(meta,"span",pmids.length+" PMID(s)","detail-badge");
+  const nbs=e.neighborhood("node:visible").slice(0,18);
+  if(nbs.length){
+   const sec=add(el,"div","","detail-sec");
+   add(sec,"div","Connected ("+e.neighborhood("node:visible").length+")","detail-sec-lbl");
+   const wrap=add(sec,"div","","detail-neighbors");
+   nbs.forEach(nb=>{
+    const b=add(wrap,"button",nb.data("label"),"detail-nb");
+    b.type="button";
+    b.onclick=()=>{light([nb.id()],[[e.id(),nb.id()]],true);inspect(nb)};
+   });
+  }
+ }else{
+  add(meta,"span",e.data("label")||"relation","detail-badge");
+  add(meta,"span",e.data("directed")?("→ "+L.edgeDir):"— undirected","detail-badge");
+  if(e.data("expansion"))add(meta,"span",e.data("expansion"),"detail-badge");
+  if(pmids.length)add(meta,"span",pmids.length+" PMID(s)","detail-badge");
+  const claims=e.data("claims")||[];
+  if(claims.length){
+   const sec=add(el,"div","","detail-sec");
+   add(sec,"div","Claims ("+claims.length+")","detail-sec-lbl");
+   for(const [p,relation,a,b] of claims){
+    const x=cy.getElementById(a), y=cy.getElementById(b);
+    const line=add(sec,"div",(a&&b&&x.length&&y.length?x.data("label")+" → "+y.data("label")+" · ":"")+relation+" ");
+    if(/^\d+$/.test(p))cite(line,p);
+   }
+  }
  }
- for(const p of e.data("pmids")){el.append("  ");cite(el,p)}
+ if(pmids.length){
+  const sec=add(el,"div","","detail-sec");
+  add(sec,"div","PubMed ("+pmids.length+")","detail-sec-lbl");
+  const wrap=add(sec,"div","","detail-pmids");
+  for(const p of pmids)if(/^\d+$/.test(p))cite(wrap,p);
+ }
 }
 cy.on("tap","node,edge",ev=>inspect(ev.target));
-cy.on("tap",ev=>{if(ev.target===cy)light([])});
+cy.on("tap",ev=>{if(ev.target===cy){light([]);$("detail").classList.add("is-empty")}});
+const ctxMenu=$("ctx-menu");
+function hideCtxMenu(){ctxMenu.classList.add("is-hidden")}
+document.addEventListener("click",ev=>{if(!ev.target.closest("#ctx-menu"))hideCtxMenu()});
+function expandNodeNeighbors(node){
+ const id=node.id(), m=turns[current], v=!m?last:m.version, g=graphs[v];
+ const basePos=node.position();
+ const newNodes=[], newEdges=[];
+ const addedNodeIds=new Set(), addedEdgeKeys=new Set();
+ const targetIds=new Set([id]);
+ const edgePairs=[];
+ g.edges.forEach(e=>{
+  if(e.source!==id&&e.target!==id)return;
+  const nbId=e.source===id?e.target:e.source;
+  targetIds.add(nbId);
+  edgePairs.push([e.source,e.target]);
+  if(!cy.getElementById(nbId).length){
+   const nd=g.nodes.find(x=>x.id===nbId);
+   if(nd)newNodes.push(nd);
+  }
+ });
+ cy.batch(()=>{
+  cy.elements().removeClass("just-added");
+  newNodes.forEach((nd,idx)=>{
+   const angle=(2*Math.PI*idx)/Math.max(1,newNodes.length);
+   const r=Math.min(115,Math.max(68,42+newNodes.length*7));
+   cy.add({group:"nodes",data:{...nd},position:{x:basePos.x+r*Math.cos(angle),y:basePos.y+r*Math.sin(angle)}}).addClass("just-added");
+   addedNodeIds.add(nd.id);
+  });
+  g.edges.forEach(e=>{
+   if((e.source===id||e.target===id)&&targetIds.has(e.source)&&targetIds.has(e.target)){
+    const exists=cy.edges().some(ce=>(ce.data("source")===e.source&&ce.data("target")===e.target));
+    if(!exists)newEdges.push(e);
+   }
+  });
+  newEdges.forEach(e=>{
+   cy.add({group:"edges",data:{...e}}).addClass("just-added");
+   addedEdgeKeys.add(pair(e.source,e.target));
+  });
+  // Unhide any neighbor/edge hidden by layer or Path Finder filters while keeping positions intact
+  targetIds.forEach(tid=>{
+   const el=cy.getElementById(tid);
+   if(el.length){
+    if(el.hasClass("pf-hidden")||el.hasClass("layer-hidden"))el.addClass("just-added");
+    el.removeClass("pf-hidden layer-hidden");
+   }
+  });
+  cy.edges().forEach(e=>{
+   if((e.data("source")===id||e.data("target")===id)&&targetIds.has(e.data("source"))&&targetIds.has(e.data("target"))){
+    if(e.hasClass("pf-hidden")||e.hasClass("layer-hidden"))e.addClass("just-added");
+    e.removeClass("pf-hidden layer-hidden");
+   }
+  });
+ });
+ if(newNodes.length){renderLegend();refreshPathDatalist()}
+ // Keep the existing topology & camera framing intact; softly highlight the expanded neighborhood
+ light(Array.from(targetIds),edgePairs,false);
+ inspect(cy.getElementById(id));
+}
+cy.on("cxttap","node",ev=>{
+ ev.originalEvent&&ev.originalEvent.preventDefault();
+ const node=ev.target;
+ ctxMenu.textContent="";
+ const addItem=(label,fn)=>{
+  const b=add(ctxMenu,"button",label);b.type="button";
+  b.onclick=()=>{hideCtxMenu();fn()};
+ };
+ addItem(L.ctxExpand,()=>expandNodeNeighbors(node));
+ addItem(L.ctxFocus,()=>{
+  const nbs=node.neighborhood("node:visible").map(n=>n.id());
+  const pairs=node.connectedEdges(":visible").map(e=>[e.data("source"),e.data("target")]);
+  light([node.id(),...nbs],pairs,true);
+  inspect(node);
+ });
+ addItem(L.ctxStart,()=>{
+  $("pf-panel").open=true;$("pf-start").value=node.data("label")||node.id();
+ });
+ addItem(L.ctxEnd,()=>{
+  $("pf-panel").open=true;$("pf-end").value=node.data("label")||node.id();
+ });
+ addItem(L.ctxInfo,()=>inspect(node));
+ const x=Math.min(window.innerWidth-190,(ev.originalEvent?ev.originalEvent.clientX:120));
+ const y=Math.min(window.innerHeight-180,(ev.originalEvent?ev.originalEvent.clientY:120));
+ ctxMenu.style.left=Math.max(8,x)+"px";
+ ctxMenu.style.top=Math.max(8,y)+"px";
+ ctxMenu.classList.remove("is-hidden");
+});
+function expandEdgeBridges(edge,maxHops){
+ const src=edge.data("source"), tgt=edge.data("target");
+ const m=turns[current], v=!m?last:m.version, g=graphs[v];
+ const adj=new Map();
+ g.edges.forEach(e=>{
+  if(!adj.has(e.source))adj.set(e.source,[]);adj.get(e.source).push(e.target);
+  if(!adj.has(e.target))adj.set(e.target,[]);adj.get(e.target).push(e.source);
+ });
+ const found=[], seen=new Set(), queue=[[src]];
+ while(queue.length&&found.length<20){
+  const p=queue.shift(), cur=p[p.length-1];
+  if(p.length>=3&&cur===tgt){
+   const k=p.join(">");if(!seen.has(k)){seen.add(k);found.push(p)}
+   continue;
+  }
+  if(p.length-1>=maxHops)continue;
+  for(const nx of adj.get(cur)||[]){
+   if(p.includes(nx))continue;
+   queue.push([...p,nx]);
+   if(queue.length>4000)break;
+  }
+ }
+ // Always include the direct edge itself as the anchor
+ const paths=[[src,tgt],...found];
+ const nodeSet=new Set();
+ paths.forEach(p=>p.forEach(id=>nodeSet.add(id)));
+ // Ensure any bridge nodes/edges from the full version graph exist on canvas
+ const newNodes=[];
+ cy.batch(()=>{
+  nodeSet.forEach(id=>{
+   if(!cy.getElementById(id).length){
+    const nd=g.nodes.find(x=>x.id===id);
+    if(nd){newNodes.push(nd);cy.add({group:"nodes",data:{...nd},position:{x:0,y:0}})}
+   }
+  });
+  g.edges.forEach(e=>{
+   if(nodeSet.has(e.source)&&nodeSet.has(e.target)){
+    const exists=cy.edges().some(ce=>ce.data("source")===e.source&&ce.data("target")===e.target);
+    if(!exists)cy.add({group:"edges",data:{...e}});
+   }
+  });
+ });
+ if(newNodes.length){renderLegend();refreshPathDatalist()}
+ if(!savedPfPos.size)savePfPositions();
+ $("pf-panel").open=true;
+ $("pf-start").value=edge.source().data("label")||src;
+ $("pf-end").value=edge.target().data("label")||tgt;
+ const resEl=$("pf-results"), stEl=$("pf-status");resEl.textContent="";
+ stEl.textContent=found.length?L.pfFound(paths.length):L.pfNone;
+ const nameOf=id=>cy.getElementById(id).data("label")||id;
+ const setHighlight=(list,activeBtn)=>{
+  resEl.querySelectorAll(".pf-pill").forEach(b=>b.classList.remove("active"));
+  if(activeBtn)activeBtn.classList.add("active");
+  const nodeIds=new Set(), edgePairs=new Set();
+  for(const p of list){p.forEach((x,j)=>{nodeIds.add(x);if(j)edgePairs.add(pair(p[j-1],x))})}
+  cy.batch(()=>{
+   cy.elements().removeClass("hot dim");
+   cy.nodes().forEach(n=>{
+    const onPath=nodeIds.has(n.id());
+    n.toggleClass("pf-hidden",!onPath);
+    if(onPath){n.removeClass("layer-hidden");n.addClass("hot")}
+   });
+   cy.edges().forEach(e=>{
+    const ok=nodeIds.has(e.data("source"))&&nodeIds.has(e.data("target"))&&edgePairs.has(pair(e.data("source"),e.data("target")));
+    e.toggleClass("pf-hidden",!ok);
+    if(ok){e.removeClass("layer-hidden");e.addClass("hot")}
+   });
+  });
+  applyPathTopologyLayout(list);
+ };
+ const allBtn=add(resEl,"button",L.pfAll(paths.length),"pf-pill active");
+ allBtn.onclick=()=>setHighlight(paths,allBtn);
+ paths.forEach(p=>{
+  const btn=add(resEl,"button",p.map(nameOf).join(" → "),"pf-pill");
+  btn.onclick=()=>setHighlight([p],btn);
+ });
+ setHighlight(paths,allBtn);
+}
+cy.on("cxttap","edge",ev=>{
+ ev.originalEvent&&ev.originalEvent.preventDefault();
+ const edge=ev.target;
+ ctxMenu.textContent="";
+ const addItem=(label,fn)=>{
+  const b=add(ctxMenu,"button",label);b.type="button";
+  b.onclick=()=>{hideCtxMenu();fn()};
+ };
+ addItem(L.ctxEdgeBridge2,()=>expandEdgeBridges(edge,2));
+ addItem(L.ctxEdgeBridge3,()=>expandEdgeBridges(edge,3));
+ addItem(L.ctxEdgeSetPf,()=>{
+  $("pf-panel").open=true;
+  $("pf-start").value=edge.source().data("label")||edge.data("source");
+  $("pf-end").value=edge.target().data("label")||edge.data("target");
+ });
+ addItem(L.ctxEdgeInfo,()=>inspect(edge));
+ const x=Math.min(window.innerWidth-210,(ev.originalEvent?ev.originalEvent.clientX:120));
+ const y=Math.min(window.innerHeight-160,(ev.originalEvent?ev.originalEvent.clientY:120));
+ ctxMenu.style.left=Math.max(8,x)+"px";
+ ctxMenu.style.top=Math.max(8,y)+"px";
+ ctxMenu.classList.remove("is-hidden");
+});
 function show(i,mode="turn"){
  current=i;const m=turns[i],v=mode==="latest"||!m?last:m.version,g=graphs[v];
  const state=mode==="turn"&&m&&m.view;
@@ -137,7 +655,13 @@ function show(i,mode="turn"){
  cy.elements().remove();
  cy.add([...nodes.map(n=>({group:"nodes",data:{...n},position:preset?{...coords[n.id]}:undefined})),...edges.map(e=>({group:"edges",data:{...e}}))]);
  cy.layout({name:preset?"preset":"concentric",animate:false,padding:28,minNodeSpacing:35}).run();
- cy.fit(undefined,28);
+ const maxD=cy.nodes().reduce((m,n)=>Math.max(m,n.degree(false)),0);
+ $("deg-slider").max=String(Math.max(1,maxD));
+ if(minDegree>maxD){minDegree=0;$("deg-slider").value="0";$("deg-val").textContent="0";}
+ renderLegend();
+ applyFilters();
+ refreshPathDatalist();
+ cy.fit(cy.elements(":visible"),28);
  if(state){
   const ids=[...(state.selected_raw_ids||[])],pairs=[];
   if(state.is_spotlight){ids.push(...state.active_raw_ids||[]);pairs.push(...state.active_edge_pairs||[])}
@@ -148,9 +672,10 @@ function show(i,mode="turn"){
   light(ids,pairs,true);
  }
  document.querySelectorAll("article").forEach((el,j)=>el.classList.toggle("current",j===i&&mode!=="latest"));
- $("title").textContent=(g.round?"補查第 "+g.round+" 輪":"原始圖譜")+" · "+nodes.length+" 節點 / "+edges.length+" 連線";
- $("info").textContent=visible?"當輪可見子圖"+(preset?"":" · 重新排列")+(nodes.length<visible.size?" · 部分節點已缺失":""):mode==="turn"&&m?"此輪無畫面快照，顯示該版全圖":"完整圖譜";
- $("detail").textContent="拖曳節點、滾輪縮放，點選節點或連線查看來源。";
+ $("title").textContent=L.title(g,nodes.length,edges.length);
+ $("info").textContent=visible?L.infoVisible(preset,nodes.length<visible.size):mode==="turn"&&m?L.infoNoSnap:L.infoFull;
+ $("detail").textContent="";$("detail").classList.add("is-empty");
+ cy.elements().removeClass("pf-hidden");
 }
 function focusPath(i,path){
  show(i);if(path.some(x=>!cy.getElementById(x).length))show(i,"full");
@@ -168,18 +693,79 @@ function renderText(el,text,i){
   else el.append(chunk);
  }
 }
+function collectEntityIds(text,i){
+ const names=maps[turns[i].version].names, ids=[];
+ for(const chunk of text.split(/(PMID\s*:?\s*\d+|[A-Za-z0-9][A-Za-z0-9_.-]*)/gi)){
+  const id=names.get(chunk.toLowerCase());
+  if(id&&!ids.includes(id))ids.push(id);
+ }
+ return ids;
+}
+function renderBlock(el,text,i){
+ const lines=String(text||"").split(/\r?\n/);
+ const isSep=ln=>/^\s*\|?(?:\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$/.test(ln);
+ const splitRow=ln=>{
+  let s=ln.trim();
+  if(s.startsWith("|"))s=s.slice(1);
+  if(s.endsWith("|"))s=s.slice(0,-1);
+  return s.split("|").map(c=>c.trim());
+ };
+ let idx=0;
+ while(idx<lines.length){
+  if(idx+1<lines.length&&lines[idx].includes("|")&&isSep(lines[idx+1])){
+   const headers=splitRow(lines[idx]);idx+=2;
+   const wrap=add(el,"div","","md-table-wrap");
+   const tbl=add(wrap,"table","","md-table");
+   const thead=add(tbl,"thead"), htr=add(thead,"tr");
+   headers.forEach(h=>renderText(add(htr,"th"),h,i));
+   const tbody=add(tbl,"tbody");
+   while(idx<lines.length&&lines[idx].includes("|")&&lines[idx].trim()!==""){
+    const cells=splitRow(lines[idx++]);
+    const tr=add(tbody,"tr");
+    const rowText=cells.join(" ");
+    cells.forEach(c=>renderText(add(tr,"td"),c,i));
+    tr.onclick=ev=>{
+     if(ev.target.closest("a,button"))return;
+     const ids=collectEntityIds(rowText,i);
+     if(!ids.length)return;
+     document.querySelectorAll("table.md-table tr.row-active").forEach(r=>r.classList.remove("row-active"));
+     tr.classList.add("row-active");
+     show(i);
+     if(ids.some(x=>!cy.getElementById(x).length))show(i,"full");
+     const pairs=[];
+     cy.edges(":visible").forEach(e=>{
+      if(ids.includes(e.data("source"))&&ids.includes(e.data("target")))pairs.push([e.data("source"),e.data("target")]);
+     });
+     light(ids,pairs,true);
+    };
+   }
+  }else{
+   const line=lines[idx++];
+   if(line.trim().startsWith("#"))renderText(add(el,"h3"),line.replace(/^#+\s*/,""),i);
+   else{
+    for(const part of line.split(/(\*\*[^*]+\*\*)/g)){
+     if(part.startsWith("**")&&part.endsWith("**")&&part.length>4)renderText(add(el,"strong"),part.slice(2,-2),i);
+     else renderText(el,part,i);
+    }
+    if(idx<lines.length)el.append("\n");
+   }
+  }
+ }
+}
 turns.forEach((m,i)=>{
  if(!m.state&&m.role==="assistant"&&turns[i-1]?.role==="user"&&turns[i-1].version===m.version)m.view=turns[i-1].state;
  else m.view=m.state;
  const el=add($("log"),"article","",m.role);el.tabIndex=0;
- el.onclick=e=>{if(!e.target.closest("a,button,summary"))show(i)};
+ el.onclick=e=>{if(!e.target.closest("a,button,summary,tr"))show(i)};
  el.onkeydown=e=>{if(e.target===el&&e.key==="Enter")show(i)};
- add(el,"small",(m.role==="user"?"問題":"NEXIA")+"   ·   "+(m.time||"").slice(0,16).replace("T"," ")+"   ·   "+(m.view?"當輪畫面":"該版全圖"));
- for(const part of m.text.split(/(\*\*[^*]+\*\*|^#{1,5} .+$)/gm)){
-  if(part.startsWith("#"))renderText(add(el,"h3"),part.replace(/^#+ /,""),i);
-  else if(part.startsWith("**"))renderText(add(el,"strong"),part.slice(2,-2),i);
-  else renderText(el,part,i);
+ add(el,"small",(m.role==="user"?L.roleUser:"NEXIA")+"   ·   "+(m.time||"").slice(0,16).replace("T"," ")+"   ·   "+(m.view?L.viewTurn:L.viewFull));
+ const ctx=m.turn_context;
+ if(ctx && m.role==="assistant"){
+   const mode={focused:"Answer",explore:"Explore",discovery:"Discovery"}[ctx.mode];
+   add(el,"div",[mode,ctx.literature==="subnetwork"?L.litSub:L.litFull,
+     ctx.route?.join(" → ")].filter(Boolean).join(" · "));
  }
+ renderBlock(el,m.text,i);
  const paths=m.paths.length?m.paths:m.state?.highlights||[];
  const list=document.createElement("details");
  const heading=add(list,"summary");
@@ -190,18 +776,195 @@ turns.forEach((m,i)=>{
   count++;
   add(list,"button",(h.names||path).join(" · ")).onclick=()=>focusPath(i,path);
  }
- if(count){heading.textContent="查看圖譜路徑（"+count+"）";el.append(list)}
+ if(count){heading.textContent=L.paths(count);el.append(list)}
 });
 $("restore").onclick=()=>show(current);
 $("full").onclick=()=>show(current,"full");
 $("latest").onclick=()=>show(current,"latest");
-$("fit").onclick=()=>cy.fit(undefined,28);
-$("layout").onclick=()=>cy.layout({name:"cose",animate:false,randomize:true,numIter:350}).run();
+$("fit").onclick=()=>cy.fit(cy.elements(":visible"),28);
+$("layout").onclick=()=>{
+ const name=$("layout-select").value||"cose";
+ const opts={name,animate:false,padding:32,fit:true};
+ if(name==="cose")Object.assign(opts,{randomize:true,numIter:400,nodeRepulsion:8000});
+ else if(name==="concentric")Object.assign(opts,{minNodeSpacing:36,avoidOverlap:true});
+ else if(name==="breadthfirst")Object.assign(opts,{directed:true,spacingFactor:1.4});
+ cy.elements(":visible").layout(opts).run();
+};
+$("layout-select").onchange=()=>$("layout").click();
+$("deg-slider").oninput=e=>{
+ minDegree=Number(e.target.value)||0;
+ $("deg-val").textContent=String(minDegree);
+ applyFilters();
+};
+$("scale-slider").oninput=e=>{
+ nodeScale=Number(e.target.value)||1;
+ $("scale-val").textContent=nodeScale.toFixed(1)+"×";
+ cy.style().update();
+};
+$("edge-labels").onchange=e=>{
+ showEdgeLabels=Boolean(e.target.checked);
+ cy.style().update();
+};
+$("export-png").onclick=()=>{
+ const uri=cy.png({full:true,bg:"#ffffff",scale:2});
+ const a=document.createElement("a");
+ a.href=uri;a.download="netmedex_network.png";a.click();
+};
+function refreshPathDatalist(){
+ const dl=$("pf-nodes");if(!dl)return;dl.textContent="";
+ const types=new Set(), labels=new Set();
+ cy.nodes().forEach(n=>{
+  if(n.data("kind"))types.add("@"+String(n.data("kind")).toLowerCase());
+  if(n.data("label"))labels.add(String(n.data("label")));
+ });
+ for(const val of [...Array.from(types).sort(),...Array.from(labels).sort()]){
+  const opt=document.createElement("option");opt.value=val;dl.append(opt);
+ }
+}
+function resolvePfNodes(raw){
+ const q=String(raw||"").trim().toLowerCase();
+ if(!q)return [];
+ if(q.startsWith("@")){
+  const target=q.slice(1);
+  return cy.nodes(":visible").filter(n=>String(n.data("kind")||"").toLowerCase().startsWith(target)).map(n=>n.id());
+ }
+ const exact=cy.nodes(":visible").filter(n=>String(n.data("label")||"").toLowerCase()===q).map(n=>n.id());
+ if(exact.length)return exact;
+ return cy.nodes(":visible").filter(n=>String(n.data("label")||"").toLowerCase().includes(q)).map(n=>n.id());
+}
+const savedPfPos=new Map();
+function savePfPositions(){
+ savedPfPos.clear();
+ cy.nodes().forEach(n=>savedPfPos.set(n.id(),{x:n.position("x"),y:n.position("y")}));
+}
+function clearPfIsolation(){
+ cy.elements().removeClass("pf-hidden hot dim");
+ if(savedPfPos.size){
+  cy.batch(()=>cy.nodes().forEach(n=>{const p=savedPfPos.get(n.id());if(p)n.position(p)}));
+  savedPfPos.clear();
+ }
+ applyFilters();
+ cy.fit(cy.elements(":visible"),28);
+}
+function applyPathTopologyLayout(paths){
+ // Left-to-right layered topological layout: Start A (col 0) -> intermediates -> End B (last col)
+ const startSet=new Set(), endSet=new Set(), layerMap=new Map();
+ let maxLen=2;
+ for(const p of paths){
+  maxLen=Math.max(maxLen,p.length);
+  startSet.add(p[0]);
+  endSet.add(p[p.length-1]);
+ }
+ const lastCol=maxLen-1;
+ for(const p of paths){
+  p.forEach((id,idx)=>{
+   if(startSet.has(id)){layerMap.set(id,0);return}
+   if(endSet.has(id)){layerMap.set(id,lastCol);return}
+   const target=p.length>2?Math.max(1,Math.min(lastCol-1,Math.round(idx*(lastCol/(p.length-1))))):1;
+   layerMap.set(id,Math.max(layerMap.get(id)||1,target));
+  });
+ }
+ const cols=new Map();
+ layerMap.forEach((col,id)=>{if(!cols.has(col))cols.set(col,[]);cols.get(col).push(id)});
+ const xGap=Math.max(200,Math.min(300,Math.floor(760/Math.max(1,lastCol))));
+ const yGap=92;
+ const pos=new Map();
+ cols.forEach((ids,col)=>{
+  ids.sort();
+  const top=-((ids.length-1)*yGap)/2;
+  ids.forEach((id,row)=>pos.set(id,{x:col*xGap,y:top+row*yGap}));
+ });
+ cy.batch(()=>pos.forEach((p,id)=>{const n=cy.getElementById(id);if(n.length)n.position(p)}));
+ cy.fit(cy.elements(":visible"),48);
+}
+function searchBfs(starts,endSet,vias,maxHops,followDir,limit){
+ const adj=new Map();
+ cy.edges(":visible").forEach(e=>{
+  const u=e.data("source"), v=e.data("target"), dir=Number(e.data("directed"))===1;
+  if(!adj.has(u))adj.set(u,[]);adj.get(u).push(v);
+  if(!followDir||!dir){if(!adj.has(v))adj.set(v,[]);adj.get(v).push(u)}
+ });
+ const found=[], seen=new Set(), queue=starts.map(s=>[s]);
+ while(queue.length&&found.length<limit){
+  const p=queue.shift(), cur=p[p.length-1];
+  if(p.length>1&&endSet.has(cur)){
+   if(!vias||p.slice(1,-1).some(x=>vias.has(x))){
+    const key=p.join(">");if(!seen.has(key)){seen.add(key);found.push(p)}
+   }
+  }
+  if(p.length-1>=maxHops)continue;
+  for(const nx of adj.get(cur)||[]){
+   if(p.includes(nx))continue;
+   queue.push([...p,nx]);
+   if(queue.length>4000)break;
+  }
+ }
+ return found;
+}
+function runOfflinePathFinder(){
+ const starts=resolvePfNodes($("pf-start").value), ends=resolvePfNodes($("pf-end").value);
+ const viaRaw=$("pf-via").value.trim(), vias=viaRaw?new Set(resolvePfNodes(viaRaw)):null;
+ const maxHops=Number($("pf-hops").value)||3, followDir=$("pf-dir").checked;
+ const resEl=$("pf-results"), stEl=$("pf-status");resEl.textContent="";
+ if(!starts.length||!ends.length||(viaRaw&&(!vias||!vias.size))){stEl.textContent=L.pfMissing;return}
+ // Search over nodes allowed by layer/degree filters (ignoring previous pf-hidden isolation)
+ cy.elements().removeClass("pf-hidden");
+ const endSet=new Set(ends);
+ const found=searchBfs(starts,endSet,vias,maxHops,followDir,20);
+ if(!found.length){
+  let hint="";
+  if(followDir&&searchBfs(starts,endSet,vias,maxHops,false,1).length)hint=L.pfHintDir;
+  else{
+   for(let h=maxHops+1;h<=Math.max(5,maxHops+2);h++){
+    if(searchBfs(starts,endSet,vias,h,followDir,1).length){hint=L.pfHintHops(h);break}
+   }
+  }
+  if(!hint&&vias&&searchBfs(starts,endSet,null,maxHops,followDir,1).length)hint=L.pfHintVia;
+  stEl.textContent=L.pfNone+(hint?" · "+hint:"");
+  light([]);
+  return;
+ }
+ if(!savedPfPos.size)savePfPositions();
+ stEl.textContent=L.pfFound(found.length);
+ const nameOf=id=>cy.getElementById(id).data("label")||id;
+ const setHighlight=(list,activeBtn)=>{
+  resEl.querySelectorAll(".pf-pill").forEach(b=>b.classList.remove("active"));
+  if(activeBtn)activeBtn.classList.add("active");
+  const nodeIds=new Set(), edgePairs=new Set();
+  for(const p of list){
+   p.forEach((x,j)=>{nodeIds.add(x);if(j)edgePairs.add(pair(p[j-1],x))});
+  }
+  cy.batch(()=>{
+   cy.elements().removeClass("hot dim");
+   cy.nodes().forEach(n=>{
+    const onPath=nodeIds.has(n.id());
+    n.toggleClass("pf-hidden",!onPath);
+    if(onPath)n.addClass("hot");
+   });
+   cy.edges().forEach(e=>{
+    const ok=nodeIds.has(e.data("source"))&&nodeIds.has(e.data("target"))&&edgePairs.has(pair(e.data("source"),e.data("target")));
+    e.toggleClass("pf-hidden",!ok);
+    if(ok)e.addClass("hot");
+   });
+  });
+  applyPathTopologyLayout(list);
+ };
+ const allBtn=add(resEl,"button",L.pfAll(found.length),"pf-pill active");
+ allBtn.onclick=()=>setHighlight(found,allBtn);
+ for(const p of found){
+  const btn=add(resEl,"button",p.map(nameOf).join(" → "),"pf-pill");
+  btn.onclick=()=>setHighlight([p],btn);
+ }
+ setHighlight(found,allBtn);
+}
+$("pf-find").onclick=runOfflinePathFinder;
+$("pf-swap").onclick=()=>{const a=$("pf-start").value;$("pf-start").value=$("pf-end").value;$("pf-end").value=a};
+$("pf-clear").onclick=()=>{$("pf-results").textContent="";$("pf-status").textContent="";clearPfIsolation()};
 $("find").onkeydown=e=>{
  if(e.key!=="Enter")return;
  const q=e.target.value.trim().toLowerCase(),found=cy.nodes().filter(n=>n.data("label").toLowerCase().includes(q));
  light(q?found.map(n=>n.id()):[],[],true);
- if(found.length===1)inspect(found[0]);else $("detail").textContent=found.length+" 個符合的節點";
+ if(found.length===1)inspect(found[0]);else $("detail").textContent=L.matches(found.length);
 };
 show(0,turns.length&&turns[0].version===last?"turn":"latest");
 </script></html>

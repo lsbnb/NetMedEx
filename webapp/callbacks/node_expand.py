@@ -77,7 +77,7 @@ def build_expansion_elements(G, center, new_nodes, shown_ids: dict, center_pos):
         if u not in new_set and v not in new_set:
             continue  # already on screen (or deliberately pruned there)
         data = dict(data)
-        data["_id"] = generate_stable_id(f"edge_{u}_{v}")
+        data["_id"] = data.get("_id") or generate_stable_id(f"edge_{u}_{v}")
         elements.append(create_cytoscape_edge((u, v, data), H, with_id=True))
     return elements
 

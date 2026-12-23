@@ -1,4 +1,4 @@
-"""V2.4.3 path ranking. All costs are heuristics within one session graph."""
+"""Path ranking. All costs are heuristics within one session graph."""
 
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def article_id(key):
     return value
 
 
-def directional_events(data, u, v):
+def directional_events(data, u, v, *, quotes=None):
     """Validate each assertion against its own chunk, endpoints and relation.
 
     Return forward and reverse events separately. Never borrow a quote or
@@ -90,6 +90,8 @@ def directional_events(data, u, v):
             ):
                 direction = forward if pair == endpoints else reverse
                 direction.add((relation, article_id(key)))
+                if quotes is not None:
+                    quotes.setdefault((pair == endpoints, relation, article_id(key)), quote)
     return tuple(sorted(forward)), tuple(sorted(reverse))
 
 
@@ -114,7 +116,8 @@ def hub_cost(graph, node, protected, grounded, forward, weight):
 @dataclass(frozen=True)
 class Route:
     path: tuple
-    state: int = 0
+    # Total-hop progress, or (matched Via mask, last boundary depth) pairs.
+    state: int | tuple[tuple[int, int], ...] = 0
     cost: float = 0
     neutral: float = 0
     rarity: float = 0
@@ -277,9 +280,10 @@ def select_paths(
     text_evidence=True,
     exploration=None,
     suggestion_limit=10,
+    evidence_key=None,
     supplemental=None,
 ):
-    """Reserve distinct strategy winners, then rerank by intermediate-node overlap."""
+    """Use explicit evidence order when requested, otherwise diversify strategy winners."""
     if exploration is not None:
         exploration.clear()
         if suggestions is None:
@@ -309,10 +313,16 @@ def select_paths(
             middles.append(set(route.path[1:-1]))
             starts.add(route.path[0])
 
-    pick(pool[0])
-    if len(pool) <= top_k:
+    # Preserve the balanced order as the final tie-breaker. Rank before
+    # truncation so a question match outside the old top ten can surface.
+    if evidence_key is not None:
+        chosen = sorted(pool, key=lambda r: evidence_key(r.path))[:top_k]
+    elif len(pool) <= top_k:
         chosen = pool
-    elif top_k > 1:
+    elif top_k == 1:
+        chosen = pool[:1]
+    else:
+        pick(pool[0])
         # Reserve up to a third of the display for fully grounded, same-paper chains.
         for r in pool:
             if len(chosen) >= max(1, top_k // 3):
@@ -401,7 +411,9 @@ def select_paths(
             bridge_graph, pool, covered, excerpts, article_id, candidates, supplemental
         ):
             exploration.append({**_result(route, reasons, excerpts), "exploration": detail})
-    return [_result(r, reasons, excerpts) for r in sorted(chosen, key=lambda r: r.rank)]
+    if evidence_key is None:
+        chosen.sort(key=lambda r: r.rank)
+    return [_result(r, reasons, excerpts) for r in chosen]
 
 
 def _result(r, reasons, excerpts):

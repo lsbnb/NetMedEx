@@ -1,5 +1,6 @@
 """Session-local transcript, immutable supplement snapshots and offline reports."""
 
+from datetime import datetime, timezone
 import gzip
 import json
 import logging
@@ -12,6 +13,37 @@ from netmedex.relation_types import is_directional_relation
 from webapp.timeline import assertions, conversation_evolution, evidence_rounds
 
 ARCHIVE = "chat_versions.json.gz"
+
+
+DISCOVERY = "discovery_reviews.json"
+
+
+def discovery_records(path):
+    file = Path(path).with_name(DISCOVERY)
+    try:
+        return json.loads(file.read_text(encoding="utf8"))
+    except FileNotFoundError:
+        return []
+
+
+def save_discovery(path, data, screen, revision):
+    """Keep review notes out of conversation memory and the retrieval index."""
+    from netmedex.discovery import report_text
+    from webapp.chat_scope import history_transaction, read_chat_scope
+
+    text = report_text(data, screen)
+    stamp = datetime.now(timezone.utc).isoformat(timespec="minutes")
+    with history_transaction(path):
+        if read_chat_scope(path).get("revision") != revision:
+            return
+        notes = discovery_records(path)
+        if any(note["text"] == text for note in notes):
+            return
+        notes.append(dict(title=f"Discovery · {stamp} · {' → '.join(data['names'])}", text=text))
+        target = Path(path).with_name(DISCOVERY)
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(json.dumps(notes, ensure_ascii=False), encoding="utf8")
+        tmp.replace(target)
 
 
 def records(path):
@@ -90,6 +122,9 @@ def versions(path, messages):
 
 def inherit(parent_path, child_path, parent):
     """Copy one atomic generation. Never inherit the retrieval scope or live cache."""
+    notes = discovery_records(parent_path)
+    if notes:
+        Path(child_path).with_name(DISCOVERY).write_text(json.dumps(notes), encoding="utf8")
     source = Path(parent_path).with_name("chat_history.json")
     if not source.exists():
         return
@@ -127,6 +162,7 @@ def report_html(path, graph):
         turns.append(
             {
                 "role": m["role"],
+                "turn_context": m.get("turn_context"),
                 "text": m.get("full_content") or m["content"],
                 "time": m.get("timestamp"),
                 "version": index.get(m.get("msg_id"), len(archive)),
@@ -134,12 +170,22 @@ def report_html(path, graph):
                 "paths": m.get("paths") or [],
             }
         )
+    query_text = (
+        (graph.graph.get("build_provenance") or {}).get("user_query")
+        or graph.graph.get("query") or graph.graph.get("question") or ""
+    )
+    from webapp.chat_language import infer_display_language
+
+    lang_sample = query_text or next((m["text"] for m in turns if m["role"] == "user"), "")
+    display_language = infer_display_language(lang_sample) if lang_sample else "English"
     payload = {
+        "language": display_language,
         "sources": (graph.graph.get("build_provenance") or {}).get("source_queries", []),
         "rounds": [dict(r, new_articles=len(r["pmids"])) for r in evidence_rounds(graph.graph)],
-        "query": graph.graph.get("query") or graph.graph.get("question") or "",
+        "query": query_text,
         "graphs": graphs,
         "turns": turns,
+        "discoveries": discovery_records(path),
         "evolution": list(conversation_evolution(messages, archive, graphs[-1]["round"])),
     }
     root = Path(__file__).resolve().parent

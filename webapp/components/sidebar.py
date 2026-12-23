@@ -4,6 +4,7 @@ import dash_bootstrap_components as dbc
 from dash import dcc, html
 
 from webapp.components.advanced_settings import advanced_settings
+from webapp.components.discovery import discovery
 from webapp.components.graph_tools import (
     core_connect,
     edge_weight_cutoff,
@@ -15,6 +16,7 @@ from webapp.components.utils import (
     collapsible_section,
     generate_param_title,
     icon_download,
+    nexia_surf,
     stat_chip,
 )
 from webapp.utils import display
@@ -305,7 +307,7 @@ network_params = html.Div(
                     (
                         "Semantic Analysis (default): LLM-based relationship extraction (balanced "
                         "precision/recall) ⚡ — required for Chat's Layer 3 (Causal Biomedical Mechanism) "
-                        "to produce graph-grounded causal reasoning. Adds ~2-3s per article; progress "
+                        "to produce graph-grounded causal reasoning. Time depends on model and hardware. Progress "
                         "is reported live during network construction. Requires an LLM API key.\n"
                         "Co-occurrence: Fast, free edge creation based on entity co-mentions (high recall), "
                         "with no API key needed — use this if you haven't configured an LLM yet. Produces "
@@ -428,7 +430,11 @@ progress = html.Div(
                 dbc.CardBody(
                     [
                         # Progress header
-                        html.H5("Progress", className="mb-3"),
+                        html.H5(
+                            "Progress",
+                            className="d-flex align-items-center mb-2",
+                        ),
+                        nexia_surf(),
                         # Progress bar with percentage display
                         dbc.Progress(
                             id="progress",
@@ -726,7 +732,7 @@ search_panel = html.Div(
         dcc.Store(id="supplement-pending"),
         html.Div([
             html.Strong(id="supplement-caption"),
-            dbc.Button("Cancel / 取消補查",id="cancel-supplement",color="link",size="sm"),
+            dbc.Button("Cancel",id="cancel-supplement",color="link",size="sm"),
         ],id="supplement-banner",hidden=True,className="alert alert-info small py-1"),
         source_section,
         history_section,
@@ -836,6 +842,43 @@ find_focus_section = _graph_section(
             [
                 html.Div(
                     [
+                        html.Div(
+                            [
+                                html.Span(
+                                    "Mode",
+                                    className="small text-muted me-1",
+                                ),
+                                dbc.Button(
+                                    [html.I(className="bi bi-compass me-1"), "Explore"],
+                                    id="path-mode-explore-btn",
+                                    color="primary",
+                                    outline=True,
+                                    size="sm",
+                                    className="flex-grow-1 py-0",
+                                    style={"fontSize": "0.78rem"},
+                                ),
+                                dbc.Tooltip(
+                                    "Explore: Follow arrows OFF, Exclude generic OFF, Max hops 3, Rank by Balanced.",
+                                    target="path-mode-explore-btn",
+                                    placement="top",
+                                ),
+                                dbc.Button(
+                                    [html.I(className="bi bi-shield-check me-1"), "Verify"],
+                                    id="path-mode-verify-btn",
+                                    color="primary",
+                                    outline=False,
+                                    size="sm",
+                                    className="flex-grow-1 py-0",
+                                    style={"fontSize": "0.78rem"},
+                                ),
+                                dbc.Tooltip(
+                                    "Verify: Follow arrows ON, Exclude generic ON, Max hops 3, Rank by Question + evidence.",
+                                    target="path-mode-verify-btn",
+                                    placement="top",
+                                ),
+                            ],
+                            className="d-flex align-items-center gap-1 mb-2",
+                        ),
                         html.Div(
                             [
                                 html.Div(
@@ -951,12 +994,30 @@ find_focus_section = _graph_section(
                             ],
                             className="mb-2",
                         ),
+                        dbc.RadioItems(
+                            id="path-hop-mode",
+                            options=[
+                                {"label": "Total hops", "value": "total"},
+                                {"label": "Hops per segment", "value": "segment"},
+                            ],
+                            value="total",
+                            inline=True,
+                            className="small mb-1",
+                            style={"display": "none"},
+                        ),
+                        html.Div(id="path-hop-summary", className="small text-muted"),
                         html.Div(
                             [
-                                html.Span("Max hops", className="small me-1"),
+                                html.Span("Max hops", id="path-hop-label", className="small me-1"),
+                                dbc.Tooltip(
+                                    "One hop is one edge. Total hops limits the entire route. "
+                                    "Hops per segment applies the same limit separately between each pair of stops.",
+                                    target="path-hop-label",
+                                ),
                                 dcc.Dropdown(
                                     id="path-max-hops",
                                     options=[
+                                        {"label": "2 hops", "value": 2},
                                         {"label": "3 hops", "value": 3},
                                         {"label": "4 hops", "value": 4},
                                         {"label": "5 hops", "value": 5},
@@ -995,15 +1056,53 @@ find_focus_section = _graph_section(
                         ),
                         html.Div(
                             [
-                                html.Span("Rank by", className="small me-1"),
+                                html.Span("Rank by", className="small text-nowrap"),
+                                html.Button(
+                                    html.I(className="bi bi-info-circle"),
+                                    id="path-rank-info",
+                                    type="button",
+                                    className="border-0 bg-transparent text-secondary px-1 py-0",
+                                    **{"aria-label": "How are paths ranked?"},
+                                ),
+                                dbc.Popover(
+                                    [
+                                        dbc.PopoverHeader("How are paths ranked?"),
+                                        dbc.PopoverBody([
+                                            html.Div([
+                                                html.Strong(label, className="d-block"),
+                                                description,
+                                            ], className="mb-2")
+                                            for label, description in [
+                                                ("Question + evidence",
+                                                 "Ranks by evidence tier first, then matches question terms "
+                                                 "to intermediate nodes and paper titles."),
+                                                ("Balanced",
+                                                 "Weighs paper support, quoted evidence, edge direction "
+                                                 "and path length."),
+                                                ("High Impact (Citations)",
+                                                 "Adds weight to steps whose supporting papers have more "
+                                                 "citations in total."),
+                                                ("Recent (Newest Years)",
+                                                 "Favors steps with a newer supporting paper."),
+                                            ]
+                                        ] + [html.Small(
+                                            "A high rank does not establish causality.",
+                                            className="text-muted",
+                                        )]),
+                                    ],
+                                    target="path-rank-info",
+                                    trigger="legacy",
+                                    placement="right",
+                                ),
                                 dcc.Dropdown(
                                     id="path-rank-mode",
                                     options=[
-                                        {"label": "Balanced (Default)", "value": "balanced"},
+                                        {"label": "Question + evidence", "value": "question"},
+                                        {"label": "Balanced", "value": "balanced"},
                                         {"label": "High Impact (Citations)", "value": "impact"},
                                         {"label": "Recent (Newest Years)", "value": "recent"},
                                     ],
-                                    value="balanced",
+                                    value="question",
                                     clearable=False,
                                     searchable=False,
                                     className="flex-grow-1",
@@ -1041,11 +1140,13 @@ find_focus_section = _graph_section(
                             ],
                             className="d-flex gap-1",
                         ),
+                        discovery,
                         html.Div(
                             id="path-search-status",
                             className="small mt-2",
                             style={"whiteSpace": "pre-line"},
                         ),
+                        html.Div(id="question-bridges"),
                     ],
                     className="path-search-box p-2 rounded mt-1",
                 ),
@@ -1401,6 +1502,26 @@ layout_section = _graph_section(
                 ),
                 html.Div(id="community-toggle-status", className="small text-muted mt-1"),
                 fcose_repulsion,
+                html.Hr(className="my-2"),
+                html.Div(
+                    [
+                        html.Div(
+                            [
+                                html.Span("Possible duplicates", className="small fw-semibold"),
+                                html.Span(id="possible-duplicates-count", className="badge bg-light text-secondary border ms-1"),
+                            ],
+                            className="d-flex align-items-center mb-1",
+                        ),
+                        html.Div(
+                            "Review likely unmerged concepts before merging manually.",
+                            className="text-muted",
+                            style={"fontSize": "0.72rem"},
+                        ),
+                        html.Div(id="possible-duplicates-status", className="small text-success mt-1"),
+                        html.Div(id="possible-duplicates-list", className="mt-1"),
+                    ],
+                    id="possible-duplicates-panel",
+                ),
             ],
             className="border rounded p-2 advanced-box",
         ),
@@ -1418,10 +1539,6 @@ export_section = _graph_section(
 graph_settings_panel = html.Div(
     [
         network_stats_bar,
-        html.Div([
-            html.Div(id="supplement-report"),
-            dbc.Switch(id="supplement-only",label="Changes only / 僅顯示變化",value=False,className="small mx-2 mb-2"),
-        ],id="supplement-panel",hidden=True,className="border rounded mb-2"),
         provenance_section,
         find_focus_section,
         filter_section,
@@ -1533,7 +1650,7 @@ sidebar_mini_rail = html.Div(
             className="rail-btn",
             title="Advanced Settings",
         ),
-        html.Span("V2.4.9", className="rail-version-pill"),
+        html.Span("V2.7", className="rail-version-pill"),
     ],
     id="sidebar-mini-rail",
 )

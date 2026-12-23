@@ -187,6 +187,7 @@ class ChatMessage:
     # Answered from the subnetwork on screen ("Use current view"): the UI does not
     # auto-add entities the reply names that are off the canvas.
     view_scoped: bool = False
+    turn_context: dict[str, Any] | None = None
 
     def __post_init__(self):
         import uuid
@@ -211,6 +212,8 @@ class ChatMessage:
             data["paths"] = self.paths
         if self.view_snapshot is not None:
             data["view_snapshot"] = self.view_snapshot
+        if self.turn_context:
+            data["turn_context"] = self.turn_context
         if self.view_scoped:
             data["view_scoped"] = True
         return data
@@ -1495,6 +1498,11 @@ Each question MUST:
             elif language in cls._LATIN_LANGUAGES:
                 stop = sum(w.lower() in cls._ENGLISH_STOPWORDS for w in words)
                 wrong += len(words) >= 8 and stop / len(words) > 0.15
+        # A short reply may consist of a single paragraph in the wrong script.
+        if wrong == 1 and language in cls._CJK_LANGUAGES and not cjk.search(body):
+            return True
+        if wrong == 1 and language == "English" and not re.search(r"[a-z]{3,}", body):
+            return True
         return wrong >= 2
 
     # Spans a reply translation must not touch: entity names are matched against
@@ -1644,9 +1652,12 @@ Each question MUST:
             language=getattr(self, "session_language", "English"),
             view_scoped=view_scoped,
         )
-        self.history.append(assistant_msg)
+        if (user_msg.turn_context or {}).get("mode") == "discovery":
+            assistant_msg.turn_context = dict(user_msg.turn_context)
+        else:
+            self.history.append(assistant_msg)
+            self._trim_history()
         self.full_history.append(assistant_msg)
-        self._trim_history()
 
         return {
             "success": True,
@@ -1947,10 +1958,15 @@ Each question MUST:
                 language=session_language,
                 view_snapshot=view_snapshot,
             )
-            self.history.append(user_msg)
+            discovery = bool(isinstance(view_nodes, dict) and view_nodes.get("discovery"))
+            # Discovery is visible in the transcript, never promoted into model memory.
+            if discovery:
+                user_msg.turn_context = {"mode": "discovery"}
+            else:
+                self.history.append(user_msg)
             self.full_history.append(user_msg)
 
-            entity_listing_kind = self._detect_entity_listing_request(user_message)
+            entity_listing_kind = None if discovery else self._detect_entity_listing_request(user_message)
             if entity_listing_kind:
                 listing_response = self._build_entity_listing_response(
                     entity_listing_kind, user_message, session_language
@@ -1981,7 +1997,7 @@ Each question MUST:
             # All internal calls from auto_initialize_chat use the [INTERNAL_BOOTSTRAP] sentinel.
             is_internal = user_message.strip().startswith("[INTERNAL_BOOTSTRAP]")
             has_prior_assistant = any(m.role == "assistant" for m in self.history)
-            is_meta = has_prior_assistant and self._is_meta_instruction(user_message)
+            is_meta = not discovery and has_prior_assistant and self._is_meta_instruction(user_message)
 
             needs_translation = (
                 not skip_translation
@@ -2045,7 +2061,7 @@ Each question MUST:
                             "LLM client does not support translate_to_english; using original query"
                         )
 
-            if strict_pmid_grounding and not is_meta and not is_internal and focus_nodes is None:
+            if strict_pmid_grounding and not discovery and not is_meta and not is_internal and focus_nodes is None:
                 grounded_result = self._answer_with_pmid_grounding(
                     user_message,
                     user_msg,
@@ -2086,7 +2102,7 @@ Each question MUST:
             displayed_edge_pmids: list[str] = []
             supplement_notes: dict[str, str] = {}
             used_displayed_network = False
-            is_view_synthesis = _is_view_synthesis_request(user_message, search_query)
+            is_view_synthesis = discovery or _is_view_synthesis_request(user_message, search_query)
             strict_view_nodes: set | None = None
             endpoint_view_nodes: set | None = None
             view_scope_header = ""
@@ -2157,7 +2173,7 @@ Each question MUST:
                                 for u, v, d in sub_edges
                                 if frozenset((str(u), str(v))) in allowed_pairs
                             ]
-                            if not allowed_pairs or filtered_edges:
+                            if discovery or not allowed_pairs or filtered_edges:
                                 sub_edges = filtered_edges
                         seen_disp: set[str] = set()
                         for u, v, edata in sub_edges:
@@ -2241,7 +2257,12 @@ Each question MUST:
                             ctx_kwargs["allowed_nodes"] = strict_view_nodes
                     elif endpoint_view_nodes is not None and "endpoint_nodes" in ctx_params:
                         ctx_kwargs["endpoint_nodes"] = endpoint_view_nodes
-                    graph_context, twohop_paths = get_ctx_fn(relevant_nodes, **ctx_kwargs)
+                    if discovery:
+                        # A subgraph may contain shortcuts between non-adjacent path nodes.
+                        # The selected path block already describes exactly the requested edges.
+                        graph_context = "Review only this hypothesis. Treat gaps as unknown. Do not assume mediation."
+                    else:
+                        graph_context, twohop_paths = get_ctx_fn(relevant_nodes, **ctx_kwargs)
                     if selected_paths_block:
                         graph_context = f"{selected_paths_block}\n{graph_context}"
                     if view_scope_header:
@@ -2296,7 +2317,7 @@ Each question MUST:
                 # fixed weight-based order that would be identical every turn.
                 search_k = min(top_k, 5) if is_local else top_k
                 if is_view_synthesis and used_displayed_network:
-                    if not displayed_edge_pmids and shown:
+                    if not discovery and not displayed_edge_pmids and shown:
                         # Fall back to node-level PMIDs of the visible nodes before
                         # ever falling back to the full corpus.
                         g_obj = self.graph_retriever.graph
@@ -2429,6 +2450,7 @@ Each question MUST:
                 session_language,
                 "",
                 use_full_content=is_meta,
+                include_history=not discovery,
             )
 
             assistant_content = self._call_llm_for_chat_completion(
@@ -2672,6 +2694,7 @@ Each question MUST:
         session_language: str = "English",
         subtype_context: str = "",
         use_full_content: bool = False,
+        include_history: bool = True,
     ) -> list[dict]:
         """Build message list for LLM API call.
 
@@ -2729,7 +2752,7 @@ Each question MUST:
 
         # Inject long-term memory buffer (compressed earlier turns) as a system message
         # so the LLM can reference prior findings even after they've left the rolling window.
-        memory_text = self._render_memory_buffer()
+        memory_text = self._render_memory_buffer() if include_history else ""
         if memory_text:
             messages.append({"role": "system", "content": memory_text})
 
@@ -2750,7 +2773,7 @@ Each question MUST:
                 break
 
         last_added_content = None
-        for idx, msg in enumerate(self.history):
+        for idx, msg in enumerate(self.history if include_history else []):
             if msg.role == "system":
                 continue
             if idx == last_current_user_idx:
@@ -3034,6 +3057,9 @@ Each question MUST:
             with open(filepath, encoding="utf-8") as f:
                 data = json.load(f)
 
+            rolling = data.get("history")
+            if rolling is None:
+                rolling = (data.get("full_history") or [])[-2 * self.max_history:]
             self.history = [
                 ChatMessage(
                     role=d["role"],
@@ -3046,8 +3072,10 @@ Each question MUST:
                     paths=d.get("paths"),
                     view_snapshot=d.get("view_snapshot"),
                     view_scoped=bool(d.get("view_scoped")),
+                    turn_context=d.get("turn_context"),
                 )
-                for d in (data.get("history") or (data.get("full_history") or [])[-2*self.max_history:])
+                for d in rolling
+                if (d.get("turn_context") or {}).get("mode") != "discovery"
             ]
             self.full_history = [
                 ChatMessage(
@@ -3061,11 +3089,12 @@ Each question MUST:
                     paths=d.get("paths"),
                     view_snapshot=d.get("view_snapshot"),
                     view_scoped=bool(d.get("view_scoped")),
+                    turn_context=d.get("turn_context"),
                 )
                 for d in data.get("full_history", [])
             ]
             self.session_language = next(
-                (msg.language for msg in reversed(self.history) if msg.language),
+                (msg.language for msg in reversed(self.full_history or self.history) if msg.language),
                 self.session_language,
             )
             if not self.full_history:

@@ -7,7 +7,7 @@ import dash_bootstrap_components as dbc
 from dash import dcc, html
 
 from webapp.components.utils import icon_download
-from webapp.utils import visibility
+from webapp.utils import display
 
 _COMPACT_BOX_STYLE = {
     "width": "auto",
@@ -109,15 +109,18 @@ edge_bridge_controls = html.Div(
 
 edge_info = html.Div(
     [
-        html.H5("Edge Info", className="text-center"),
-        dbc.Button([icon_download(), "CSV"], id="export-edge-btn", className="export-btn"),
+        html.Div([
+            html.H5("Edge Info", className="mb-0"),
+            dbc.Button([icon_download(), "CSV"], id="export-edge-btn", size="sm",
+                       title="Download edge data as CSV"),
+        ], className="d-flex align-items-center justify-content-between flex-wrap gap-1 mb-2"),
         dcc.Download(id="export-edge-csv"),
         edge_bridge_controls,
         html.Div(id="edge-info"),
     ],
     id="edge-info-container",
     className="flex-grow-1",
-    style=visibility.hidden,
+    style=display.none,
 )
 
 
@@ -201,7 +204,7 @@ node_info = html.Div(
     ],
     id="node-info-container",
     className="flex-grow-1",
-    style=visibility.hidden,
+    style=display.none,
 )
 
 
@@ -270,6 +273,41 @@ legend = html.Div(
             id="legend-new-added",
             title="Nodes and links from the last unpinned Expand / Connect / bridge / chat-path addition "
             "(dashed). Undo removes them.",
+        ),
+        # Shown only when the displayed graph contains Supplement expansion states.
+        html.Div(
+            [
+                html.Small("Supplement", className="legend-exp-title"),
+                html.Div(
+                    [
+                        _edge_key_item(
+                            '<line x1="2" y1="6" x2="26" y2="6" stroke="#059669" stroke-width="2.6"/>',
+                            "New",
+                            "New edge added by the supplement search (#059669)",
+                        ),
+                        _edge_key_item(
+                            '<line x1="2" y1="6" x2="26" y2="6" stroke="#d97706" stroke-width="2.6"/>',
+                            "Ext",
+                            "Existing edge with new supporting papers (#d97706)",
+                        ),
+                        _edge_key_item(
+                            '<line x1="2" y1="6" x2="26" y2="6" stroke="#dc2626" stroke-width="2.6" stroke-dasharray="4,2"/>',
+                            "Conf",
+                            "Possible opposing evidence (#dc2626 dashed)",
+                        ),
+                        html.Span(
+                            [html.Span(className="legend-shared-swatch"), html.Span("Shared")],
+                            className="d-inline-flex align-items-center gap-1",
+                            title="Shared node present in both parent and supplement graphs (#2563eb border)",
+                            style={"fontSize": "10px", "color": "#475569", "whiteSpace": "nowrap"},
+                        ),
+                    ],
+                    className="d-flex align-items-center justify-content-between gap-2 flex-wrap",
+                ),
+            ],
+            id="legend-expansion",
+            className="legend-expansion mt-1 pt-1 border-top",
+            title="Line color reflects supplement status; edge label text keeps the relation type color.",
         ),
         # One Undo for every way of adding to the network (Expand, Connect,
         # bridge paths, chat paths); shown while there is something to undo.

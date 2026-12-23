@@ -109,10 +109,9 @@ def callbacks(app):
             );
             if (!requested || !request || !token || source !== "api" || mode !== "query")
                 return [null, true, ""];
-            const zh = /[一-鿿]/.test(request.question);
-            return [{parent:token, positions:request.positions}, false,
-                zh ? "補查模式 · 送出後自動整合至目前圖譜，原圖另存保留。" :
-                     "Supplement · Submit to integrate with this network and keep the original."];
+            return [{parent:token, positions:request.positions,
+                     origin:request.origin, suggestion:request.question}, false,
+                "Supplement · Submit to integrate with this network and keep the original."];
         }
         """,
         Output("supplement-pending","data"),
@@ -131,13 +130,15 @@ def callbacks(app):
     @app.callback(
         Output("supplement-report","children"),
         Output("supplement-panel","hidden"),
-        Output("supplement-only","value"),
-        Input("current-session-path","data"),
+        Output("supplement-only", "value"),
+        Output("supplement-only", "label"),
+        Output("supplement-only", "disabled"),
+        Input("current-session-path", "data"),
     )
     def render_supplement(token):
-        from webapp.supplement import report
-        card = report(token) if token else None
-        return card, card is None, False
+        from webapp.supplement import report_view
+        card, label, disabled = report_view(token)
+        return card, card is None, False, label, disabled
 
     # 1) Record every finished search (pipeline writes history.json next to it).
     @app.callback(

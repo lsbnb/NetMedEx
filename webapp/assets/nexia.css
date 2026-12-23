@@ -31,9 +31,11 @@
 .nexia-actions button { border:none;border-radius:6px;background:none;color:inherit;width:100%;padding:8px;text-align:left;font-size:13px }
 .nexia-actions button:hover {background:#edf5f8}
 #chat-modal #clear-chat-btn {color:#ac3434}
-#nexia-scope,#nexia-research { color:#15354a;background:#f5f9fb;border-bottom:1px solid #dde7ef;max-height:40%;overflow:auto;flex:0 1 auto;padding:0 14px;font-size:13px }
+#nexia-scope,#nexia-research { color:#15354a;background:#f5f9fb;border-bottom:1px solid #dde7ef;max-height:40%;overflow:auto;flex:0 0 auto;padding:0 14px;font-size:13px }
 #nexia-scope>summary,#nexia-research>summary {color:#135f59;font-weight:600;padding:7px 0}
 #nexia-scope[open],#nexia-research[open]{padding-bottom:12px}
+#chat-modal #supplement-panel{flex:0 0 auto;max-height:36%;overflow-y:auto;margin:6px 12px}
+#chat-modal.is-minimized #supplement-panel{display:none}
 #nexia-timeline {overflow-wrap:anywhere}
 .nexia-round { margin:10px 0 0;border-left:2px solid #17857d;background:white;padding:8px 10px;line-height:1.65}
 .nexia-round summary {cursor:pointer;font-weight:600}
@@ -45,7 +47,7 @@
 #chat-modal:not(.is-minimized) .floating-chat-header {position:relative;z-index:5;flex-shrink:0;overflow:visible}
 #chat-modal #floating-chat-scope-badge {font-size:11px;max-width:110px;overflow:hidden;text-overflow:ellipsis}
 
-/* NEXIA responding indicator: breathing avatar + flowing wave bars + shimmer */
+/* NEXIA responding indicator */
 .nexia-thinking-indicator {
   display: none;
 }
@@ -66,21 +68,6 @@
 
 #chat-modal.is-minimized .nexia-thinking-indicator {
   display: none !important;
-}
-
-.nexia-thinking-avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: 50%;
-  background: #ffffff;
-  border: 1.5px solid #17857d;
-  padding: 2px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  animation: nexia-breathe 1.9s ease-in-out infinite;
 }
 
 .nexia-thinking-body {
@@ -133,19 +120,22 @@
 
 .nexia-ocean-wave {
   position: relative;
-  margin-top: 8px;
-  height: 18px;
+  display: block;
+  border: 0;
+  padding: 0;
+  margin-top: 4px;
+  height: 94px;
   width: 100%;
   border-radius: 9px;
   overflow: hidden;
-  background: linear-gradient(180deg, rgba(224, 242, 254, 0.55) 0%, rgba(204, 251, 241, 0.35) 100%);
+  background: linear-gradient(176deg, transparent 12%, #e2f5ff 63%, #bceee9);
 }
 
 .nexia-ocean-layer {
   position: absolute;
   left: 0;
   bottom: 0;
-  height: 100%;
+  height: 26px;
   background-repeat: repeat-x;
   background-position: 0 bottom;
   will-change: transform;
@@ -153,23 +143,23 @@
 
 .nexia-ocean-layer.back {
   width: calc(100% + 140px);
-  background-size: 140px 18px;
+  background-size: 140px 26px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 140 20' preserveAspectRatio='none'%3E%3Cpath d='M0 10 C35 2 35 2 70 10 C105 18 105 18 140 10 L140 20 L0 20 Z' fill='rgba(37,99,235,0.28)'/%3E%3C/svg%3E");
   animation: nexia-ocean-push-back 3.4s linear infinite;
 }
 
 .nexia-ocean-layer.mid {
   width: calc(100% + 120px);
-  background-size: 120px 17px;
+  background-size: 120px 23px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 20' preserveAspectRatio='none'%3E%3Cpath d='M0 11 C30 3 30 3 60 11 C90 19 90 19 120 11 L120 20 L0 20 Z' fill='rgba(23,133,125,0.44)'/%3E%3C/svg%3E");
   animation: nexia-ocean-push-mid 2.6s linear infinite;
 }
 
 .nexia-ocean-layer.front {
   width: calc(100% + 100px);
-  background-size: 100px 16px;
+  background-size: 100px 20px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 20' preserveAspectRatio='none'%3E%3Cpath d='M0 11 C25 4 25 4 50 11 C75 18 75 18 100 11 L100 20 L0 20 Z' fill='rgba(14,165,164,0.72)'/%3E%3Cpath d='M0 11 C25 4 25 4 50 11 C75 18 75 18 100 11' fill='none' stroke='rgba(255,255,255,0.75)' stroke-width='1.5'/%3E%3C/svg%3E");
-  animation: nexia-ocean-push-front 1.95s linear infinite;
+  transform: translateX(-100px);
 }
 
 .nexia-btn-wave {
@@ -207,10 +197,6 @@
 .nexia-btn-wave span:nth-child(1) { animation-delay: 0s; }
 .nexia-btn-wave span:nth-child(2) { animation-delay: 0.15s; }
 .nexia-btn-wave span:nth-child(3) { animation-delay: 0.3s; }
-
-#chat-modal:has(.nexia-thinking-indicator.is-active) .nexia-header-icon {
-  animation: nexia-breathe 1.9s ease-in-out infinite;
-}
 
 @keyframes nexia-breathe {
   0%, 100% {
@@ -263,15 +249,6 @@
   }
 }
 
-@keyframes nexia-ocean-push-front {
-  0% {
-    transform: translate3d(-100px, 0, 0);
-  }
-  100% {
-    transform: translate3d(0, 0, 0);
-  }
-}
-
 @keyframes nexia-fade-in {
   from {
     opacity: 0;
@@ -284,13 +261,338 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nexia-thinking-avatar,
   .nexia-wave-bars span,
   .nexia-ocean-layer,
   #chat-modal .chat-send-button.is-responding,
-  .nexia-btn-wave span,
-  #chat-modal:has(.nexia-thinking-indicator.is-active) .nexia-header-icon {
+  .nexia-btn-wave span {
     animation: none !important;
     opacity: 0.85;
   }
+}
+
+/* NEXIA v2 sprite sheet. The static fallback is the neutral pose in column 6. */
+.nexia-pet {
+  display: inline-block;
+  width: 42px;
+  aspect-ratio: 12 / 13;
+  flex: none;
+  background: url("./nexia-pet.webp") no-repeat 85.714286% 0 / 800% 1100%;
+  pointer-events: none;
+  caret-color: transparent;
+  user-select: none;
+}
+.nexia-pet.nexia-welcome { width: 150px }
+#graph-empty-state h4 { color: #16415a; font-weight: 600; opacity: 1 }
+#graph-empty-state p { opacity: 1 }
+
+/* Leave space for the legend. Keep this outside the Cytoscape canvas and exports. */
+.chat-edge-restore-btn {
+  position: absolute;
+  right: 14px;
+  bottom: min(226px, 42%);
+  z-index: 101;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+  cursor: pointer;
+  caret-color: transparent;
+  user-select: none;
+}
+.chat-edge-restore-btn.show { display: inline-flex }
+.chat-edge-restore-btn .nexia-pet {
+  width: 96px;
+  filter: drop-shadow(0 2px 2px #fff) drop-shadow(0 4px 5px #10354b25);
+}
+.nexia-edge-label {
+  padding: 3px 13px;
+  background: #0c615e;
+  color: white;
+  font: 700 12px/1.5 system-ui, sans-serif;
+  letter-spacing: .09em;
+  border-radius: 20px;
+  box-shadow: 0 2px 6px #133a4f30;
+}
+.chat-edge-restore-btn:hover .nexia-edge-label { background: #123455 }
+.chat-edge-restore-btn:focus-visible { outline: 3px solid #008a86; outline-offset: 3px }
+@media (max-width: 800px), (max-height: 620px) {
+  .chat-edge-restore-btn { right: 6px; top: 18%; bottom: auto }
+  .chat-edge-restore-btn .nexia-pet { width: 60px }
+  .nexia-edge-label { font-size: 10px; padding: 2px 8px }
+  .floating-chat-header .nexia-pet { width: 32px }
+}
+@media (max-width: 600px) {
+  /* The expanded sidebar fills the screen. Restore the launcher with the graph. */
+  body:not(.sidebar-is-collapsed) .chat-edge-restore-btn.show { display: none }
+}
+
+.path-evidence {
+  --tier: #6542a5;
+  border-left: 3px solid var(--tier);
+  padding: 0 8px;
+  margin: 0 2px 9px;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.path-evidence.tier-1 { --tier: #945209 }
+.path-evidence.tier-2 { --tier: #096551 }
+.path-evidence summary { color: var(--tier); cursor: pointer; padding: 3px 0 }
+.path-evidence[open] { background: white; padding-bottom: 6px }
+.path-evidence > strong { display: block; margin-top: 7px }
+.path-evidence blockquote { padding: 6px; margin: 3px 0; background: #eff6fa }
+.path-evidence a { display: inline-block }
+
+/* NEXIA rides the front wave. Javascript shares one phase for water and board. */
+#nexia-welcome-greet, #nexia-greet {
+  display: flex;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: transparent;
+}
+#nexia-welcome-greet:enabled:hover, #nexia-greet:enabled:hover { background: #d9f4f1 }
+#nexia-welcome-greet:focus-visible, #nexia-greet:focus-visible, .nexia-ocean-wave:focus-visible { outline: 2px solid #087c80 }
+#progress-card .nexia-ocean-wave { margin-bottom: 6px }
+.nexia-rider {
+  position: absolute;
+  left: 0;
+  bottom: 8px;
+  width: 52px;
+  height: 54px;
+  transform-origin: 50% 100%;
+  transform: translateX(14px);
+  pointer-events: none;
+}
+.nexia-rider canvas {
+  position: absolute;
+  top: 0;
+  left: -12px;
+  width: 76px;
+  height: 54px;
+}
+.nexia-rider .nexia-pet {
+  position: absolute;
+  top: 0;
+  clip-path: polygon(0 0, 100% 0, 100% 57%, 70% 57%, 62% 63%, 38% 63%, 30% 57%, 0 57%);
+  transform-origin: 50% 63%;
+  width: 48px;
+  left: 2px;
+  background-position: 0 0;
+  filter: drop-shadow(0 1px 1px #07405924);
+}
+.nexia-board {
+  position: absolute;
+  inset: auto 0 0;
+  height: 7px;
+  background: linear-gradient(#ffe497 35%, #fa7f38 36% 70%, #a83c18 71%);
+  border-radius: 10% 10% 70% 50% / 20% 20% 95% 95%;
+  box-shadow: 0 2px 1px #fff9;
+}
+.nexia-board::before, .nexia-board::after {
+  position: absolute;
+  content: "";
+  right: -3px;
+  top: -3px;
+  width: 11px;
+  height: 7px;
+  border-radius: 0 0 100% 0;
+  border-bottom: 4px solid #f78032;
+}
+.nexia-board::before { left: -3px; transform: scaleX(-1) }
+.nexia-spray {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: -5px -6px #fff, 7px 2px #fff, -8px -2px 0 -1px #29abbf;
+  animation: nexia-spray .55s ease-out infinite;
+}
+@keyframes nexia-spray {
+  from { transform: translate(6px, 3px) }
+  to { transform: translate(-10px, -5px) scale(.2) }
+}
+.nexia-still :is(.nexia-ocean-layer, .nexia-spray, .nexia-wave-bars span,
+  .nexia-btn-wave span, .chat-send-button.is-responding, .nexia-thinking-indicator.is-active) {
+  animation: none !important;
+}
+.nexia-still .nexia-spray { display: none }
+
+/* Discovery shares the resident chat, timeline and composer. */
+#chat-use-graph-network {flex:none; background:#fff; padding:0 10px}
+#chat-modal.is-minimized #chat-use-graph-network,
+#discovery-panel, #chat-modal:has(#discovery-panel.is-open) #chat-start-choice,
+#chat-modal:has(#discovery-panel.is-open) #chat-selected-paths-hint {display:none!important}
+#chat-modal:not(.is-minimized) #discovery-panel.is-open {
+  display:flex!important;flex-direction:column;flex:0 1 auto;
+  max-height:48dvh;min-height:125px;background:#f5fafb;
+  padding:8px 12px;border-bottom:1px solid #cbdce3;gap:5px;
+}
+#chat-modal:not(.is-minimized):has(#discovery-details[open]):has(#discovery-panel.is-open) #chat-messages:empty {display:none!important}
+#chat-modal:has(#discovery-panel.is-open) #floating-chat-scope-badge {display:none}
+#chat-modal:has(#discovery-panel.is-open) #chat-input-box {height:56px!important;min-height:48px!important}
+#chat-modal:has(#discovery-panel.is-open) #nexia-greet + div > .modal-title-text::after {
+  content:"Discovery";font-size:11px;color:#09675e;background:#dcf4ee;border-radius:5px;margin-left:8px;padding:3px 6px
+}
+#chat-modal:has(#discovery-panel.is-open) #chat-modal-footer {padding-block:5px}
+#discovery-panel .Select-control {font-size:13px}
+#chat-modal:not(.is-minimized):has(#discovery-details[open]) #discovery-panel.is-open {
+  flex:1 1 auto;max-height:none;min-height:205px
+}
+#discovery-panel > * {width:100%;max-width:940px;margin-inline:auto}
+#discovery-details {min-height:25px;overflow:auto;overscroll-behavior:contain}
+#discovery-details[open] {flex:1}
+#discovery-details>summary {position:sticky;top:0;z-index:1;font-size:13px;cursor:pointer;
+  color:#115e59;font-weight:650;background:#f5fafb;padding:4px 0}
+#discovery-panel #discovery-actions {display:flex;gap:6px;flex-wrap:wrap}
+#discovery-actions button {font-size:12px;flex:auto}
+#discovery-source,#discovery-count {color:#315268;font-size:12px}
+#discovery-review {font-size:13px;line-height:1.55}
+#discovery-review table {table-layout:fixed;font-size:12px}
+#discovery-review td {vertical-align:top;overflow-wrap:anywhere}
+#discovery-review details {cursor:pointer}
+#discovery-review .discovery-step {background:none;border:0;padding:0;text-align:left;
+  text-decoration:underline dotted;text-underline-offset:3px;color:#0b6764}
+#discovery-review .discovery-step:hover {text-decoration:underline}
+#discovery-progress {color:#115e59;font-size:13px}
+#discovery-progress:not([hidden]) + #discovery-review {display:none}
+#discovery-history pre {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+#discovery-path .Select-menu-outer {z-index:9}
+#discovery-path .Select-value-label {font-size:13px}
+#discovery-panel:not(:has(#discovery-count:not(:empty))) :is(#discovery-actions,#discovery-details) {display:none}
+
+#discovery-review .selected-step {font-weight:700;background:#d9f4ec}
+.discovery-followup {display:block;background:white;border:1px solid #c5dedb;color:#0d625d;
+  padding:5px 8px;margin:4px 0;border-radius:6px;text-align:left}
+.discovery-followup:hover {background:#e7f5f3}
+#chat-modal:has(.nexia-thinking-indicator.is-active) #discovery-actions {pointer-events:none;opacity:.6}
+#discovery-panel.is-open:has(#discovery-progress:not([hidden])) #discovery-details {min-height:155px}
+
+#nexia-original,#nexia-guide {
+  display:flex;align-items:center;gap:8px;padding:5px 13px;font-size:12px;flex:none;
+  background:#f5fafb;color:#315268;border-bottom:1px solid #dae6ef
+}
+#nexia-original strong {white-space:nowrap;color:#106861}
+#nexia-original-text {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#nexia-original:is(:hover,:focus) #nexia-original-text {
+  white-space:normal;overflow-wrap:anywhere;max-height:12vh;overflow:auto
+}
+#chat-modal.is-minimized :is(#nexia-original,#nexia-guide),#nexia-guide>span {display:none}
+#chat-use-graph-network:has([value="focused"]:checked) + #nexia-guide .guide-focused,
+#chat-use-graph-network:has([value="explore"]:checked) + #nexia-guide .guide-explore,
+#chat-use-graph-network:has([value="discovery"]:checked) + #nexia-guide .guide-discovery {display:block}
+#nexia-guide-help,.nexia-next {border:0;background:transparent;color:#096760;font-weight:600}
+#nexia-guide-help {margin-left:auto;font-size:15px;line-height:1.1}
+#chat-use-graph-network {border-top:1px solid #d5e2e9}
+#chat-use-graph-network .form-check {position:relative}
+#chat-modal #chat-messages {counter-reset:question}
+.nexia-turn {
+  counter-increment:question;
+  border:1px solid #d1e1e4;
+  border-radius:10px;
+  margin-bottom:16px;
+  background:white;
+}
+.nexia-turn.compact-question > summary.chat-message-user {position:sticky}
+.nexia-turn > summary.chat-message-user {
+  top:0;
+  z-index:3;
+  margin:0;
+  gap:9px;
+  flex-direction:row;
+  align-items:baseline;
+  padding:10px 12px;
+  background:#edf7f5;
+  color:#123e40;
+  border-radius:9px;
+  cursor:pointer;
+  list-style:none;
+  font-size:15px;
+  line-height:1.5;
+  font-weight:650;
+}
+.nexia-turn[open] > summary.chat-message-user {
+  border-radius:9px 9px 0 0;
+  border-bottom:1px solid #d1e1e4;
+}
+.nexia-turn > summary::-webkit-details-marker {display:none}
+.nexia-turn > summary::before {
+  content:"Q" counter(question);
+  color:#096760;
+  font-size:13px;
+  font-weight:700;
+}
+.nexia-turn > summary::after {
+  content:"";
+  margin-left:auto;
+  width:7px;
+  height:7px;
+  flex:none;
+  border:solid #26726b;
+  border-width:0 2px 2px 0;
+  transform:rotate(-45deg);
+}
+.nexia-turn[open] > summary::after {transform:translateY(-2px) rotate(45deg)}
+.nexia-turn > summary .message-text {color:inherit;line-height:1.5;min-width:0}
+.nexia-turn:not([open]) > summary .message-text {
+  display:-webkit-box;
+  -webkit-line-clamp:2;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+}
+.nexia-turn > .chat-view-snapshot-card {margin:12px 14px 0}
+.nexia-turn .chat-avatar {display:none}
+.nexia-turn .chat-message-assistant {padding:10px 14px 12px;margin:0!important}
+.nexia-turn .chat-message-assistant-content {max-width:100%}
+.nexia-turn .message-bubble {border:none;padding:0;box-shadow:none}
+.nexia-turn .message-text {line-height:1.75;font-size:15px}
+.nexia-turn .message-text :is(h1,h2,h3,h4) {font-size:1.08em;line-height:1.45;margin:1.2em 0 .5em}
+.nexia-turn .message-text > :first-child {margin-top:0}
+.nexia-turn .message-text > :last-child {margin-bottom:0}
+#chat-modal.is-maximized #chat-messages > .nexia-turn {width:min(100%,820px)}
+#chat-modal.is-maximized .nexia-turn .message-text {font-size:16px}
+#chat-modal.is-maximized .nexia-turn .chat-message-assistant {padding:16px 24px}
+.turn-info {color:#445e73;font-size:12px;margin:3px 0 6px;overflow-wrap:anywhere}
+.turn-info strong {background:#e0f2fe;color:#14557c;border-radius:4px;padding:2px 6px;margin-right:6px}
+.turn-explore strong {background:#d8f5ef;color:#126456}
+.turn-discovery strong {background:#eee8ff;color:#60379b}
+.turn-route {font-weight:600;margin-top:4px}
+.nexia-next {font-size:13px;padding:6px 0}
+.nexia-next:hover {text-decoration:underline}
+#chat-modal:has(#discovery-panel.is-open):has(#discovery-details[open]) #chat-messages:not(:empty) {
+  flex:1 1 35%;min-height:100px
+}
+
+#discovery-reopen, #nexia-reading-tools {display:none}
+#chat-modal:not(.is-minimized) #discovery-panel.is-open.is-reading {
+  min-height:0;flex:none;padding:4px 12px;
+}
+#discovery-panel.is-reading > :not(#discovery-reopen) {display:none!important}
+#discovery-panel.is-reading #discovery-reopen {
+  display:block;background:none;border:0;text-align:left;font-size:13px;color:#106861;font-weight:600;
+}
+#discovery-reopen::before {content:"▸ ";}
+
+#chat-modal.is-maximized:not(.is-minimized) #nexia-reading-tools {
+  display:flex;align-items:center;gap:12px;flex:none;
+  width:min(100%,850px);margin:auto;padding:8px 14px;color:#106861;font-size:14px;
+}
+#nexia-question-index {
+  flex:1;min-width:0;padding:5px;border-radius:6px;
+  background:white;color:#234454;border:1px solid #c1d6df;
+}
+#chat-modal.is-maximized :is(#chat-modal-footer,#nexia-guide,#chat-use-graph-network) {
+  width:min(100%,850px);margin-inline:auto;
+}
+#chat-modal.is-maximized:not(.is-minimized) #chat-messages {background:#f4f7f9!important}
+#chat-modal.is-maximized .nexia-turn .message-text {line-height:1.85}
+@media(max-height:680px) {
+  #chat-modal:not(.is-minimized) #chat-input-box {height:52px!important;min-height:44px!important}
+  #chat-modal:not(.is-minimized) #chat-messages {min-height:150px!important}
 }

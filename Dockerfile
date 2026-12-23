@@ -1,5 +1,4 @@
 FROM python:3.11-slim-bookworm AS builder
-LABEL version="v2.4.9"
 WORKDIR /app
 
 # Install build deps
@@ -29,6 +28,7 @@ RUN python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')" && \
 
 # ── Runtime stage ──────────────────────────────────────────────────────────────
 FROM python:3.11-slim-bookworm
+LABEL version="v2.7.0"
 WORKDIR /app
 
 # Non-root user for security

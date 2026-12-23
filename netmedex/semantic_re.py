@@ -808,7 +808,9 @@ with exactly one entry per edge index above."""
         so multi-mention genes (e.g. 56339_Gene annotated as both 'm6A' and 'METTL3')
         are never missed during relationship extraction."""
         entity_list = []
-        for node_id, node in nodes.items():
+        # Enrichment can change node insertion order between Batch replay rounds.
+        # Keep all extraction prompts stable for the same entity IDs and labels.
+        for node_id, node in sorted(nodes.items()):
             display_name = node.name
             aliases = sorted(
                 a for a in (getattr(node, "aliases", None) or ())
@@ -1069,7 +1071,11 @@ Title: {title}
         system_instruction = SEMANTIC_SYSTEM_PROMPT
         # Per-call LLM timeout & retries: dynamically resolved via get_network_profile_params()
         net_params = get_network_profile_params()
-        LLM_TIMEOUT = float(os.getenv("NETMEDEX_LLM_TIMEOUT", str(net_params["llm_timeout"])))
+        default_timeout = net_params["llm_timeout"]
+        # Two parallel extractions can queue behind one local generation slot.
+        if provider == "local" and "gpt-oss:120b" in str(getattr(client, "model", "")).lower():
+            default_timeout = max(default_timeout, 540.0)
+        LLM_TIMEOUT = float(os.getenv("NETMEDEX_LLM_TIMEOUT", str(default_timeout)))
         max_retries = int(net_params["max_retries"])
         for attempt in range(max_retries):
             try:

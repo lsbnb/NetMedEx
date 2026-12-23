@@ -39,7 +39,7 @@ def read_corpus(path, eligible=None):
     return dict(index)
 
 
-def outside_graph(graph, index, article_id):
+def session_pmids(graph, article_id):
     """Exclude each session paper across all nodes, including abstract/chunk variants."""
     existing = set()
     for field in ("pmid_title", "pmid_abstract", "pmid_metadata"):
@@ -49,6 +49,11 @@ def outside_graph(graph, index, article_id):
     for _, _, edge in graph.edges(data=True):
         existing.update(map(article_id, edge.get("relations") or ()))
         existing.update(map(article_id, edge.get("pmids") or ()))
+    return existing
+
+
+def outside_graph(graph, index, article_id):
+    existing = session_pmids(graph, article_id)
     return {n: index[n] - existing for n in graph if n in index}
 
 

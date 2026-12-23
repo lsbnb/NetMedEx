@@ -104,3 +104,24 @@ def stat_chip(icon, stat_id, label, initial="0"):
         ],
         className="graph-stat",
     )
+
+
+def nexia_surf():
+    """An interactive wave shared by literature search and chat progress."""
+    return html.Button(
+        [
+            html.Span(className="nexia-ocean-layer back"),
+            html.Span(className="nexia-ocean-layer mid"),
+            html.Span(className="nexia-ocean-layer front"),
+            html.Span([
+                html.Canvas(width=228, height=162),
+                html.Span(className="nexia-pet"),
+                html.Span(className="nexia-board"),
+                html.Span(className="nexia-spray"),
+            ], className="nexia-rider", **{"aria-hidden": "true"}),
+        ],
+        type="button",
+        className="nexia-ocean-wave",
+        title="Make NEXIA jump",
+        **{"aria-label": "Make NEXIA jump on the wave"},
+    )

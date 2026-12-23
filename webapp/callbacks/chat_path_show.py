@@ -674,6 +674,7 @@ def callbacks(app):
                 "source": "edge_bridge" if merge_mode else "chat_text",
                 "keep_context": keep_context,
                 **({"is_bridge_addition": True} if merge_mode else {}),
+                **({"raw": [str(n) for n in chain]} if request.get("raw_paths") else {}),
             }
             for chain in chains
         ]

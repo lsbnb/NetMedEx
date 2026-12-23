@@ -1,19 +1,25 @@
+import json
 import logging
 import os
+import pickle
 import time
 
 from dash import (
+    ALL,
     ClientsideFunction,
     Input,
     Output,
     State,
     callback_context,
     clientside_callback,
+    html,
     no_update,
 )
+import dash_bootstrap_components as dbc
 
 from netmedex.cytoscape_js import create_cytoscape_js
 from webapp.callbacks.graph_utils import load_graph_cached, rebuild_graph
+from webapp.callbacks.node_connect import question_bridge_panel
 from webapp.utils import SessionPathError, resolve_session_savepath
 
 logger = logging.getLogger(__name__)
@@ -355,6 +361,7 @@ def callbacks(app):
         Output("memory-confidence-threshold", "data"),
         Output("pmid-citation-dict", "data", allow_duplicate=True),
         Output("pmid-title-dict", "data", allow_duplicate=True),
+        Output("question-bridges", "children"),
         Input("is-new-graph", "data"),
         Input("node-degree", "value"),
         Input("graph-cut-weight", "value"),
@@ -440,6 +447,7 @@ def callbacks(app):
                 new_confidence_threshold,
                 no_update,
                 no_update,
+                no_update,
             )
 
         show_community = "community" in cy_params
@@ -480,6 +488,7 @@ def callbacks(app):
                 no_update,
                 no_update,
                 no_update,
+                no_update,
             )
 
         # When only layout/repulsion changed (topology unchanged)
@@ -501,6 +510,7 @@ def callbacks(app):
                     graph_layout,
                     node_repulsion,
                     new_confidence_threshold,
+                    no_update,
                     no_update,
                     no_update,
                 )
@@ -530,6 +540,7 @@ def callbacks(app):
                     new_confidence_threshold,
                     no_update,
                     no_update,
+                    no_update,
                 )
 
         if rebuild_needed:
@@ -552,6 +563,7 @@ def callbacks(app):
                         new_confidence_threshold,
                         no_update,
                         no_update,
+                        None,
                     )
 
                 G = rebuild_graph(
@@ -633,6 +645,8 @@ def callbacks(app):
                     new_confidence_threshold,
                     pmid_citation_dict,
                     pmid_title_dict,
+                    question_bridge_panel(G, elements, load_graph_cached(graph_path))
+                    if G.graph.get("question_bridges") and view_mode == "focus" else None,
                 )
             except Exception as e:
                 print(f"ERROR in update_graph: {e}")
@@ -651,6 +665,7 @@ def callbacks(app):
                     new_confidence_threshold,
                     no_update,
                     no_update,
+                    no_update,
                 )
 
         return (
@@ -663,6 +678,7 @@ def callbacks(app):
             graph_layout,
             node_repulsion,
             new_confidence_threshold,
+            no_update,
             no_update,
             no_update,
         )
@@ -858,4 +874,105 @@ def callbacks(app):
         elif ctx == "btn-degree-hubs":
             return 3
         return no_update
+
+    def _render_duplicate_candidates(G):
+        from netmedex.node_merge import find_duplicate_candidates
+
+        reason_labels = {
+            "rule:mirna_variant": "miRNA variant",
+            "rule:species_ortholog": "ortholog",
+            "rule:same_canonical_name": "same name",
+            "rule:shared_alias": "shared alias",
+        }
+        cands = find_duplicate_candidates(G, max_pairs=15, include_auto=False)
+        if not cands:
+            return [html.Div("No ambiguous duplicates need review.", className="small text-muted")], "0"
+        rows = []
+        for idx, c in enumerate(cands):
+            payload = json.dumps({"keep": c["keep"], "drop": c["drop"], "idx": idx})
+            badge = reason_labels.get(c["reason"], c["reason"])
+            rows.append(
+                html.Div(
+                    [
+                        html.Div(
+                            [
+                                html.Strong(c["keep_name"], className="small"),
+                                html.Span(f" ({c['keep_type']})", className="text-muted", style={"fontSize": "0.7rem"}),
+                                html.Span(" ≈ ", className="text-muted small"),
+                                html.Strong(c["drop_name"], className="small"),
+                                html.Span(f" ({c['drop_type']})", className="text-muted", style={"fontSize": "0.7rem"}),
+                                html.Span(badge, className="badge bg-info-subtle text-info-emphasis border ms-1", style={"fontSize": "0.65rem"}),
+                            ],
+                            className="flex-grow-1 min-w-0",
+                            style={"overflowWrap": "anywhere"},
+                        ),
+                        dbc.Button(
+                            "Merge",
+                            id={"type": "merge-duplicate-btn", "pair": payload},
+                            size="sm",
+                            color="outline-primary",
+                            className="py-0 px-2 flex-shrink-0",
+                            style={"fontSize": "0.72rem"},
+                        ),
+                    ],
+                    className="d-flex align-items-center justify-content-between gap-2 py-1 border-bottom",
+                )
+            )
+        return rows, str(len(cands))
+
+    @app.callback(
+        Output("possible-duplicates-list", "children"),
+        Output("possible-duplicates-count", "children"),
+        Input("current-session-path", "data"),
+        Input("possible-duplicates-status", "children"),
+    )
+    def update_possible_duplicates(session_data, _status):
+        try:
+            graph_path = resolve_session_savepath(session_data)["graph"]
+            G = load_graph_cached(graph_path)
+        except (SessionPathError, OSError):
+            return [], "0"
+        # Silently auto-merge unambiguous miRNA / exact canonical duplicates left in older cached graphs.
+        from netmedex.node_merge import merge_duplicate_nodes
+
+        work = G.copy()
+        stats = merge_duplicate_nodes(work, concepts_only=True)
+        if stats.get("nodes_removed", 0) > 0:
+            with open(graph_path, "wb") as fp:
+                pickle.dump(work, fp)
+            G = work
+        return _render_duplicate_candidates(G)
+
+    @app.callback(
+        Output("possible-duplicates-status", "children"),
+        Output("cy", "elements", allow_duplicate=True),
+        Input({"type": "merge-duplicate-btn", "pair": ALL}, "n_clicks"),
+        State("current-session-path", "data"),
+        prevent_initial_call=True,
+    )
+    def merge_selected_duplicate(clicks, session_data):
+        if not clicks or not any(clicks):
+            return no_update, no_update
+        trig = callback_context.triggered_id
+        if not isinstance(trig, dict) or "pair" not in trig:
+            return no_update, no_update
+        from netmedex.node_merge import merge_into
+
+        pair = json.loads(trig["pair"])
+        keep, drop = pair["keep"], pair["drop"]
+        try:
+            graph_path = resolve_session_savepath(session_data)["graph"]
+            G = load_graph_cached(graph_path).copy()
+        except (SessionPathError, OSError):
+            return "Graph unavailable.", no_update
+        if keep not in G or drop not in G:
+            return "Pair already updated.", no_update
+        keep_name = str(G.nodes[keep].get("name") or keep)
+        drop_name = str(G.nodes[drop].get("name") or drop)
+        merge_into(G, keep, drop, reason="user:manual")
+        with open(graph_path, "wb") as fp:
+            pickle.dump(G, fp)
+        graph_json = create_cytoscape_js(G, style="dash")
+        elements = graph_json["elements"]["nodes"] + graph_json["elements"]["edges"]
+        return f"Merged '{drop_name}' into '{keep_name}'.", elements
 

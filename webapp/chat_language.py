@@ -76,6 +76,9 @@ for _locale, _texts in {
     _LABELS[_locale].update(dict(zip(('error', 'context_error', 'summary_error'), _texts, strict=True)))
 
 
+_ZH_REQUEST = re.compile(r'為何|如何|是否|請問|什麼|哪些|有何|嗎[？?]?$')
+
+
 def infer_display_language(text: str) -> str:
     text = text or ''
     if re.search(r'[\u3040-\u30ff]', text):
@@ -86,6 +89,8 @@ def infer_display_language(text: str) -> str:
     if cjk_count:
         latin_count = len(re.findall(r'[A-Za-z]', text))
         # Do not flip substantial English prose to Traditional Chinese over a few quoted CJK chars.
+        if _ZH_REQUEST.search(text):
+            return 'Traditional Chinese'
         if latin_count < 20 or cjk_count >= 6 or (cjk_count / (cjk_count + latin_count)) >= 0.10:
             return 'Traditional Chinese'
     return 'English'
@@ -152,7 +157,28 @@ def resolve_reply_language(text: str, previous: str = 'English', client=None) ->
             if isinstance(language, str):
                 language = language.strip()
                 if re.fullmatch(r'[A-Za-z][A-Za-z -]{1,60}', language):
+                    # Short Chinese questions can be dominated by Latin entity names.
+                    if language == 'English' and _ZH_REQUEST.search(text):
+                        if not re.search(r'(?i)^(what|why|how|which|explain|translate|does|is|can)\b', text):
+                            return 'Traditional Chinese'
                     return 'Traditional Chinese' if language == 'Chinese' else language
         except Exception:
             logger.warning('Reply language detection unavailable; using script detection')
     return infer_display_language(text)
+
+
+def research_language(question, recorded=None, previous=None):
+    """Language for generated prompts, before adding English instructions or paths."""
+    fallback = recorded or previous or 'English'
+    text = (question or '').strip()
+    if not text:
+        return fallback
+    detected = infer_display_language(text)
+    if detected != 'English':
+        return detected
+    # A boolean query or an entity name alone may already have been translated.
+    if re.search(r'\b(?:AND|OR|NOT)\b', text) or _is_bare_biomedical_term(text):
+        return fallback
+    if re.search(r'(?i)\b(what|why|how|which|does|do|is|are|can|explain|summarize|describe|the)\b', text):
+        return 'English'
+    return recorded or 'English'

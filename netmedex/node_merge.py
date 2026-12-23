@@ -40,6 +40,11 @@ import networkx as nx
 CONCEPT_TYPES = {"Disease", "Phenotype", "BiologicalProcess", "Pathway", "CellularComponent"}
 _PER_PMID_FIELDS = ("relations", "confidences", "evidences", "mechanism_events")
 _MIRNA_NUMBER = re.compile(r"(?:mir|microrna|mirna)[-\s]?(\d+[a-z]?)")
+_MIRNA_KEY_RE = re.compile(
+    r"^(?:(?:hsa|mmu|rno|dme|cel|has)[-_])?"
+    r"(?:microrna|mirna|mir)[-\s_]?"
+    r"(\d+[a-z]?(?:[-_]\d+)?(?:[~-]\d+[a-z]?)?(?:[-_][35]p|\*|-star)?)$"
+)
 
 
 _CANONICAL_SPELLING_MAP = {
@@ -92,6 +97,9 @@ def _canonical_key(raw: str) -> str:
         .replace("κ", "kappa")
     )
     s = re.sub(r"\s+", " ", s)
+    m_mir = _MIRNA_KEY_RE.match(s)
+    if m_mir:
+        return f"mir-{m_mir.group(1)}"
     return _CANONICAL_SPELLING_MAP.get(s, s)
 
 
@@ -108,7 +116,7 @@ def _keep_rank(G, protected: set[str]):
                       len(G.nodes[n].get("pmids") or ()), str(n))
 
 
-def merge_into(G: nx.Graph, keep: str, drop: str) -> None:
+def merge_into(G: nx.Graph, keep: str, drop: str, reason: str | None = None) -> None:
     """Fold node `drop` into `keep`: PMIDs, aliases, species context and every
     edge (per-PMID relation / confidence / evidence records are unioned)."""
     kd, dd = G.nodes[keep], G.nodes[drop]
@@ -121,6 +129,10 @@ def merge_into(G: nx.Graph, keep: str, drop: str) -> None:
     kd["study_species_by_pmid"] = species
     kd["merged_ids"] = sorted(set(kd.get("merged_ids") or ()) | {drop}
                               | set(dd.get("merged_ids") or ()))
+    if reason:
+        reasons = dict(kd.get("merge_reasons") or {})
+        reasons[str(drop)] = reason
+        kd["merge_reasons"] = reasons
     if kd.get("source_sessions") or dd.get("source_sessions"):
         merged_sources = list(
             dict.fromkeys(list(kd.get("source_sessions") or ()) + list(dd.get("source_sessions") or ()))
@@ -169,9 +181,10 @@ def _name_groups(G, protected, concepts_only: bool = False) -> list[list[str]]:
         if key:
             by_name[key].append(n)
     groups = []
-    for nodes in by_name.values():
+    for key, nodes in by_name.items():
         if len(nodes) < 2:
             continue
+        is_mirna = bool(_MIRNA_KEY_RE.match(key))
         standard = [n for n in nodes if not _is_adhoc(G, n)]
         adhoc = [n for n in nodes if _is_adhoc(G, n)]
         buckets = defaultdict(list)
@@ -187,7 +200,7 @@ def _name_groups(G, protected, concepts_only: bool = False) -> list[list[str]]:
         groups += [
             sorted(m, key=rank, reverse=True)
             for b, m in buckets.items()
-            if len(m) > 1 and (b == "concept" or not concepts_only)
+            if len(m) > 1 and (b == "concept" or (b == "Gene" and is_mirna) or not concepts_only)
         ]
     return groups
 
@@ -226,6 +239,104 @@ def _gene_alias_pairs(G, protected) -> list[list[str]]:
     return groups
 
 
+def find_duplicate_candidates(
+    G: nx.Graph, max_pairs: int = 25, include_auto: bool = True
+) -> list[dict]:
+    """Identify likely unmerged duplicate concepts for diagnostics and manual review.
+
+    Never mutates `G`. Filters out very short noisy aliases (< 3 chars), gene vs
+    chemical collisions, and distinct miRNA numbers/strands (e.g. miR-223 vs miR-22-3p).
+    When `include_auto=False`, omits unambiguous `rule:mirna_variant` and
+    `rule:same_canonical_name` pairs so UI review lists only ambiguous items
+    (`rule:species_ortholog`, `rule:shared_alias`).
+    """
+    rank = _keep_rank(G, set())
+    seen: set[tuple[str, str]] = set()
+    candidates: list[dict] = []
+
+    def _same_scope(a: str, b: str) -> bool:
+        ta, tb = G.nodes[a].get("type"), G.nodes[b].get("type")
+        if ta == tb:
+            return True
+        if ta in CONCEPT_TYPES and tb in CONCEPT_TYPES:
+            return True
+        return _is_adhoc(G, a) or _is_adhoc(G, b)
+
+    def _add(a: str, b: str, reason: str, priority: int) -> None:
+        pair = tuple(sorted((str(a), str(b))))
+        if pair in seen or not _same_scope(a, b):
+            return
+        na, nb = _name(G, a), _name(G, b)
+        if len(na) < 3 or len(nb) < 3:
+            return
+        if G.nodes[a].get("type") == "Gene" and G.nodes[b].get("type") == "Gene":
+            if not _plausibly_same_gene(na, nb):
+                return
+        keep, drop = sorted((a, b), key=rank, reverse=True)
+        seen.add(pair)
+        candidates.append({
+            "keep": str(keep),
+            "drop": str(drop),
+            "keep_name": str(G.nodes[keep].get("name") or keep),
+            "drop_name": str(G.nodes[drop].get("name") or drop),
+            "keep_type": str(G.nodes[keep].get("type") or ""),
+            "drop_type": str(G.nodes[drop].get("type") or ""),
+            "keep_mesh": str(G.nodes[keep].get("mesh") or ""),
+            "drop_mesh": str(G.nodes[drop].get("mesh") or ""),
+            "reason": reason,
+            "_priority": priority,
+            "_degree": G.degree(keep) + G.degree(drop),
+        })
+
+    # 1. Canonical spelling / miRNA / species ortholog collisions
+    by_key = defaultdict(list)
+    for n in G.nodes:
+        k = _canonical_key(_name(G, n))
+        if k:
+            by_key[k].append(n)
+    for k, nodes in by_key.items():
+        if len(nodes) < 2:
+            continue
+        is_mirna = bool(_MIRNA_KEY_RE.match(k))
+        for i in range(len(nodes)):
+            for j in range(i + 1, len(nodes)):
+                a, b = nodes[i], nodes[j]
+                ta, tb = G.nodes[a].get("type"), G.nodes[b].get("type")
+                ma, mb = str(G.nodes[a].get("mesh") or ""), str(G.nodes[b].get("mesh") or "")
+                if is_mirna and ta == "Gene" and tb == "Gene":
+                    _add(a, b, "rule:mirna_variant", 0)
+                elif ta == "Gene" and tb == "Gene" and ma.isdigit() and mb.isdigit() and ma != mb:
+                    _add(a, b, "rule:species_ortholog", 1)
+                else:
+                    _add(a, b, "rule:same_canonical_name", 1)
+
+    # 2. Exact alias == name matches (cross-ontology or spelling synonym)
+    alias_owners = defaultdict(set)
+    for n, d in G.nodes(data=True):
+        for a in (d.get("aliases") or ()):
+            ak = _canonical_key(a)
+            if len(ak) >= 4:
+                alias_owners[ak].add(n)
+    for n, d in G.nodes(data=True):
+        nk = _canonical_key(d.get("name", ""))
+        if len(nk) < 4:
+            continue
+        for m in alias_owners.get(nk, ()):
+            if m != n:
+                _add(n, m, "rule:shared_alias", 2)
+
+    candidates.sort(key=lambda c: (c["_priority"], -c["_degree"], c["keep_name"], c["drop_name"]))
+    if not include_auto:
+        candidates = [
+            c for c in candidates
+            if c["reason"] not in ("rule:mirna_variant", "rule:same_canonical_name")
+        ]
+    for c in candidates:
+        c.pop("_priority", None)
+        c.pop("_degree", None)
+    return candidates[:max_pairs]
+
+
 def merge_duplicate_nodes(
     G: nx.Graph, protected: set[str] | None = None, concepts_only: bool = False
 ) -> dict[str, int]:
@@ -234,14 +345,16 @@ def merge_duplicate_nodes(
     `concepts_only` limits merging to same-name concept nodes (module docstring)."""
     protected = set(protected or ())
     stats = {"name_groups": 0, "gene_alias_pairs": 0, "nodes_removed": 0}
-    steps = [("name_groups", lambda G, p: _name_groups(G, p, concepts_only))]
+    steps = [
+        ("name_groups", lambda G, p: _name_groups(G, p, concepts_only), "rule:canonical_name"),
+    ]
     if not concepts_only:
-        steps.append(("gene_alias_pairs", _gene_alias_pairs))
-    for key, groups in steps:
+        steps.append(("gene_alias_pairs", _gene_alias_pairs, "rule:mutual_alias"))
+    for key, groups, reason in steps:
         found = groups(G, protected)
         for keep, *drops in found:
             for n in drops:
-                merge_into(G, keep, n)
+                merge_into(G, keep, n, reason=reason)
         stats[key] = len(found)
         stats["nodes_removed"] += sum(len(g) - 1 for g in found)
     return stats
