@@ -64,7 +64,13 @@
       if (preview.extra.length || base.length !== elements.length) {
         set("cy", {elements: base.concat(preview.extra)});
       }
-      set("twohop-highlight-paths", {data: [preview.highlight]});
+      // Keep every path the user selected in Path Finder on the canvas; the candidate under
+      // review is added on top instead of replacing them (it used to show one route only).
+      const pathKey = p => (p.raw || p.path || []).map(String).join(">");
+      const reviewed = pathKey(preview.highlight);
+      const selected = (saved.paths || []).filter(p => p && p.source !== "discovery" &&
+        (Array.isArray(p.path) || Array.isArray(p.raw)) && pathKey(p) !== reviewed);
+      set("twohop-highlight-paths", {data: [preview.highlight, ...selected]});
       byId("discovery-details").scrollTop = 0;
       panel.dispatchEvent(new CustomEvent("discovery-ready", {detail: preview}));
     }

@@ -6,9 +6,10 @@ from netmedex.discovery import pubmed_url, screen_summary
 from webapp.components.utils import nexia_surf
 
 discovery = dbc.Button(
-    [html.I(className="bi bi-compass me-2"), "Discover hypotheses"],
-    id="discovery-open", outline=True, color="primary", size="sm", className="w-100 mt-2",
-    title="Review one candidate at a time in NEXIA",
+    [html.I(className="bi bi-compass me-2"), html.Span("Discover hypotheses"),
+     html.I(className="bi bi-box-arrow-up-right ms-auto", **{"aria-hidden": "true"})],
+    id="discovery-open", size="sm", className="w-100 mt-2 discovery-open-btn",
+    title="Open the hypothesis review panel in NEXIA",
 )
 
 discovery_panel = html.Div([

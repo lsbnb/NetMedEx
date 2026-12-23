@@ -2851,6 +2851,18 @@ document.addEventListener("click", function (event) {
         netmedexClearPathFocus();
         return;
       }
+      if (wasActive && isPathFinder && cyNow) {
+        // Already showing every path: re-sending the same paths changes nothing on the
+        // canvas, so zoom to them instead so the click has a visible result.
+        let ids = [];
+        try {
+          const p = JSON.parse((allBtn || button).dataset.pathJson || "[]");
+          ids = (Array.isArray(p) ? p : [p]).flatMap((x) => (x && Array.isArray(x.path) ? x.path : []));
+        } catch (err) { }
+        const focus = cyNow.collection(ids.map((id) => cyNow.getElementById(String(id))).filter((n) => n && n.length));
+        if (focus.length) cyNow.animate({ fit: { eles: focus, padding: 70 } }, { duration: 350 });
+        return;
+      }
       indivBtns.forEach((b) => {
         b.classList.remove("active");
         b.setAttribute("aria-pressed", "false");
@@ -5105,9 +5117,13 @@ document.addEventListener("click", function (e) {
     }, 15000);
     pendingByNonce.set(nonce, { line: anchor || null, autoSync: isAutoSync, timer: timeoutTimer });
     if (!payload || (!payload.merge && !isAutoSync)) {
+      // A multi-selection in Path Finder / Connect to Core Nodes sends all its paths in one
+      // request, so the other selected pills of that group stay selected.
+      const group = anchor && anchor.closest ? anchor.closest("#path-search-status, #connect-node-status") : null;
       document.querySelectorAll(
         ".chat-path-line.active, .path-focus-btn.active, .entity-focus-btn.active, .chat-entity-chip.active, .chat-view-snapshot-card.active"
       ).forEach((l) => {
+        if (group && group.contains(l) && l.getAttribute("data-all-paths") !== "true") return;
         l.classList.remove("active");
         if (l.hasAttribute("aria-pressed")) l.setAttribute("aria-pressed", "false");
       });

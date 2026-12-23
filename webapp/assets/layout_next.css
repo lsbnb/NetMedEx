@@ -1614,3 +1614,43 @@ body.sidebar-is-collapsed #advanced-settings-collapse.settings-collapse {
 .round-terms strong { color: #405972; }
 .round-terms > div { display: flex; flex-wrap: wrap; gap: 3px 6px; }
 .round-terms span { color: #1b394d; background: white; padding: 1px 5px; border-radius: 4px; }
+
+/* "All (N) Paths": light amber when off, solid amber with a check when on.
+   Overrides the .sidebar .btn-warning rule above, which made both states identical. */
+.sidebar .btn-warning.path-focus-btn[data-all-paths="true"].active,
+.path-focus-btn[data-all-paths="true"].active {
+  background-color: #d97706 !important;
+  border-color: #b45309 !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.25) !important;
+}
+.path-focus-btn[data-all-paths="true"].active i { color: #ffffff !important; }
+.path-focus-btn[data-all-paths="true"].active::after { content: "✓"; margin-left: 6px; font-weight: 700; }
+.sidebar .btn-warning.path-focus-btn[data-all-paths="true"]:not(.active):hover {
+  background-color: #fde68a !important;
+  color: #78350f !important;
+}
+
+/* Discover hypotheses: solid violet so it reads as a separate action from Find Paths
+   (teal) and not as an input or info box. Beats .sidebar .btn-primary above. */
+.sidebar #discovery-open,
+#discovery-open {
+  display: flex !important;
+  align-items: center;
+  background-color: #7c3aed !important;
+  border-color: #6d28d9 !important;
+  color: #ffffff !important;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(76, 29, 149, 0.35);
+}
+.sidebar #discovery-open:hover,
+.sidebar #discovery-open:focus-visible {
+  background-color: #6d28d9 !important;
+  border-color: #5b21b6 !important;
+}
+.sidebar #discovery-open:active { background-color: #5b21b6 !important; }
+.sidebar #discovery-open:disabled {
+  background-color: #c4b5fd !important;
+  border-color: #c4b5fd !important;
+  box-shadow: none;
+}
