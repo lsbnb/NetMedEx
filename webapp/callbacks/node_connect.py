@@ -26,15 +26,14 @@ from netmedex.cytoscape_js import (
 )
 from netmedex.edge_direction import edge_source_node
 from netmedex.path_discovery import directional_events
-from netmedex.question_focus import find_question_anchors, is_generic_intermediate
+from netmedex.path_evidence import PathEvidence
+from netmedex.question_focus import bridge_edge_cost, find_question_anchors, ranked_bridges
 from netmedex.relation_types import get_relation_display_name, is_directional_relation
 from netmedex.utils import generate_stable_id
-from webapp.callbacks.graph_update import get_layout_config
 from webapp.callbacks.graph_utils import get_anchor_nodes, load_graph_cached
+from webapp.components.path_evidence import evidence_details
 from webapp.utils import SessionPathError, resolve_session_savepath
 
-HUB_PENALTY = 0.25  # per intermediate node, times ln(1 + degree)
-NEVER_INTERMEDIATE_TYPES = {"Species"}  # "patient", "mice", "human": not a mechanism
 MAX_SEARCH_OPTIONS = 30
 MAX_EXPAND_HISTORY = 20
 MAX_BRIDGE_PATHS_PER_PAIR = 3
@@ -87,26 +86,6 @@ def search_nodes(G, text: str, limit: int = MAX_SEARCH_OPTIONS, shown_ids: set |
     return res
 
 
-def _edge_cost(G, root):
-    """Cost of an edge on a path grown from ``root`` (a core node)."""
-
-    def cost(u, v, data):
-        # Reject departure only, so an explicitly requested endpoint is reachable.
-        if u != root and (
-            G.nodes[u].get("type") in NEVER_INTERMEDIATE_TYPES or is_generic_intermediate(G.nodes[u], u)
-        ):
-            return None
-        support = len(data.get("relations") or {}) or 1
-        c = 1.0 + 1.0 / support
-        for x in (u, v):
-            if x == root:
-                continue
-            c += HUB_PENALTY * math.log1p(G.degree(x))
-        return c
-
-    return cost
-
-
 _core_trees: dict[tuple, dict[str, dict[str, list]]] = {}
 _core_trees_lock = threading.Lock()
 
@@ -124,7 +103,7 @@ def core_path_trees(G, anchors: set) -> dict[str, dict[str, list]]:
         if key not in _core_trees:
             _core_trees.clear()
             _core_trees[key] = {
-                a: nx.single_source_dijkstra(G, a, weight=_edge_cost(G, a))[1] for a in anchors
+                a: nx.single_source_dijkstra(G, a, weight=bridge_edge_cost(G, a))[1] for a in anchors
             }
         return _core_trees[key]
 
@@ -166,8 +145,8 @@ def find_bridge_paths(
     Standard Dijkstra/BFS short-circuits across a 1-hop direct edge ``(u, v)``.
     To uncover mediating mechanisms (``u -- B -- v``):
     1. Enumerate 2-hop common neighbors ``B in N(u) & N(v)`` (excluding generic
-       ``NEVER_INTERMEDIATE_TYPES``) and rank by ``_edge_cost(G, u)`` so bridges
-       backed by more papers and lower hub degree come first.
+       ``NEVER_INTERMEDIATE_TYPES``) and rank by evidence and question matches,
+       breaking ties by paper support and lower hub degree.
     2. If no 2-hop common neighbor exists and ``max_hops >= 3``, run Dijkstra
        with the direct edge ``(u, v)`` masked out to recover the best 3+-hop
        indirect bridge path within ``max_hops``.
@@ -175,24 +154,12 @@ def find_bridge_paths(
     if max_hops < 2 or u == v or u not in G or v not in G:
         return []
 
-    edge_cost = _edge_cost(G, u)
-    common_neighbors = (set(G.neighbors(u)) & set(G.neighbors(v))) - {u, v}
-    scored_two_hop: list[tuple[float, str, list]] = []
-
-    for b in common_neighbors:
-        if G.nodes[b].get("type") in NEVER_INTERMEDIATE_TYPES or is_generic_intermediate(G.nodes[b], b):
-            continue
-        c1 = edge_cost(u, b, G.edges[u, b])
-        c2 = edge_cost(b, v, G.edges[b, v])
-        if c1 is None or c2 is None:
-            continue
-        scored_two_hop.append((c1 + c2, str(b), [u, b, v]))
-
-    if scored_two_hop:
-        scored_two_hop.sort(key=lambda item: (item[0], item[1]))
-        return [item[2] for item in scored_two_hop[: max(1, top_k)]]
+    bridges = ranked_bridges(G, u, v, top_k, evidence=PathEvidence(G))
+    if bridges:
+        return bridges
 
     if max_hops >= 3:
+        edge_cost = bridge_edge_cost(G, u)
         direct_pair = frozenset((u, v))
 
         def masked_cost(x, y, data):
@@ -371,7 +338,7 @@ def build_path_elements(
                 continue
             added_pairs.add(pair)
             data = dict(H.edges[u, v])
-            data["_id"] = generate_stable_id(f"edge_{u}_{v}")
+            data["_id"] = data.get("_id") or generate_stable_id(f"edge_{u}_{v}")
             elements.append(create_cytoscape_edge((u, v, data), H, with_id=True))
     return elements, new_nodes
 
@@ -417,7 +384,8 @@ def chain_label(G, path, *, event_details=False) -> tuple[str, str]:
 
 def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: list[dict], shown_ids: dict,
                                     all_active: bool = True, bridge_addition: bool = False,
-                                    path_evidence: dict | None = None, include_all: bool = True):
+                                    path_evidence: dict | None = None, include_all: bool = True,
+                                    show_support: bool = False):
     """Build structured ``twohop-highlight-paths`` payloads and clickable ``.path-focus-btn`` pills."""
     cy_id_for = lambda n: (  # noqa: E731
         shown_ids.get(n) or shown_ids.get(str(n)) or generate_stable_id(f"node_{n}")
@@ -429,6 +397,10 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
             pair = frozenset((str(d["source"]), str(d["target"])))
             edge_id_by_cy_pair[pair] = d["id"]
 
+    evidence = PathEvidence(G) if bridge_addition or path_evidence is not None else None
+    if bridge_addition:
+        # Merge multiple anchor pairs for display without changing per-pair limits.
+        raw_paths = sorted(raw_paths, key=evidence.key)
     by_str = {str(n): n for bp in raw_paths for n in bp}
     highlight_paths = []
     seen_sigs = set()
@@ -487,7 +459,15 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
     excerpts = []
     for item in highlight_paths:
         raw_path = [by_str.get(r, r) for r in item["raw"]]
-        label, relations = chain_label(G, raw_path, event_details=path_evidence is not None)
+        label, relations = chain_label(G, raw_path, event_details=evidence is not None)
+        info = evidence.describe(raw_path) if evidence else None
+        if show_support:
+            papers = [step["papers"] for step in info["steps"]]
+            counts = " / ".join(str(len(ids)) for ids in papers)
+            shared = set.intersection(*papers)
+            label += f" · {counts} PMIDs · {len(shared)} shared"
+            if shared:
+                relations += "\nShared PMIDs: " + ", ".join(sorted(shared)[:10])
         if path_evidence is not None:
             record = path_evidence[tuple(raw_path)]
             count = record["quoted_hops"]
@@ -517,6 +497,13 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
                     html.Div("Different papers support individual steps. Direction and causality are unverified."),
                     html.Ol(steps),
                 ], className="w-100 small"))
+            if record.get("concept_nodes"):
+                names = [str(G.nodes.get(n, {}).get("name", n)) for n in record["concept_nodes"]]
+                label += " · concept link"
+                relations += (
+                    "\nRuns through " + ", ".join(names) + ": a disease, process or other concept "
+                    "rather than a molecular step. Listed below the mechanistic paths."
+                )
             if record["shared_pmids"] and item["hop_count"] > 1:
                 label += " · same paper"
                 relations += "\nCommon PMID " + ", ".join(record["shared_pmids"][:5])
@@ -541,7 +528,31 @@ def _build_highlight_paths_and_pills(G, raw_paths: list[list], all_elements: lis
                 },
             )
         )
+        if info:
+            cost = path_evidence[tuple(raw_path)].get("balanced_cost") if path_evidence else None
+            pills.append(evidence_details(item["names"], info, cost))
     return highlight_paths, html.Div(pills + excerpts, className="d-flex flex-wrap mt-1") if pills else None
+
+
+def question_bridge_panel(graph, elements, source):
+    """Render candidates from the filtered graph without adding them to the view."""
+    paths = [
+        path for path in graph.graph.get("question_bridges", [])
+        if path[0] in graph and path[-1] in graph and nx.is_path(source, path)
+    ]
+    if not paths:
+        return None
+    shown = {n: graph.nodes[n]["_id"] for n in graph}
+    _, buttons = _build_highlight_paths_and_pills(
+        source, paths, elements, shown, all_active=False, bridge_addition=True,
+        show_support=True, include_all=len(paths) <= 10,
+    )
+    return html.Details([
+        html.Summary(f"Exploratory bridges ({len(paths)})", className="fw-semibold"),
+        html.Div("Select a route to overlay it in violet. Use NEXIA Explore to compare routes or Discovery to review one."),
+        html.Div("Ranked by evidence, question matches, then network support. Expand a label for sources. Shared PMIDs count both edges."),
+        buttons,
+    ], open=False, className="small mt-2 border-top pt-2")
 
 
 def _select_core_anchors(

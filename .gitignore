@@ -273,6 +273,7 @@ tests/*
 !tests/test_chat_path_show.py
 !tests/test_path_search.py
 !tests/test_path_discovery.py
+!tests/test_discovery.py
 !tests/test_edge_direction.py
 !tests/test_displayed_subnetwork.py
 
@@ -289,3 +290,4 @@ tests/*
 !tests/test_resolution.py
 !tests/test_generic_intermediates.py
 !tests/test_reference_audit.py
+!tests/test_molecular_first.py

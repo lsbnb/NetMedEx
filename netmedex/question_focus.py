@@ -6,10 +6,10 @@ it that answers the user's question:
 
 * **anchors** -- entities named in the question (the user's original question,
   the LLM-converted query, or the LLM-inferred query for an uploaded file),
-* **bridges** -- the strongest A-B-C intermediates between pairs of anchors,
 * the **top-k neighbours** of each anchor by evidence strength,
 
-laid out radially with the anchors in the centre. The rest of the network stays
+laid out radially with the anchors in the centre. Ranked A-B-C candidates
+are kept separately for explicit exploration. The rest of the network stays
 available as the base map: Expand / Connect / Search pull nodes from it, and the
 user's additions are kept when filters change.
 
@@ -28,7 +28,8 @@ import numpy as np
 from netmedex.layout import resolve_overlaps
 
 TOP_NEIGHBOURS = 5
-BRIDGES_PER_PAIR = 2
+HUB_PENALTY = 0.25  # per intermediate node, times ln(1 + degree)
+NEVER_INTERMEDIATE_TYPES = {"Species"}  # "patient", "mice", "human": not a mechanism
 MAX_CATEGORY_ANCHORS = 10  # a generic "microRNA" may match dozens of miRNA nodes
 MAX_FOCUS_PATHWAYS = 4
 MAX_FOCUS_MECHANISM_HUBS = 6
@@ -199,6 +200,34 @@ def is_generic_intermediate(data: dict, node=None) -> bool:
     )
 
 
+# A path step a wet-lab experiment could target. Diseases, biological processes,
+# phenotypes, cell lines and cellular components are read as concept-level links:
+# specific enough to survive is_generic_intermediate ("oxidative stress",
+# "memory impairment"), yet not an entity an experiment can act on.
+MECHANISM_TYPES = frozenset({"Gene", "Protein", "Chemical", "Pathway"})
+
+
+def is_mechanism_node(data: dict | None, node=None) -> bool:
+    """Return True for a molecular entity or pathway usable as a mechanistic step."""
+    return str((data or {}).get("type") or "") in MECHANISM_TYPES
+
+
+def concept_intermediates(graph, path, protected=()) -> list:
+    """Intermediates of ``path`` that are not mechanistic, question anchors aside.
+
+    Used to rank paths, never to drop them: a concept-level link is still
+    evidence, and on sparse graphs it is often the only link there is. Anchors
+    named in the question stay first-class, so asking about oxidative stress
+    does not demote the paths that run through it.
+    """
+    protected = set(protected)
+    return [
+        n
+        for n in path[1:-1]
+        if n not in protected and not is_mechanism_node(graph.nodes.get(n), n)
+    ]
+
+
 def _norm_tokens(term: str) -> set[str]:
     return {_singular(tok) for tok in _WORD_TOKEN_RE.findall(term.lower())}
 
@@ -289,27 +318,76 @@ def _specific_strength(graph: nx.Graph, u, v) -> float:
     return _strength(graph[u][v]) / (1.0 + 0.12 * math.log1p(graph.degree(v)))
 
 
-def focus_node_set(graph: nx.Graph, anchors: set, top_k: int = TOP_NEIGHBOURS) -> set:
-    """Anchors, the best A-B-C bridges between anchor pairs, and each anchor's
-    top-k neighbours by evidence strength."""
+def bridge_edge_cost(G, root):
+    """Cost of an edge on a path grown from ``root`` (a core node)."""
+
+    def cost(u, v, data):
+        # Reject departure only, so an explicitly requested endpoint is reachable.
+        if u != root and (
+            G.nodes[u].get("type") in NEVER_INTERMEDIATE_TYPES or is_generic_intermediate(G.nodes[u], u)
+        ):
+            return None
+        support = len(data.get("relations") or {}) or 1
+        c = 1.0 + 1.0 / support
+        for x in (u, v):
+            if x == root:
+                continue
+            c += HUB_PENALTY * math.log1p(G.degree(x))
+        return c
+
+    return cost
+
+
+def ranked_bridges(G, u, v, top_k, exclude=frozenset(), *, evidence=None, orient=False):
+    """Rank A–B–C paths consistently for Question focus and Find Bridges."""
+    edge_cost = bridge_edge_cost(G, u)
+    common_neighbors = (set(G.neighbors(u)) & set(G.neighbors(v))) - {u, v} - exclude
+    scored_two_hop: list[tuple[float, str, list]] = []
+
+    for b in common_neighbors:
+        if _is_community(b) or G.nodes[b].get("type") in NEVER_INTERMEDIATE_TYPES or is_generic_intermediate(G.nodes[b], b):
+            continue
+        c1 = edge_cost(u, b, G.edges[u, b])
+        c2 = edge_cost(b, v, G.edges[b, v])
+        if c1 is None or c2 is None:
+            continue
+        path = [u, b, v]
+        # Automatically inferred pairs have no user-specified start or end.
+        if orient and evidence and evidence.key(path[::-1]) < evidence.key(path):
+            path.reverse()
+        scored_two_hop.append((c1 + c2, str(b), path))
+
+    if scored_two_hop:
+        scored_two_hop.sort(key=lambda item: (item[0], item[1]))
+        if evidence:
+            scored_two_hop.sort(key=lambda item: evidence.key(item[2]))
+        return [item[2] for item in scored_two_hop[: max(1, top_k)]]
+
+    return []
+
+
+def question_bridges(graph, anchors):
+    """Reserve more bridges per pair for questions with fewer entities."""
+    from netmedex.path_evidence import PathEvidence
+
+    evidence = PathEvidence(graph)
+    ordered = sorted(anchors, key=str)
+    limit = 5 if len(ordered) == 2 else 3 if len(ordered) <= 4 else 2
+    return [
+        path
+        for i, a in enumerate(ordered)
+        for b in ordered[i + 1:]
+        for path in ranked_bridges(graph, a, b, limit, exclude=anchors, evidence=evidence, orient=True)
+    ]
+
+
+def focus_node_set(graph: nx.Graph, anchors: set, top_k: int = TOP_NEIGHBOURS, *, bridges=None) -> set:
+    """Keep proposed intermediates out of the initial canvas, including hub picks."""
     anchors = {a for a in anchors if a in graph}
     nodes = set(anchors)
+    if bridges is None:
+        bridges = question_bridges(graph, anchors)
     anchor_list = sorted(anchors, key=str)
-    for i, a in enumerate(anchor_list):
-        for b in anchor_list[i + 1 :]:
-            common = {
-                m
-                for m in (set(graph[a]) & set(graph[b])) - anchors
-                if not _is_community(m) and not is_generic_node(graph.nodes[m], m)
-            }
-            ranked = sorted(
-                common,
-                key=lambda m: (
-                    -min(_specific_strength(graph, a, m), _specific_strength(graph, b, m)),
-                    str(m),
-                ),
-            )
-            nodes.update(ranked[:BRIDGES_PER_PAIR])
     for a in anchor_list:
         specific_nbrs = sorted(
             (
@@ -367,7 +445,7 @@ def focus_node_set(graph: nx.Graph, anchors: set, top_k: int = TOP_NEIGHBOURS) -
             ),
         )
         nodes.update(hub_hits[:MAX_FOCUS_MECHANISM_HUBS])
-    return nodes
+    return nodes - {path[1] for path in bridges}
 
 
 def _relax_radial_positions(
@@ -568,7 +646,8 @@ def apply_question_focus(
     anchors = {a for a in base_anchors if a in graph}
     if not anchors:
         return None
-    core = focus_node_set(graph, anchors, top_k)
+    bridges = question_bridges(graph, anchors)
+    core = focus_node_set(graph, anchors, top_k, bridges=bridges)
     nodes = set(core)
     if keep_nodes:
         nodes |= {n for n in graph if str(n) in keep_nodes}
@@ -592,6 +671,7 @@ def apply_question_focus(
         data["focus_core"] = node in core
         data["parent"] = data.get("parent") if data.get("parent") in sub else None
     sub.graph["view"] = "focus"
+    sub.graph["question_bridges"] = bridges
     sub.graph["focus_anchor_count"] = len(anchors)
     nx.set_node_attributes(sub, radial_layout(sub, anchors), "pos")
     return sub
