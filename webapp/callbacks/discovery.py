@@ -46,6 +46,31 @@ def discovery_view(selection):
                 active_edge_pairs=[list(pair) for pair in pairwise(ids)])
 
 
+def build_ask_question(data, route, language):
+    if language == "Traditional Chinese":
+        return (
+            f"請檢視候選假說：{data['question']}\n候選路徑：{route}\n"
+            "請逐步核對本次研究的文獻摘要，列出 PMID，區分共同提及與直接證據，"
+            "指出相互矛盾或缺少的證據，並避免預設中介關係成立。"
+        )
+    if language == "Japanese":
+        return (
+            f"候補仮説を検証してください：{data['question']}\n"
+            f"選択された経路：{route}\n"
+            "各段階を本セッションの文献抄録と照合し、PMID を明記してください。"
+            "単なる共起と直接的な証拠を区別し、矛盾や不足している根拠を指摘してください。"
+            "媒介関係を前提としないでください。"
+        )
+    prompt = (
+        f"Explore this hypothesis: {data['question']}\nSelected path: {route}. "
+        "Check each step against session abstracts. Cite PMIDs, distinguish co-mentions "
+        "from direct evidence, and identify conflicts and gaps. Do not assume mediation."
+    )
+    if language and language != "English":
+        prompt += f" Answer in {language}."
+    return prompt
+
+
 def callbacks(app):
     app.clientside_callback(
         """function(clicks) {
@@ -83,11 +108,21 @@ def callbacks(app):
         paths = candidates(graph, selected, elements)
         if not paths:
             return "No matching route. Select endpoints in Path Finder or highlight a path.", [], None
-        source = "Highlighted paths" if selected else "Ranked hypotheses"
+        query = next(iter(question_texts(graph.graph)), graph.graph.get("question", ""))
+        language = research_language(query, graph.graph.get("language"))
+        if language == "Japanese":
+            source = "強調表示された経路" if selected else "推奨仮説"
+            source_line = f"{source} · {len(paths)} 件 · 1 件を表示中"
+        elif language == "Traditional Chinese":
+            source = "已標記路徑" if selected else "排序候選假說"
+            source_line = f"{source} · 共 {len(paths)} 條 · 檢視其中 1 條"
+        else:
+            source = "Highlighted paths" if selected else "Ranked hypotheses"
+            source_line = f"{source} · {len(paths)} available · reviewing one"
         options = [dict(label=f"{i}. " + " → ".join(labels(graph, path)),
                         value=json.dumps(list(map(str, path))))
                    for i, path in enumerate(paths, 1)]
-        return f"{source} · {len(paths)} available · reviewing one", options, options[0]["value"]
+        return source_line, options, options[0]["value"]
 
     @app.callback(
         Output("discovery-review", "children"), Output("discovery-count", "children"),
@@ -113,18 +148,31 @@ def callbacks(app):
             path = next(p for p in paths if list(map(str, p)) == ids)
             query = next(iter(question_texts(graph.graph)), graph.graph.get("question", ""))
             language = research_language(query, graph.graph.get("language"))
-            data = review(graph, path, chinese=language == "Traditional Chinese")
+            data = review(graph, path, language=language)
         except (SessionPathError, OSError, ValueError, StopIteration, TypeError):
             return "Network changed. Select a path again.", "Selection expired", None, True
         check = ctx.triggered_id == "discovery-check"
         screen = screen_pubmed(graph, data["queries"]) if check else None
         edges = len(ids) - 1
-        counts = f"1 path · {len(ids)} nodes · {edges} edge" + ("s" if edges > 1 else "")
-        if screen:
-            hits = {pid for result in screen["results"].values() for pid in result.get("pmids", [])}
-            counts += f" · {len(hits)} external leads shown" if hits else " · See PubMed results"
+        hits = {pid for result in screen["results"].values() for pid in result.get("pmids", [])} if screen else set()
+        if language == "Japanese":
+            counts = f"1 経路 · {len(ids)} ノード · {edges} エッジ"
+            if screen:
+                counts += f" · 外部文献 {len(hits)} 件を表示" if hits else " · PubMed 結果を確認"
+            else:
+                counts += " · PubMed 未確認"
+        elif language == "Traditional Chinese":
+            counts = f"1 條路徑 · {len(ids)} 個節點 · {edges} 條邊"
+            if screen:
+                counts += f" · 顯示 {len(hits)} 篇外部線索" if hits else " · 請檢視 PubMed 結果"
+            else:
+                counts += " · 尚未檢索 PubMed"
         else:
-            counts += " · PubMed not checked"
+            counts = f"1 path · {len(ids)} nodes · {edges} edge" + ("s" if edges > 1 else "")
+            if screen:
+                counts += f" · {len(hits)} external leads shown" if hits else " · See PubMed results"
+            else:
+                counts += " · PubMed not checked"
         save_discovery(location, data, screen, revision)
         result = dict(session=session, key=request["key"], selection=selection,
                       question=data["hypothesis"], language=language, checked=check,
@@ -142,17 +190,8 @@ def callbacks(app):
             raise PreventUpdate
         route = " → ".join(data["highlight"]["names"])
         language = data.get("language") or "English"
-        if language == "Traditional Chinese":
-            return dict(token=session, language=language, question=(
-                f"請檢視候選假說：{data['question']}\n候選路徑：{route}\n"
-                "請逐步核對本次研究的文獻摘要，列出 PMID，區分共同提及與直接證據，"
-                "指出相互矛盾或缺少的證據，並避免預設中介關係成立。"
-            ))
-        return dict(token=session, language=language, question=(
-            f"Explore this hypothesis: {data['question']}\nSelected path: {route}. "
-            "Check each step against session abstracts. Cite PMIDs, distinguish co-mentions "
-            "from direct evidence, and identify conflicts and gaps. Do not assume mediation."
-        ))
+        return dict(token=session, language=language,
+                    question=build_ask_question(data, route, language))
 
     @app.callback(
         Output("discovery-history", "children"), Output("discovery-total", "children"),

@@ -75,29 +75,76 @@ def _quote_match(graph, pid, text):
     return False if sources[1] else None
 
 
-def review(graph, path, *, chinese=False):
+_TIER_LABELS = {
+    "Traditional Chinese": {
+        "Exploratory association": "探索性關聯",
+        "Potential mechanism": "潛在機制",
+        "Evidence-supported steps": "具證據支持的步驟",
+    },
+    "Japanese": {
+        "Exploratory association": "探索的な関連",
+        "Potential mechanism": "候補メカニズム",
+        "Evidence-supported steps": "エビデンスで支持された段階",
+    },
+}
+
+
+def review(graph, path, *, chinese=False, language=None):
+    lang = language or ("Traditional Chinese" if chinese else "English")
+
+    def tr(en, zh, ja=None):
+        if lang == "Japanese" and ja is not None:
+            return ja
+        if lang == "Traditional Chinese":
+            return zh
+        return en
+
     info = PathEvidence(graph).describe(path)
     names = labels(graph, path)
     steps = []
     for (a, b), step in zip(pairwise(names), info["steps"], strict=True):
         flags = []
         if not step["forward"]:
-            flags.append("No aligned forward quote")
+            flags.append(tr(
+                "No aligned forward quote",
+                "缺少方向一致的引句",
+                "順方向の引用文なし",
+            ))
         if step["reverse"]:
-            flags.append("Reverse direction reported")
+            flags.append(tr(
+                "Reverse direction reported",
+                "有反向關係報告",
+                "逆方向の報告あり",
+            ))
         if step["mixed"]:
-            flags.append("Opposing signs")
+            flags.append(tr(
+                "Opposing signs",
+                "存在相反極性",
+                "相反する極性",
+            ))
         if step["null"]:
-            flags.append("No-effect annotation")
+            flags.append(tr(
+                "No-effect annotation",
+                "有無效果註記",
+                "効果なしの注記",
+            ))
         quotes = [
             {"direction": "Forward" if forward else "Reverse", "relation": rel,
              "pmid": pid, "text": text, "exact": _quote_match(graph, pid, text)}
             for (forward, rel, pid), text in sorted(step["quotes"].items())
         ]
         if any(q["exact"] is False for q in quotes):
-            flags.append("No continuous match in stored title or abstract")
+            flags.append(tr(
+                "No continuous match in stored title or abstract",
+                "保存的標題或摘要中無連續完全匹配",
+                "保存されたタイトル・抄録に連続一致なし",
+            ))
         if any(q["exact"] is None for q in quotes):
-            flags.append("Source text incomplete")
+            flags.append(tr(
+                "Source text incomplete",
+                "來源文本不完整",
+                "原文テキスト不完全",
+            ))
         steps.append(dict(pair=f"{a} → {b}", papers=sorted(step["papers"]),
                           aligned=sorted(step["aligned"]), flags=flags, quotes=quotes,
                           null=sorted(step["null"])))
@@ -120,62 +167,102 @@ def review(graph, path, *, chinese=False):
         + " AND (" + " OR ".join(cues) + ")",
     }
     middle = " → ".join(names[1:-1])
-    hypothesis = (f"Does {middle} mediate the relationship between {names[0]} and {names[-1]}?"
-                  if middle else f"Does {names[0]} affect {names[-1]}?")
     metrics = signals(graph, path, info)
     a, c = names[0], names[-1]
-    if chinese:
-        hypothesis = (f"「{middle}」是否介導「{a}」與「{c}」之間的關聯？"
-                      if middle else f"「{a}」是否影響「{c}」？")
-    def tr(en, zh):
-        return zh if chinese else en
+    hypothesis = (
+        tr(
+            f"Does {middle} mediate the relationship between {a} and {c}?",
+            f"「{middle}」是否介導「{a}」與「{c}」之間的關聯？",
+            f"「{middle}」は「{a}」と「{c}」の関係を媒介しますか？",
+        )
+        if middle
+        else tr(
+            f"Does {a} affect {c}?",
+            f"「{a}」是否影響「{c}」？",
+            f"「{a}」は「{c}」に影響しますか？",
+        )
+    )
 
     warnings = []
     if metrics["mismatch"]:
         warnings.append(metrics["mismatch"])
     if metrics["review_only"]:
-        warnings.append(tr("Review articles only", "僅綜述文獻"))
+        warnings.append(tr("Review articles only", "僅綜述文獻", "総説論文のみ"))
     if metrics["caution"]:
-        warnings.append(tr("Check reverse, mixed or null evidence", "有反向、相反或無效果的註記"))
+        warnings.append(tr(
+            "Check reverse, mixed or null evidence",
+            "有反向、相反或無效果的註記",
+            "逆方向・相反・効果なしの記載を確認",
+        ))
     if any(not species for species in info["species_by_step"]):
-        warnings.append(tr("Species information incomplete", "物種資訊不完整"))
+        warnings.append(tr("Species information incomplete", "物種資訊不完整", "生物種の情報が不完全"))
     if metrics["separate"]:
-        warnings.append(tr("No paper links every step", "沒有同一篇文獻連結所有步驟"))
+        warnings.append(tr(
+            "No paper links every step",
+            "沒有同一篇文獻連結所有步驟",
+            "すべての段階を結ぶ単一論文なし",
+        ))
     if middle:
         prediction = tr(
             f"One prediction to assess is whether the association between {a} and {c} weakens after "
             f"accounting for {middle} in comparable studies. Attenuation alone cannot establish mediation.",
             f"在可比較的研究中納入「{middle}」後，「{a}」與「{c}」的關聯是否減弱？"
-            "即使減弱，也無法單憑此點確認中介作用。")
+            "即使減弱，也無法單憑此點確認中介作用。",
+            f"比較可能な研究で「{middle}」を考慮した後、「{a}」と「{c}」の関連が弱まるかを検証できます。"
+            "減弱だけでは媒介作用の証明にはなりません。",
+        )
     else:
-        prediction = tr(f"Is the association between {a} and {c} reproducible in independent reports?",
-                        f"其他獨立研究是否也觀察到「{a}」與「{c}」的關聯？")
+        prediction = tr(
+            f"Is the association between {a} and {c} reproducible in independent reports?",
+            f"其他獨立研究是否也觀察到「{a}」與「{c}」的關聯？",
+            f"独立した他の研究でも「{a}」と「{c}」の関連が再現されるかを確認できます。",
+        )
     summary = {
-        tr("Evidence", "現有證據"): tr(
+        tr("Evidence", "現有證據", "現有エビデンス"): tr(
             f'{metrics["quoted"]}/{len(steps)} steps with forward quotes · {metrics["linked"]} distinct PMIDs',
-            f'{len(steps)} 步中有 {metrics["quoted"]} 步具方向引句，共 {metrics["linked"]} 篇不同文獻'),
-        tr("Review first", "優先核對"): steps[weakest]["pair"] + " · " + tr(
-            "Check direction and study context", "核對方向與研究情境"),
-        tr("Context", "情境與限制"): " · ".join(warnings) or tr(
-            "Compare tissue, population and outcome", "請核對組織、族群與結果指標"),
-        tr("Prediction to check", "待檢驗的預測"): prediction,
+            f'{len(steps)} 步中有 {metrics["quoted"]} 步具方向引句，共 {metrics["linked"]} 篇不同文獻',
+            f'{len(steps)} 段階中 {metrics["quoted"]} 段階に順方向引用あり · 計 {metrics["linked"]} 件の文献',
+        ),
+        tr("Review first", "優先核對", "優先確認"): steps[weakest]["pair"] + " · " + tr(
+            "Check direction and study context",
+            "核對方向與研究情境",
+            "方向性と研究文脈を確認",
+        ),
+        tr("Context", "情境與限制", "文脈と制約"): " · ".join(warnings) or tr(
+            "Compare tissue, population and outcome",
+            "請核對組織、族群與結果指標",
+            "組織・対象集団・評価指標を比較してください",
+        ),
+        tr("Prediction to check", "待檢驗的預測", "検証すべき予測"): prediction,
     }
     coverage = semantic_coverage(graph)
     if coverage:
-        summary[tr("Semantic coverage", "語意關聯涵蓋率")] = tr(
+        summary[tr("Semantic coverage", "語意關聯涵蓋率", "意味関係の網羅率")] = tr(
             f"{coverage[0]} of {coverage[1]} session papers have retained semantic edges.",
-            f"圖譜內 {coverage[1]} 篇文獻中，有 {coverage[0]} 篇保留至少一條語意關聯。")
+            f"圖譜內 {coverage[1]} 篇文獻中，有 {coverage[0]} 篇保留至少一條語意關聯。",
+            f"セッション内 {coverage[1]} 件の文献のうち、{coverage[0]} 件に意味関係のエッジが保持されています。",
+        )
     if middle:
-        summary[tr("Session graph", "本次圖譜")] = (
-            tr("Endpoints already linked", "兩端已有連線") if metrics["direct"]
-            else tr("No endpoint edge here. Novelty unknown", "圖內未見兩端直接連線，新穎性未知"))
+        summary[tr("Session graph", "本次圖譜", "今回のグラフ")] = (
+            tr("Endpoints already linked", "兩端已有連線", "両端は既に接続済み")
+            if metrics["direct"]
+            else tr(
+                "No endpoint edge here. Novelty unknown",
+                "圖內未見兩端直接連線，新穎性未知",
+                "グラフ内に両端の直接接続なし（新規性は未確定）",
+            )
+        )
     if not metrics["quoted"]:
-        summary[tr("Evidence gap", "證據缺口")] = tr(
+        summary[tr("Evidence gap", "證據缺口", "エビデンスのギャップ")] = tr(
             "No step has a matching directional quote. Treat mediation as an open question.",
-            "各步驟都缺少符合方向的引句，尚無法判定中介關係。")
+            "各步驟都缺少符合方向的引句，尚無法判定中介關係。",
+            "順方向の引用文がある段階がないため、媒介関係は未解決の課題として扱ってください。",
+        )
+    raw_tier = TIERS[info["tier"]]
+    tier = _TIER_LABELS.get(lang, {}).get(raw_tier, raw_tier)
     return dict(summary=summary, metrics=metrics, question=next(iter(question_texts(graph.graph)), graph.graph.get("question", "")),
-                names=names, tier=TIERS[info["tier"]], hypothesis=hypothesis, steps=steps,
-                weakest=weakest, common=sorted(info["common"]), queries=queries)
+                names=names, tier=tier, hypothesis=hypothesis, steps=steps,
+                weakest=weakest, common=sorted(info["common"]), queries=queries, language=lang)
 
 
 def pubmed_url(query):

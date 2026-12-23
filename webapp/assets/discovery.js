@@ -82,7 +82,6 @@
       byId("discovery-panel").classList.remove("is-reading");
       byId("discovery-details").open = true;
     }
-    if (event.target.closest("#discovery-report")) byId("download-chat-btn")?.click();
     const next = event.target.closest(".nexia-next");
     if (next) {
       const mode = next.dataset.mode;

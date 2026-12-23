@@ -157,10 +157,18 @@ def resolve_reply_language(text: str, previous: str = 'English', client=None) ->
             if isinstance(language, str):
                 language = language.strip()
                 if re.fullmatch(r'[A-Za-z][A-Za-z -]{1,60}', language):
-                    # Short Chinese questions can be dominated by Latin entity names.
-                    if language == 'English' and _ZH_REQUEST.search(text):
-                        if not re.search(r'(?i)^(what|why|how|which|explain|translate|does|is|can)\b', text):
+                    # Short CJK questions can be dominated by Latin entity names.
+                    explicit_english = bool(
+                        re.search(r'(?i)^(what|why|how|which|explain|translate|does|is|can)\b', text)
+                        or re.search(r'(?i)\bin\s+english\b|英語で|用英文|영어로', text)
+                    )
+                    if language == 'English' and not explicit_english:
+                        if _ZH_REQUEST.search(text):
                             return 'Traditional Chinese'
+                        if re.search(r'[\u3040-\u30ff]', text):
+                            return 'Japanese'
+                        if re.search(r'[\uac00-\ud7af]', text):
+                            return 'Korean'
                     return 'Traditional Chinese' if language == 'Chinese' else language
         except Exception:
             logger.warning('Reply language detection unavailable; using script detection')
