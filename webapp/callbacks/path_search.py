@@ -36,6 +36,7 @@ from netmedex.question_focus import (
     is_generic_intermediate,
     is_generic_node,
     is_generic_species,
+    is_mechanism_node,
 )
 from netmedex.relation_types import is_directional_relation
 from netmedex.utils import is_lncrna_node, is_mirna_node, is_snp_node
@@ -56,6 +57,10 @@ MAX_DFS_EXPANSIONS = 15000
 MAX_RESULT_PATHS = 10
 GROUP_VALUE_PREFIX = "__group__:"
 MAX_CANDIDATES_PER_DEPTH = 1000
+# Added to an intermediate's cost when it is a disease, process or other concept
+# rather than a molecular entity. Chosen by sweep over eight saved sessions; see
+# order_molecular_first for why these paths are demoted and never excluded.
+CONCEPT_PENALTY = 0.6
 PATH_MODE_PRESETS: dict[str, dict] = {
     "explore": {
         "strict_direction": False,
@@ -95,6 +100,33 @@ def resolve_path_mode_preset(trigger_id: str) -> tuple[bool, bool, int, str, boo
             False,
         )
     return None
+
+
+def _fill_mechanistic_quota(G, selected, routes, protected, top_k, is_multi, *, evidence_key=None):
+    """Reserve part of the display for paths whose every intermediate is molecular.
+
+    The cost penalty alone barely moves this: measured over 44 endpoint pairs it
+    surfaced 2 more molecular paths out of 241, because select_paths fills its
+    slots by diversity quotas, not by cost. Yet 58 further molecular paths sat
+    just below the display limit on 8 of those pairs. So rank them separately
+    and swap them in for the weakest concept paths, keeping the total at top_k.
+    """
+    quota = max(1, top_k // 2)
+    shown = {tuple(item["path"]) for item in selected}
+    have = sum(1 for item in selected if not concept_intermediates(G, item["path"], protected))
+    if have >= quota or len(selected) < top_k:
+        return selected
+    pool = [r for r in routes if not concept_intermediates(G, r.path, protected)]
+    if len(pool) <= have:
+        return selected
+    ranked = select_paths(pool, quota, is_multi, evidence_key=evidence_key)
+    extra = [item for item in ranked if tuple(item["path"]) not in shown][: quota - have]
+    if not extra:
+        return selected
+    # Drop the weakest concept paths, never a molecular one already shown.
+    keep = [item for item in selected if not concept_intermediates(G, item["path"], protected)]
+    concepts = [item for item in selected if concept_intermediates(G, item["path"], protected)]
+    return keep + extra + concepts[: top_k - len(keep) - len(extra)]
 
 
 def order_molecular_first(G, items, protected=()):
@@ -453,6 +485,7 @@ def find_multi_endpoint_paths(
     supplemental: dict | None = None,
     exclude_generic: bool = False,
     per_segment: bool = False,
+    concept_penalty: float = CONCEPT_PENALTY,
 ) -> list[dict]:
     """Find top-k ranked simple paths from any node in ``sources`` to any node in ``targets``.
 
@@ -571,6 +604,14 @@ def find_multi_endpoint_paths(
             penalty = (
                 hub_cost(G, v, protected, quoted, forward, HUB_PENALTY) if intermediate else 0
             )
+            if intermediate and v not in protected and not is_mechanism_node(G.nodes[v], v):
+                # Demote a concept step while the frontier is still being built,
+                # so a molecular path ranked past the display limit can take its
+                # place. Smaller than hub_cost's 1.4 for a generic node: a
+                # concept link is weaker evidence, not noise. It is left out of
+                # Route.neutral, so shortlist's hub-neutral queue still carries
+                # concept paths forward and sparse queries keep their results.
+                penalty += concept_penalty
             rarity = stats.idf(v) if intermediate else 0
             base = _hop_cost(G, u, v, direction, mode, latest_year)
             base -= 0.65 * quoted + 0.35 * stats.npmi(u, v) + 0.25 * rarity
@@ -698,6 +739,13 @@ def find_multi_endpoint_paths(
     if evidence:
         for item in selected:
             item["balanced_cost"] = item["rank_cost"]
+    selected = _fill_mechanistic_quota(
+        G, selected, results, protected, top_k, is_multi,
+        evidence_key=evidence.key if evidence else None,
+    )
+    if evidence:
+        for item in selected:
+            item.setdefault("balanced_cost", item["rank_cost"])
     mechanistic = order_molecular_first(G, selected, protected)
     for extra in (suggestions, exploration):
         if extra:
