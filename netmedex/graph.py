@@ -309,13 +309,13 @@ class PubTatorGraphBuilder:
             # Run parallel analysis
             provider = getattr(self.semantic_extractor.llm_client, "provider", "")
             model_name = str(getattr(self.semantic_extractor.llm_client, "model", "")).lower()
-            max_workers = 5
+            max_workers = 8
             if provider == "google":
                 # Rate limiting is handled automatically via 429 retry backoff in semantic_re.py.
                 # Use high concurrency for paid accounts; free-tier will self-throttle on 429.
-                max_workers = 5 if "pro" in model_name else 8
+                max_workers = 8 if "pro" in model_name else 12
             elif provider == "openai":
-                max_workers = 7
+                max_workers = 12
             elif provider == "local":
                 # Large on-prem models commonly expose only one real generation slot,
                 # so this stays conservative rather than assuming genuine parallelism.
@@ -330,10 +330,16 @@ class PubTatorGraphBuilder:
                 # capacity) can raise this further via NETMEDEX_SEMANTIC_WORKERS.
                 max_workers = 2
             else:
-                max_workers = 5
+                max_workers = 8
             configured_workers = os.getenv("NETMEDEX_SEMANTIC_WORKERS")
             if configured_workers:
-                max_workers = max(1, int(configured_workers))
+                try:
+                    max_workers = max(1, int(configured_workers.strip()))
+                except ValueError:
+                    logger.warning(
+                        f"Invalid NETMEDEX_SEMANTIC_WORKERS={configured_workers!r}; "
+                        f"using default max_workers={max_workers}."
+                    )
             logger.info(
                 f"Starting parallel semantic analysis for {len(collection.articles)} articles "
                 f"(provider={provider or 'unknown'}, model={model_name or 'unknown'}, workers={max_workers})..."
